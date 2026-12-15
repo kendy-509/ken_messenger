@@ -291,18 +291,17 @@ class _LoginPageState extends State<LoginPage>
                               : const Text('Se connecter'),
                         ),
                       ),
-                      const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text(
-                            'Pas encore de compte ? ',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFFC9C9D1),
-                            ),
-                          ),
-                          GestureDetector(
+                      const SizedBox(height: 22),
+                      // Ti bul blan: tèks pi gwo, tout bul la klike
+                      // pou moun ka peze l san pwoblèm.
+                      Center(
+                        child: Material(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                          shadowColor: Colors.black.withValues(alpha: 0.35),
+                          elevation: 6,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
                             onTap: () {
                               Navigator.of(context).push(
                                 MaterialPageRoute<void>(
@@ -310,16 +309,38 @@ class _LoginPageState extends State<LoginPage>
                                 ),
                               );
                             },
-                            child: const Text(
-                              'Créer un compte',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF8B7CF0),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 15,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Pas encore de compte ? ',
+                                      style: TextStyle(
+                                        fontSize: 16.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: Color(0xFF3A3A40),
+                                      ),
+                                    ),
+                                    Text(
+                                      'Créer un compte',
+                                      style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF7A68E8),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ],
                   ),

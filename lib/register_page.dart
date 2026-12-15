@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,9 +8,10 @@ import 'country_picker.dart';
 import 'home_page.dart';
 
 /// Enskripsyon: non, nimewo, modpas. Pa gen bio.
-/// Menm jan ak paj login lan: karousèl foto anlè
-/// (foto mont lan nan mitan enskripsyon an),
-/// menm chan, menm bouton, animasyon dous.
+/// Foto anlè yo an stil panche menm jan ak premye paj la
+/// (welcome): foto mont lan nan mitan, pi gwo, dwat,
+/// 2 foto yo bò kote l, pi piti, panche, dèyè l.
+/// Menm chan, menm bouton ak login lan, animasyon dous.
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
 
@@ -21,20 +24,8 @@ class _RegisterPageState extends State<RegisterPage>
   final _name = TextEditingController();
   final _phone = TextEditingController();
   final _password = TextEditingController();
-  final _pageController = PageController(
-    viewportFraction: 0.78,
-    initialPage: 1,
-  );
   late final AnimationController _anim;
-  int _page = 1;
-
-  // Foto mont lan nan mitan, 2 foto yo bò kote l,
-  // menm jan ak carousel login lan.
-  static const _photos = [
-    'assets/images/register_left.jpg',
-    'assets/images/register_center.jpg',
-    'assets/images/register_right.jpg',
-  ];
+  late final Animation<double> _float;
   Country _country = kCountries.first;
   bool _loading = false;
   bool _obscure = true;
@@ -47,6 +38,13 @@ class _RegisterPageState extends State<RegisterPage>
       vsync: this,
       duration: const Duration(milliseconds: 1000),
     )..forward();
+    // Menm ti animasyon ak premye paj la: kat yo louvri dousman.
+    _float = Tween<double>(begin: 0, end: 1).animate(
+      CurvedAnimation(
+        parent: _anim,
+        curve: const Interval(0.15, 1, curve: Curves.easeOutBack),
+      ),
+    );
   }
 
   /// Ti animasyon dous: blòk la parèt epi monte an plas li.
@@ -73,7 +71,6 @@ class _RegisterPageState extends State<RegisterPage>
     _name.dispose();
     _phone.dispose();
     _password.dispose();
-    _pageController.dispose();
     _anim.dispose();
     super.dispose();
   }
@@ -116,7 +113,6 @@ class _RegisterPageState extends State<RegisterPage>
 
   @override
   Widget build(BuildContext context) {
-    final height = MediaQuery.sizeOf(context).height;
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
       body: SafeArea(
@@ -124,61 +120,17 @@ class _RegisterPageState extends State<RegisterPage>
           padding: const EdgeInsets.only(bottom: 24),
           child: Column(
             children: [
-              const SizedBox(height: 8),
+              const SizedBox(height: 14),
               _rise(
                 Stack(
                   children: [
-                    SizedBox(
-                      height: height * 0.365,
-                      child: PageView.builder(
-                        controller: _pageController,
-                        itemCount: _photos.length,
-                        onPageChanged: (i) => setState(() => _page = i),
-                        itemBuilder: (context, i) {
-                          return AnimatedBuilder(
-                            animation: _pageController,
-                            builder: (context, child) {
-                              var delta = 0.0;
-                              if (_pageController
-                                  .position
-                                  .hasContentDimensions) {
-                                delta = (_pageController.page ?? 0) - i;
-                              }
-                              final scale = (1 - delta.abs() * 0.07).clamp(
-                                0.9,
-                                1.0,
-                              );
-                              return Transform.scale(
-                                scale: scale,
-                                child: child,
-                              );
-                            },
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 7),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(26),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.45),
-                                    blurRadius: 24,
-                                    offset: const Offset(0, 14),
-                                  ),
-                                ],
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(26),
-                                child: Image.asset(
-                                  _photos[i],
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                    AnimatedBuilder(
+                      animation: _float,
+                      builder: (context, _) =>
+                          _TiltedCards(progress: _float.value),
                     ),
                     Positioned(
-                      top: 14,
+                      top: 2,
                       left: 18,
                       child: Material(
                         color: Colors.black.withValues(alpha: 0.35),
@@ -197,27 +149,7 @@ class _RegisterPageState extends State<RegisterPage>
                 ),
                 0,
               ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(_photos.length, (i) {
-                  final active = i == _page;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOut,
-                    width: active ? 22 : 8,
-                    height: 8,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? const Color(0xFF8B7CF0)
-                          : const Color(0xFF3A3A40),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 22),
 
               _rise(
                 const Column(
@@ -407,6 +339,100 @@ class _RegisterPageState extends State<RegisterPage>
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: Color(0xFF8B7CF0), width: 1.4),
         ),
+      ),
+    );
+  }
+}
+
+/// Kat foto panche yo, menm jan ak premye paj la (welcome):
+/// foto mont lan nan mitan, pi gwo, dwat; 2 foto yo bò kote l,
+/// pi piti, panche, dèyè l.
+class _TiltedCards extends StatelessWidget {
+  const _TiltedCards({required this.progress});
+
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final centerW = width * 0.46;
+    final centerH = centerW * 1.32;
+    final sideW = width * 0.34;
+    final sideH = sideW * 1.32;
+    final spread = (1 - progress.clamp(0.0, 1.0)) * 26;
+    return SizedBox(
+      height: centerH + 14,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.translate(
+            offset: Offset(-(centerW * 0.62) + spread, 16),
+            child: Transform.rotate(
+              angle: -6 * math.pi / 180,
+              child: _Card(
+                asset: 'assets/images/register_left.jpg',
+                width: sideW,
+                height: sideH,
+              ),
+            ),
+          ),
+          Transform.translate(
+            offset: Offset(centerW * 0.62 - spread, 16),
+            child: Transform.rotate(
+              angle: 6 * math.pi / 180,
+              child: _Card(
+                asset: 'assets/images/register_right.jpg',
+                width: sideW,
+                height: sideH,
+              ),
+            ),
+          ),
+          Transform.scale(
+            scale: 0.92 + 0.08 * progress.clamp(0.0, 1.0),
+            child: _Card(
+              asset: 'assets/images/register_center.jpg',
+              width: centerW,
+              height: centerH,
+              elevated: true,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({
+    required this.asset,
+    required this.width,
+    required this.height,
+    this.elevated = false,
+  });
+
+  final String asset;
+  final double width;
+  final double height;
+  final bool elevated;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: elevated ? 0.45 : 0.35),
+            blurRadius: elevated ? 28 : 18,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(26),
+        child: Image.asset(asset, fit: BoxFit.cover),
       ),
     );
   }
