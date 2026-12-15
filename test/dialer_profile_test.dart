@@ -10,7 +10,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Composer un numéro'), findsOneWidget);
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Numéro de téléphone'), findsOneWidget);
     for (final k in ['1', '5', '9', '+', '0']) {
       expect(find.text(k), findsOneWidget);
     }
@@ -31,10 +32,19 @@ void main() {
     expect(find.text('5'), findsWidgets);
     expect(find.text('53'), findsNothing);
 
-    // Tape ak klavye telefòn lan tou
-    await tester.enterText(find.byType(TextField), '+5093534');
+    // Afichaj la montre nimewo tape a sèlman
+    await tester.tap(find.text('+'));
+    await tester.tap(find.text('9'));
     await tester.pump();
-    expect(find.text('+5093534'), findsOneWidget);
+    expect(find.text('5+9'), findsOneWidget);
+
+    // Klavye telefòn louvri: anyen pa kouvri, pa gen overflow
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byIcon(Icons.backspace_outlined), findsOneWidget);
+    expect(find.text('Appel'), findsOneWidget);
   });
 
   testWidgets('Pwofil an gran plan: foto, non, nimewo, flèch', (tester) async {

@@ -707,7 +707,6 @@ class DialerPage extends StatefulWidget {
 }
 
 class _DialerPageState extends State<DialerPage> {
-  final _field = TextEditingController();
   String _number = '';
   Map<String, dynamic>? _found;
   bool _searching = false;
@@ -731,18 +730,11 @@ class _DialerPageState extends State<DialerPage> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _field.dispose();
     super.dispose();
   }
 
   void _setNumber(String value) {
     setState(() => _number = value);
-    if (_field.text != value) {
-      _field.value = TextEditingValue(
-        text: value,
-        selection: TextSelection.collapsed(offset: value.length),
-      );
-    }
     _scheduleSearch();
   }
 
@@ -813,43 +805,62 @@ class _DialerPageState extends State<DialerPage> {
           style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
         ),
       ),
+      resizeToAvoidBottomInset: true,
       body: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 6, 22, 16),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            22,
+            6,
+            22,
+            16 + MediaQuery.of(context).viewInsets.bottom,
+          ),
           child: Column(
             children: [
               Container(
-                height: 62,
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
                 decoration: BoxDecoration(
                   color: p.field,
                   borderRadius: BorderRadius.circular(18),
                 ),
-                child: TextField(
-                  controller: _field,
-                  keyboardType: TextInputType.phone,
-                  textAlign: TextAlign.center,
-                  maxLength: 16,
-                  onChanged: _setNumber,
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    color: p.fg,
-                    letterSpacing: 1.2,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: t('phone'),
-                    hintStyle: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: p.sub,
-                      letterSpacing: 0,
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.dialpad_rounded, color: p.sub, size: 18),
+                        const SizedBox(width: 8),
+                        Text(
+                          t('phone'),
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: p.sub,
+                          ),
+                        ),
+                      ],
                     ),
-                    prefixIcon: Icon(Icons.dialpad_rounded, color: p.sub),
-                    counterText: '',
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
+                    const SizedBox(height: 4),
+                    SizedBox(
+                      height: 40,
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _number.isEmpty ? '—' : _number,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w800,
+                              color: _number.isEmpty ? p.sub : p.fg,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 8),
@@ -884,14 +895,12 @@ class _DialerPageState extends State<DialerPage> {
                                     : const SizedBox.shrink(),
                       ),
               ),
-              Expanded(
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                       for (var row = 0; row < 4; row++)
                         SizedBox(
-                          height: 82,
+                          height: 76,
                           child: Row(
                             children: [
                               for (var col = 0; col < 3; col++)
@@ -907,11 +916,9 @@ class _DialerPageState extends State<DialerPage> {
                             ],
                           ),
                         ),
-                    ],
-                  ),
-                ),
+                ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 18),
               Row(
                 children: [
                   Expanded(
@@ -950,7 +957,7 @@ class _DialerPageState extends State<DialerPage> {
   }
 }
 
-class _DialButton extends StatelessWidget {
+class _DialButton extends StatefulWidget {
   const _DialButton({
     required this.label,
     required this.icon,
@@ -964,32 +971,54 @@ class _DialButton extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_DialButton> createState() => _DialButtonState();
+}
+
+class _DialButtonState extends State<_DialButton> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 56,
-      child: FilledButton.icon(
-        onPressed: onTap,
-        style: FilledButton.styleFrom(
-          backgroundColor: color,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
+    return Listener(
+      onPointerDown: (_) => setState(() => _pressed = true),
+      onPointerUp: (_) => setState(() => _pressed = false),
+      onPointerCancel: (_) => setState(() => _pressed = false),
+      child: AnimatedScale(
+      scale: _pressed ? 0.94 : 1,
+      duration: const Duration(milliseconds: 110),
+      curve: Curves.easeOut,
+      child: SizedBox(
+        height: 56,
+        child: FilledButton.icon(
+          onPressed: widget.onTap,
+          onHover: (_) {},
+          style: FilledButton.styleFrom(
+            backgroundColor: widget.color,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ).copyWith(
+            overlayColor: WidgetStatePropertyAll(
+              Colors.white.withValues(alpha: 0.18),
+            ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          icon: Icon(widget.icon, size: 20),
+          label: Text(
+            widget.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+          ),
         ),
-        icon: Icon(icon, size: 20),
-        label: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
-        ),
+      ),
       ),
     );
   }
 }
 
-class _DialKey extends StatelessWidget {
+class _DialKey extends StatefulWidget {
   const _DialKey({
     required this.dark,
     required this.digit,
@@ -1003,38 +1032,63 @@ class _DialKey extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_DialKey> createState() => _DialKeyState();
+}
+
+class _DialKeyState extends State<_DialKey> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    final p = _Palette(dark);
+    final p = _Palette(widget.dark);
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
         borderRadius: BorderRadius.circular(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (digit == '⌫')
-              Icon(Icons.backspace_outlined, size: 30, color: p.fg)
-            else
-              Text(
-                digit,
-                style: TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w600,
-                  color: p.fg,
-                ),
-              ),
-            if (letters.isNotEmpty)
-              Text(
-                letters,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: p.sub,
-                  letterSpacing: 2.4,
-                ),
-              ),
-          ],
+        splashColor: p.fg.withValues(alpha: 0.08),
+        highlightColor: p.fg.withValues(alpha: 0.05),
+        child: AnimatedScale(
+          scale: _pressed ? 0.86 : 1,
+          duration: const Duration(milliseconds: 110),
+          curve: Curves.easeOut,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: _pressed ? p.field : Colors.transparent,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.digit == '⌫')
+                  Icon(Icons.backspace_outlined, size: 30, color: p.fg)
+                else
+                  Text(
+                    widget.digit,
+                    style: TextStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.w600,
+                      color: p.fg,
+                    ),
+                  ),
+                if (widget.letters.isNotEmpty)
+                  Text(
+                    widget.letters,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: p.sub,
+                      letterSpacing: 2.4,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
