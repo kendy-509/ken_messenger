@@ -1,0 +1,46 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'auth_service.dart';
+import 'config.dart';
+import 'home_page.dart';
+import 'welcome_page.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  await Supabase.initialize(
+    url: KmConfig.supabaseUrl,
+    publishableKey: KmConfig.supabasePublishableKey,
+  );
+  runApp(const KenMessengerApp());
+}
+
+class KenMessengerApp extends StatelessWidget {
+  const KenMessengerApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Ken Messenger',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFF0B0B0D),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF8B7CF0),
+          brightness: Brightness.dark,
+        ),
+      ),
+      home: StreamBuilder<AuthState>(
+        stream: AuthService.instance.authChanges,
+        builder: (context, snapshot) {
+          final session = Supabase.instance.client.auth.currentSession;
+          if (session != null) return const HomePage();
+          return const WelcomePage();
+        },
+      ),
+    );
+  }
+}

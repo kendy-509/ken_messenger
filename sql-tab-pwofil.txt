@@ -1,0 +1,117 @@
+KEN MESSENGER — SQL TAB PWOFIL LA
+=================================
+
+PA KOURI L SAN ETAP LA. N ap mete l nan Supabase lè nou rive nan etap sèvè a, etap pa etap.
+
+Sa SQL sa a bati:
+- Tab pwofil la sou sèvè a: foto, non, nimewo sèlman.
+- PA GEN bio.
+- PA GEN email nan tab la: lòt moun wè nimewo a sèlman.
+- Chak moun ka kreye epi chanje pwofil pa l sèlman.
+- Moun ki konekte yo ka wè pwofil lòt moun yo (non, nimewo, foto).
+- Realtime aktive sou tab la, pou chanjman parèt touswit.
+- Bucket foto pwofil la (avatars): chak moun monte foto pa l sèlman.
+- Statut la ap gen pwòp tab pa l apre (se pa bio li ye).
+
+SQL LA (kopye tout blòk la lè n rive nan etap la):
+--------------------------------------------------
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  phone text not null unique check (phone ~ '^\+?[0-9]{8,15}$'),
+  display_name text not null check (char_length(trim(display_name)) between 1 and 60),
+  photo_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists profiles_phone_idx on public.profiles (phone);
+
+alter table public.profiles enable row level security;
+
+drop policy if exists "profiles_select_authenticated" on public.profiles;
+create policy "profiles_select_authenticated"
+  on public.profiles for select
+  to authenticated
+  using (true);
+
+drop policy if exists "profiles_insert_own" on public.profiles;
+create policy "profiles_insert_own"
+  on public.profiles for insert
+  to authenticated
+  with check (auth.uid() = id);
+
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_update_own"
+  on public.profiles for update
+  to authenticated
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
+
+create or replace function public.set_profiles_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_set_updated_at on public.profiles;
+create trigger profiles_set_updated_at
+  before update on public.profiles
+  for each row execute function public.set_profiles_updated_at();
+
+do $$
+begin
+  alter publication supabase_realtime add table public.profiles;
+exception
+  when duplicate_object then null;
+end;
+$$;
+
+insert into storage.buckets (id, name, public)
+values ('avatars', 'avatars', true)
+on conflict (id) do nothing;
+
+drop policy if exists "avatars_select_public" on storage.objects;
+create policy "avatars_select_public"
+  on storage.objects for select
+  to public
+  using (bucket_id = 'avatars');
+
+drop policy if exists "avatars_insert_own" on storage.objects;
+create policy "avatars_insert_own"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "avatars_update_own" on storage.objects;
+create policy "avatars_update_own"
+  on storage.objects for update
+  to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  )
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "avatars_delete_own" on storage.objects;
+create policy "avatars_delete_own"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+--------------------------------------------------
+Rezilta n ap atann lè w kouri l nan SQL Editor: Success.
+Si w wè yon erè, pa chanje anyen: voye foto erè a ban mwen.
