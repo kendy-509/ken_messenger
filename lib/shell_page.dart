@@ -7,6 +7,7 @@ import 'auth_service.dart';
 import 'call_service.dart';
 import 'contacts_page.dart';
 import 'profile_page.dart';
+import 'status_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
 /// « + New Chat » nan mitan, pwofil adwat) + paj pwofil la.
@@ -392,7 +393,9 @@ class _HomeTab extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 18),
+                StatusRow(dark: dark),
+                const SizedBox(height: 20),
                 Text(
                   t('chats'),
                   style: TextStyle(

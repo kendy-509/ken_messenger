@@ -1,0 +1,455 @@
+import 'dart:typed_data';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Statut Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
+/// 0 local, 0 demo. Yon statut dire 24 èdtan, apre sa li disparèt.
+class StatusItem {
+  const StatusItem({
+    required this.id,
+    required this.ownerId,
+    required this.ownerName,
+    required this.ownerPhone,
+    required this.ownerPhotoUrl,
+    required this.kind,
+    required this.textContent,
+    required this.textColor,
+    required this.bgIndex,
+    required this.mediaUrl,
+    required this.mediaStartMs,
+    required this.durationMs,
+    required this.createdAt,
+    required this.expiresAt,
+  });
+
+  final String id;
+  final String ownerId;
+  final String ownerName;
+  final String ownerPhone;
+  final String? ownerPhotoUrl;
+
+  /// 'text' | 'photo' | 'video' | 'voice'
+  final String kind;
+  final String textContent;
+  final int textColor;
+  final int bgIndex;
+  final String? mediaUrl;
+
+  /// Kote pati 15 segond videyo a kòmanse (trim).
+  final int mediaStartMs;
+  final int durationMs;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+
+  factory StatusItem.fromRow(Map<String, dynamic> row) {
+    return StatusItem(
+      id: row['id'] as String,
+      ownerId: row['owner_id'] as String,
+      ownerName: (row['owner_name'] as String?) ?? '',
+      ownerPhone: (row['owner_phone'] as String?) ?? '',
+      ownerPhotoUrl: row['owner_photo_url'] as String?,
+      kind: (row['kind'] as String?) ?? 'text',
+      textContent: (row['text_content'] as String?) ?? '',
+      textColor: (row['text_color'] as num?)?.toInt() ?? 0xFF111114,
+      bgIndex: (row['bg_index'] as num?)?.toInt() ?? 0,
+      mediaUrl: row['media_url'] as String?,
+      mediaStartMs: (row['media_start_ms'] as num?)?.toInt() ?? 0,
+      durationMs: (row['duration_ms'] as num?)?.toInt() ?? 5000,
+      createdAt: DateTime.parse(row['created_at'] as String).toLocal(),
+      expiresAt: DateTime.parse(row['expires_at'] as String).toLocal(),
+    );
+  }
+}
+
+/// Tout statut yon sèl moun, ansanm.
+class StatusGroup {
+  const StatusGroup({
+    required this.ownerId,
+    required this.ownerName,
+    required this.ownerPhotoUrl,
+    required this.items,
+    required this.hasUnseen,
+    required this.isMine,
+  });
+
+  final String ownerId;
+  final String ownerName;
+  final String? ownerPhotoUrl;
+  final List<StatusItem> items;
+  final bool hasUnseen;
+  final bool isMine;
+}
+
+/// Gwoupe statut yo pa moun, retire sa ki ekspire yo.
+/// Pwòp statut moun lan toujou an premye; apre, sa ki gen nouvo
+/// statut poko wè yo anvan, epi dènye poste a an premye.
+List<StatusGroup> groupStatuses(
+  List<StatusItem> items,
+  Set<String> seenIds,
+  String myId, {
+  DateTime? now,
+}) {
+  final at = now ?? DateTime.now();
+  final byOwner = <String, List<StatusItem>>{};
+  for (final item in items) {
+    if (at.isAfter(item.expiresAt)) continue;
+    byOwner.putIfAbsent(item.ownerId, () => []).add(item);
+  }
+  final groups = byOwner.entries.map((entry) {
+    final list = entry.value
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return StatusGroup(
+      ownerId: entry.key,
+      ownerName: list.first.ownerName,
+      ownerPhotoUrl: list.first.ownerPhotoUrl,
+      items: list,
+      hasUnseen: list.any((i) => !seenIds.contains(i.id)),
+      isMine: entry.key == myId,
+    );
+  }).toList();
+  groups.sort((a, b) {
+    if (a.isMine != b.isMine) return a.isMine ? -1 : 1;
+    if (a.hasUnseen != b.hasUnseen) return a.hasUnseen ? -1 : 1;
+    return b.items.last.createdAt.compareTo(a.items.last.createdAt);
+  });
+  return groups;
+}
+
+/// Trim videyo a: pati a toujou 15 segond, kòmansman an pa janm
+/// depase fen videyo a mwens 15 segond.
+int clampTrimStartMs(int startMs, int videoDurationMs) {
+  const segmentMs = 15000;
+  if (videoDurationMs <= segmentMs) return 0;
+  if (startMs < 0) return 0;
+  final maxStart = videoDurationMs - segmentMs;
+  return startMs > maxStart ? maxStart : startMs;
+}
+
+/// Yon moun ki gade yon statut, ak kilè li gade l (vrè done sèvè).
+class StatusViewer {
+  const StatusViewer({
+    required this.userId,
+    required this.name,
+    required this.photoUrl,
+    required this.viewedAt,
+  });
+
+  final String userId;
+  final String name;
+  final String? photoUrl;
+  final DateTime viewedAt;
+}
+
+/// Konstwi lis moun ki gade yo apati liy status_views yo ak
+/// pwofil yo: pwopriyetè a pa ladan l, dènye ki gade a an premye.
+List<StatusViewer> buildViewers(
+  List<Map<String, dynamic>> viewRows,
+  Map<String, Map<String, dynamic>> profilesById,
+  String ownerId,
+) {
+  final viewers = <StatusViewer>[];
+  for (final row in viewRows) {
+    final viewerId = row['viewer_id'] as String?;
+    if (viewerId == null || viewerId == ownerId) continue;
+    final profile = profilesById[viewerId];
+    viewers.add(StatusViewer(
+      userId: viewerId,
+      name: (profile?['display_name'] as String?) ?? '',
+      photoUrl: profile?['photo_url'] as String?,
+      viewedAt: DateTime.parse(row['viewed_at'] as String).toLocal(),
+    ));
+  }
+  viewers.sort((a, b) => b.viewedAt.compareTo(a.viewedAt));
+  return viewers;
+}
+
+class StatusService {
+  StatusService._();
+  static final StatusService instance = StatusService._();
+
+  SupabaseClient get _client => Supabase.instance.client;
+
+  String? get myId {
+    try {
+      return _client.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Statut yo an tan reyèl, gwoupe pa moun, ak bag ble pou nouvo yo.
+  Stream<List<StatusGroup>> groupsStream() {
+    final uid = myId;
+    if (uid == null) return Stream.value(const []);
+    return _client
+        .from('statuses')
+        .stream(primaryKey: ['id'])
+        .order('created_at', ascending: false)
+        .asyncMap((rows) async {
+          final items = rows.map(StatusItem.fromRow).toList();
+          var seen = <String>{};
+          try {
+            final views = await _client
+                .from('status_views')
+                .select('status_id')
+                .eq('viewer_id', uid);
+            seen = views.map((v) => v['status_id'] as String).toSet();
+          } catch (_) {
+            // Bag la pa bloke lis la.
+          }
+          return groupStatuses(items, seen, uid);
+        });
+  }
+
+  Future<Map<String, dynamic>> _myProfile() async {
+    final uid = myId;
+    if (uid == null) throw const AuthException('Non connecté.');
+    final rows = await _client.from('profiles').select().eq('id', uid).limit(1);
+    if (rows.isEmpty) throw const AuthException('Profil introuvable.');
+    return Map<String, dynamic>.from(rows.first);
+  }
+
+  Future<void> _insertStatus(Map<String, dynamic> values) async {
+    final profile = await _myProfile();
+    final now = DateTime.now().toUtc();
+    await _client.from('statuses').insert({
+      'owner_id': profile['id'],
+      'owner_name': profile['display_name'] ?? '',
+      'owner_phone': profile['phone'] ?? '',
+      'owner_photo_url': profile['photo_url'],
+      'expires_at': now.add(const Duration(hours: 24)).toIso8601String(),
+      ...values,
+    });
+  }
+
+  Future<void> publishText({
+    required String text,
+    required int textColor,
+    required int bgIndex,
+  }) {
+    return _insertStatus({
+      'kind': 'text',
+      'text_content': text.trim(),
+      'text_color': textColor,
+      'bg_index': bgIndex,
+      'duration_ms': 5000,
+    });
+  }
+
+  Future<String> _uploadMedia(
+    List<int> bytes,
+    String extension,
+    String contentType,
+  ) async {
+    final uid = myId;
+    if (uid == null) throw const AuthException('Non connecté.');
+    final path = '$uid/${DateTime.now().millisecondsSinceEpoch}.$extension';
+    await _client.storage.from('statuses').uploadBinary(
+          path,
+          Uint8List.fromList(bytes),
+          fileOptions: FileOptions(contentType: contentType),
+        );
+    return _client.storage.from('statuses').getPublicUrl(path);
+  }
+
+  Future<void> publishPhoto({
+    required List<int> bytes,
+    required String extension,
+    required String caption,
+  }) async {
+    final url = await _uploadMedia(bytes, extension, 'image/jpeg');
+    await _insertStatus({
+      'kind': 'photo',
+      'text_content': caption.trim(),
+      'media_url': url,
+      'duration_ms': 5000,
+    });
+  }
+
+  Future<void> publishVideo({
+    required List<int> bytes,
+    required String extension,
+    required String caption,
+    required int startMs,
+  }) async {
+    final url = await _uploadMedia(bytes, extension, 'video/mp4');
+    await _insertStatus({
+      'kind': 'video',
+      'text_content': caption.trim(),
+      'media_url': url,
+      'media_start_ms': startMs,
+      'duration_ms': 15000,
+    });
+  }
+
+  Future<void> publishVoice({
+    required List<int> bytes,
+    required int durationMs,
+  }) async {
+    final url = await _uploadMedia(bytes, 'm4a', 'audio/mp4');
+    await _insertStatus({
+      'kind': 'voice',
+      'media_url': url,
+      'duration_ms': durationMs,
+    });
+  }
+
+  Future<void> deleteStatus(StatusItem item) async {
+    await _client.from('statuses').delete().eq('id', item.id);
+    final url = item.mediaUrl;
+    if (url != null && url.contains('/statuses/')) {
+      try {
+        final path = url.split('/statuses/').last.split('?').first;
+        await _client.storage.from('statuses').remove([path]);
+      } catch (_) {
+        // Fichye a pa bloke efasman an.
+      }
+    }
+  }
+
+  Future<void> markSeen(String statusId) async {
+    final uid = myId;
+    if (uid == null) return;
+    try {
+      await _client.from('status_views').upsert(
+        {'status_id': statusId, 'viewer_id': uid},
+        onConflict: 'status_id,viewer_id',
+      );
+    } catch (_) {
+      // Wè a pa bloke gade a.
+    }
+  }
+
+  /// Kantite moun ki wè + ki renmen yon statut (pou pwopriyetè a).
+  Future<({int views, int likes})> counts(String statusId) async {
+    final views = await _client
+        .from('status_views')
+        .select('viewer_id')
+        .eq('status_id', statusId);
+    final likes = await _client
+        .from('status_likes')
+        .select('user_id')
+        .eq('status_id', statusId);
+    return (views: views.length, likes: likes.length);
+  }
+
+  /// Lis moun ki gade statut la an tan reyèl (pou pwopriyetè a):
+  /// foto, non, kilè yo gade l, apati vrè done sèvè a.
+  Stream<List<StatusViewer>> viewersStream(StatusItem item) {
+    return _client
+        .from('status_views')
+        .stream(primaryKey: ['status_id', 'viewer_id'])
+        .eq('status_id', item.id)
+        .asyncMap((rows) async {
+          final ids = rows
+              .map((r) => r['viewer_id'] as String)
+              .where((id) => id != item.ownerId)
+              .toSet()
+              .toList();
+          var profilesById = <String, Map<String, dynamic>>{};
+          if (ids.isNotEmpty) {
+            try {
+              final profiles = await _client
+                  .from('profiles')
+                  .select('id, display_name, photo_url')
+                  .inFilter('id', ids);
+              profilesById = {
+                for (final p in profiles)
+                  p['id'] as String: Map<String, dynamic>.from(p),
+              };
+            } catch (_) {
+              // Non yo pa bloke lis la.
+            }
+          }
+          return buildViewers(
+            rows.map(Map<String, dynamic>.from).toList(),
+            profilesById,
+            item.ownerId,
+          );
+        });
+  }
+
+  Future<bool> hasLiked(String statusId) async {
+    final uid = myId;
+    if (uid == null) return false;
+    final rows = await _client
+        .from('status_likes')
+        .select('user_id')
+        .eq('status_id', statusId)
+        .eq('user_id', uid)
+        .limit(1);
+    return rows.isNotEmpty;
+  }
+
+  /// J'aime: peze pou renmen, peze ankò pou retire l.
+  Future<bool> toggleLike(String statusId) async {
+    final uid = myId;
+    if (uid == null) throw const AuthException('Non connecté.');
+    if (await hasLiked(statusId)) {
+      await _client
+          .from('status_likes')
+          .delete()
+          .eq('status_id', statusId)
+          .eq('user_id', uid);
+      return false;
+    }
+    await _client.from('status_likes').insert({
+      'status_id': statusId,
+      'user_id': uid,
+    });
+    return true;
+  }
+
+  Future<void> reply(StatusItem item, String body) async {
+    final uid = myId;
+    if (uid == null) throw const AuthException('Non connecté.');
+    final profile = await _myProfile();
+    await _client.from('status_replies').insert({
+      'status_id': item.id,
+      'owner_id': item.ownerId,
+      'sender_id': uid,
+      'sender_name': profile['display_name'] ?? '',
+      'body': body.trim(),
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> repliesFor(String statusId) async {
+    final rows = await _client
+        .from('status_replies')
+        .select()
+        .eq('status_id', statusId)
+        .order('created_at');
+    return rows.map(Map<String, dynamic>.from).toList();
+  }
+
+  /// Moun mwen maske yo: yo pa wè statut mwen.
+  Future<Set<String>> hiddenUserIds() async {
+    final uid = myId;
+    if (uid == null) return {};
+    final rows = await _client
+        .from('status_hidden_from')
+        .select('hidden_user_id')
+        .eq('owner_id', uid);
+    return rows.map((r) => r['hidden_user_id'] as String).toSet();
+  }
+
+  /// Maske/demaske yon moun. Pa definitif: ou ka chanje l nenpòt lè.
+  Future<void> setHidden(String userId, bool hidden) async {
+    final uid = myId;
+    if (uid == null) throw const AuthException('Non connecté.');
+    if (hidden) {
+      await _client.from('status_hidden_from').upsert(
+        {'owner_id': uid, 'hidden_user_id': userId},
+        onConflict: 'owner_id,hidden_user_id',
+      );
+    } else {
+      await _client
+          .from('status_hidden_from')
+          .delete()
+          .eq('owner_id', uid)
+          .eq('hidden_user_id', userId);
+    }
+  }
+}
