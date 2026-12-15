@@ -919,33 +919,28 @@ class _DialerPageState extends State<DialerPage> {
                 ],
               ),
               const SizedBox(height: 18),
-              Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: _DialButton(
-                      label: t('call'),
-                      icon: Icons.call_rounded,
-                      color: const Color(0xFF22C55E),
-                      onTap: _action,
-                    ),
+                  _DialButton(
+                    label: t('call'),
+                    icon: Icons.call_rounded,
+                    color: const Color(0xFF22C55E),
+                    onTap: _action,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _DialButton(
-                      label: t('video'),
-                      icon: Icons.videocam_rounded,
-                      color: const Color(0xFF2F7CF6),
-                      onTap: _action,
-                    ),
+                  const SizedBox(height: 10),
+                  _DialButton(
+                    label: t('video'),
+                    icon: Icons.videocam_rounded,
+                    color: const Color(0xFF2F7CF6),
+                    onTap: _action,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _DialButton(
-                      label: t('message'),
-                      icon: Icons.chat_bubble_rounded,
-                      color: Colors.black,
-                      onTap: _action,
-                    ),
+                  const SizedBox(height: 10),
+                  _DialButton(
+                    label: t('message'),
+                    icon: Icons.chat_bubble_rounded,
+                    color: Colors.black,
+                    onTap: _action,
                   ),
                 ],
               ),
