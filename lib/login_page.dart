@@ -112,9 +112,9 @@ class _LoginPageState extends State<LoginPage>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Background bul vyolèt Kendy chwazi a, dèyè tout paj
-          // Se connecter la, san vwal dèyè a; anyen lòt nan paj la
-          // pa chanje.
+          // Background blan vag Kendy chwazi a, dèyè tout paj
+          // Se connecter la, san vwal, pa flou; anyen lòt nan paj
+          // la pa chanje.
           Image.asset(
             'assets/images/login_background.jpg',
             fit: BoxFit.cover,
@@ -200,8 +200,8 @@ class _LoginPageState extends State<LoginPage>
                           'Bon retour',
                           style: TextStyle(
                             fontSize: 28,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.black,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF8B7CF0),
                           ),
                         ),
                         SizedBox(height: 10),

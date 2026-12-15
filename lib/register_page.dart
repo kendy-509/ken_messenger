@@ -118,7 +118,7 @@ class _RegisterPageState extends State<RegisterPage>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Background blan swa Kendy chwazi a, dèyè tout paj
+          // Background griy blan Kendy chwazi a, dèyè tout paj
           // enskripsyon an, san vwal dèyè a; anyen lòt nan paj la
           // pa chanje.
           Image.asset(
@@ -173,7 +173,7 @@ class _RegisterPageState extends State<RegisterPage>
                           'Créer un compte',
                           style: TextStyle(
                             fontSize: 28,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w800,
                             color: Colors.black,
                           ),
                         ),
@@ -186,7 +186,7 @@ class _RegisterPageState extends State<RegisterPage>
                             style: TextStyle(
                               fontSize: 13.5,
                               height: 1.45,
-                              color: Color(0xFF6B6B72),
+                              color: Color(0xFF8B7CF0),
                             ),
                           ),
                         ),
