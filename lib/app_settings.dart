@@ -80,6 +80,8 @@ class AppSettings {
       'message': 'Message',
       'call': 'Appel',
       'soon': 'Bientôt disponible',
+      'video': 'Vidéo',
+      'dialHint': 'Composez un numéro, puis appelez ou écrivez à la personne',
       'error': 'Une erreur est survenue. Réessayez.',
     },
     'ht': {
@@ -139,6 +141,8 @@ class AppSettings {
       'message': 'Mesaj',
       'call': 'Apèl',
       'soon': 'Byento disponib',
+      'video': 'Videyo',
+      'dialHint': 'Konpoze yon nimewo, epi rele oswa ekri moun lan',
       'error': 'Yon erè rive. Eseye ankò.',
     },
     'en': {
@@ -198,6 +202,8 @@ class AppSettings {
       'message': 'Message',
       'call': 'Call',
       'soon': 'Coming soon',
+      'video': 'Video',
+      'dialHint': 'Dial a number, then call or message the person',
       'error': 'Something went wrong. Try again.',
     },
     'es': {
@@ -257,6 +263,8 @@ class AppSettings {
       'message': 'Mensaje',
       'call': 'Llamada',
       'soon': 'Próximamente',
+      'video': 'Video',
+      'dialHint': 'Marca un número y llama o escribe a la persona',
       'error': 'Algo salió mal. Inténtalo de nuevo.',
     },
   };

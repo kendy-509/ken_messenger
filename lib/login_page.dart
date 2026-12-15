@@ -109,247 +109,266 @@ class _LoginPageState extends State<LoginPage>
     final height = MediaQuery.sizeOf(context).height;
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 24),
-          child: Column(
-            children: [
-              const SizedBox(height: 8),
-              _rise(
-                SizedBox(
-                  height: height * 0.365,
-                  child: PageView.builder(
-                    controller: _pageController,
-                    itemCount: _photos.length,
-                    onPageChanged: (i) => setState(() => _page = i),
-                    itemBuilder: (context, i) {
-                      return AnimatedBuilder(
-                        animation: _pageController,
-                        builder: (context, child) {
-                          var delta = 0.0;
-                          if (_pageController.position.hasContentDimensions) {
-                            delta = (_pageController.page ?? 0) - i;
-                          }
-                          final scale = (1 - delta.abs() * 0.07).clamp(
-                            0.9,
-                            1.0,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Background Kendy chwazi a, dèyè tout paj Se connecter la.
+          // Ti vwal nwa sou li pou tèks blan yo rete lizib; anyen lòt
+          // nan paj la pa chanje.
+          Image.asset(
+            'assets/images/login_background.jpg',
+            fit: BoxFit.cover,
+            color: Colors.black.withValues(alpha: 0.58),
+            colorBlendMode: BlendMode.darken,
+          ),
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  _rise(
+                    SizedBox(
+                      height: height * 0.365,
+                      child: PageView.builder(
+                        controller: _pageController,
+                        itemCount: _photos.length,
+                        onPageChanged: (i) => setState(() => _page = i),
+                        itemBuilder: (context, i) {
+                          return AnimatedBuilder(
+                            animation: _pageController,
+                            builder: (context, child) {
+                              var delta = 0.0;
+                              if (_pageController
+                                  .position.hasContentDimensions) {
+                                delta = (_pageController.page ?? 0) - i;
+                              }
+                              final scale = (1 - delta.abs() * 0.07).clamp(
+                                0.9,
+                                1.0,
+                              );
+                              return Transform.scale(
+                                  scale: scale, child: child);
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 7),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(26),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    blurRadius: 24,
+                                    offset: const Offset(0, 14),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(26),
+                                child:
+                                    Image.asset(_photos[i], fit: BoxFit.cover),
+                              ),
+                            ),
                           );
-                          return Transform.scale(scale: scale, child: child);
                         },
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 7),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(26),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.45),
-                                blurRadius: 24,
-                                offset: const Offset(0, 14),
+                      ),
+                    ),
+                    0,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(_photos.length, (i) {
+                      final active = i == _page;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeOut,
+                        width: active ? 22 : 8,
+                        height: 8,
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0xFF8B7CF0)
+                              : const Color(0xFF3A3A40),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 18),
+                  _rise(
+                    const Column(
+                      children: [
+                        Text(
+                          'Bon retour',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(height: 10),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 36),
+                          child: Text(
+                            'En continuant, vous acceptez les conditions de Ken Messenger.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.45,
+                              color: Color(0xFF9A9AA2),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    0.15,
+                  ),
+                  const SizedBox(height: 20),
+                  _rise(
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              CountryCodeButton(
+                                country: _country,
+                                onChanged: (c) => setState(() => _country = c),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _Field(
+                                  controller: _phone,
+                                  hint: 'Numéro de téléphone',
+                                  keyboardType: TextInputType.phone,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(12),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(26),
-                            child: Image.asset(_photos[i], fit: BoxFit.cover),
+                          const SizedBox(height: 12),
+                          _Field(
+                            controller: _password,
+                            hint: 'Mot de passe',
+                            obscure: _obscure,
+                            suffix: IconButton(
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 20,
+                                color: const Color(0xFF9A9AA2),
+                              ),
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                0,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(_photos.length, (i) {
-                  final active = i == _page;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOut,
-                    width: active ? 22 : 8,
-                    height: 8,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? const Color(0xFF8B7CF0)
-                          : const Color(0xFF3A3A40),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 18),
-              _rise(
-                const Column(
-                  children: [
-                    Text(
-                      'Bon retour',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    SizedBox(height: 10),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 36),
-                      child: Text(
-                        'En continuant, vous acceptez les conditions de Ken Messenger.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.45,
-                          color: Color(0xFF9A9AA2),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                0.15,
-              ),
-              const SizedBox(height: 20),
-              _rise(
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          CountryCodeButton(
-                            country: _country,
-                            onChanged: (c) => setState(() => _country = c),
+                          if (_error != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFFFF7A7A),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 56,
+                            child: FilledButton(
+                              onPressed: _loading ? null : _login,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF8B7CF0),
+                                foregroundColor: Colors.white,
+                                disabledBackgroundColor:
+                                    const Color(0xFF5B5296),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              child: _loading
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.4,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text('Se connecter'),
+                            ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _Field(
-                              controller: _phone,
-                              hint: 'Numéro de téléphone',
-                              keyboardType: TextInputType.phone,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(12),
-                              ],
+                          const SizedBox(height: 22),
+                          // Ti bul blan: tèks pi gwo, tout bul la klike
+                          // pou moun ka peze l san pwoblèm.
+                          Center(
+                            child: Material(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                              shadowColor: Colors.black.withValues(alpha: 0.35),
+                              elevation: 6,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => const RegisterPage(),
+                                    ),
+                                  );
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 24,
+                                    vertical: 15,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          'Pas encore de compte ? ',
+                                          style: TextStyle(
+                                            fontSize: 16.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: Color(0xFF3A3A40),
+                                          ),
+                                        ),
+                                        Text(
+                                          'Créer un compte',
+                                          style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF7A68E8),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      _Field(
-                        controller: _password,
-                        hint: 'Mot de passe',
-                        obscure: _obscure,
-                        suffix: IconButton(
-                          onPressed: () => setState(() => _obscure = !_obscure),
-                          icon: Icon(
-                            _obscure
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                            size: 20,
-                            color: const Color(0xFF9A9AA2),
-                          ),
-                        ),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFFFF7A7A),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 18),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: FilledButton(
-                          onPressed: _loading ? null : _login,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF8B7CF0),
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor: const Color(0xFF5B5296),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          child: _loading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Text('Se connecter'),
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      // Ti bul blan: tèks pi gwo, tout bul la klike
-                      // pou moun ka peze l san pwoblèm.
-                      Center(
-                        child: Material(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(999),
-                          shadowColor: Colors.black.withValues(alpha: 0.35),
-                          elevation: 6,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const RegisterPage(),
-                                ),
-                              );
-                            },
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 24,
-                                vertical: 15,
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'Pas encore de compte ? ',
-                                      style: TextStyle(
-                                        fontSize: 16.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: Color(0xFF3A3A40),
-                                      ),
-                                    ),
-                                    Text(
-                                      'Créer un compte',
-                                      style: TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF7A68E8),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                    0.3,
                   ),
-                ),
-                0.3,
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

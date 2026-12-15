@@ -151,7 +151,7 @@ class _ShellPageState extends State<ShellPage> {
                                   Navigator.of(context).pop();
                                   Navigator.of(context).push(
                                     MaterialPageRoute<void>(
-                                      builder: (_) => NewChatPage(dark: dark),
+                                      builder: (_) => DialerPage(dark: dark),
                                     ),
                                   );
                                 },

@@ -115,192 +115,209 @@ class _RegisterPageState extends State<RegisterPage>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 24),
-          child: Column(
-            children: [
-              const SizedBox(height: 14),
-              _rise(
-                Stack(
-                  children: [
-                    AnimatedBuilder(
-                      animation: _float,
-                      builder: (context, _) =>
-                          _TiltedCards(progress: _float.value),
-                    ),
-                    Positioned(
-                      top: 2,
-                      left: 18,
-                      child: Material(
-                        color: Colors.black.withValues(alpha: 0.35),
-                        shape: const CircleBorder(),
-                        child: IconButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(
-                            Icons.arrow_back,
-                            size: 21,
-                            color: Colors.white,
-                          ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Background Kendy chwazi a, dèyè tout paj enskripsyon an.
+          // Ti vwal nwa sou li pou tèks blan yo rete lizib; anyen lòt
+          // nan paj la pa chanje.
+          Image.asset(
+            'assets/images/register_background.jpg',
+            fit: BoxFit.cover,
+            color: Colors.black.withValues(alpha: 0.58),
+            colorBlendMode: BlendMode.darken,
+          ),
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: Column(
+                children: [
+                  const SizedBox(height: 14),
+                  _rise(
+                    Stack(
+                      children: [
+                        AnimatedBuilder(
+                          animation: _float,
+                          builder: (context, _) =>
+                              _TiltedCards(progress: _float.value),
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-                0,
-              ),
-              const SizedBox(height: 22),
-
-              _rise(
-                const Column(
-                  children: [
-                    Text(
-                      'Créer un compte',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    SizedBox(height: 10),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 36),
-                      child: Text(
-                        'En continuant, vous acceptez les conditions de Ken Messenger.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.45,
-                          color: Color(0xFF9A9AA2),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                0.15,
-              ),
-              const SizedBox(height: 20),
-              _rise(
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: Column(
-                    children: [
-                      _field(
-                        _name,
-                        'Nom complet',
-                        textInputAction: TextInputAction.next,
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          CountryCodeButton(
-                            country: _country,
-                            onChanged: (c) => setState(() => _country = c),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _field(
-                              _phone,
-                              'Numéro de téléphone',
-                              keyboardType: TextInputType.phone,
-                              textInputAction: TextInputAction.next,
-                              formatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(12),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _field(
-                        _password,
-                        'Mot de passe',
-                        obscure: _obscure,
-                        suffix: IconButton(
-                          onPressed: () => setState(() => _obscure = !_obscure),
-                          icon: Icon(
-                            _obscure
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                            size: 20,
-                            color: const Color(0xFF9A9AA2),
-                          ),
-                        ),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFFFF7A7A),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 18),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: FilledButton(
-                          onPressed: _loading ? null : _register,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF8B7CF0),
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor: const Color(0xFF5B5296),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          child: _loading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Text("S'inscrire"),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text(
-                            'Déjà un compte ? ',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFFC9C9D1),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () => Navigator.of(context).pop(),
-                            child: const Text(
-                              'Se connecter',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF8B7CF0),
+                        Positioned(
+                          top: 2,
+                          left: 18,
+                          child: Material(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            shape: const CircleBorder(),
+                            child: IconButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              icon: const Icon(
+                                Icons.arrow_back,
+                                size: 21,
+                                color: Colors.white,
                               ),
                             ),
                           ),
+                        ),
+                      ],
+                    ),
+                    0,
+                  ),
+                  const SizedBox(height: 22),
+
+                  _rise(
+                    const Column(
+                      children: [
+                        Text(
+                          'Créer un compte',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(height: 10),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 36),
+                          child: Text(
+                            'En continuant, vous acceptez les conditions de Ken Messenger.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.45,
+                              color: Color(0xFF9A9AA2),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    0.15,
+                  ),
+                  const SizedBox(height: 20),
+                  _rise(
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      child: Column(
+                        children: [
+                          _field(
+                            _name,
+                            'Nom complet',
+                            textInputAction: TextInputAction.next,
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              CountryCodeButton(
+                                country: _country,
+                                onChanged: (c) => setState(() => _country = c),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _field(
+                                  _phone,
+                                  'Numéro de téléphone',
+                                  keyboardType: TextInputType.phone,
+                                  textInputAction: TextInputAction.next,
+                                  formatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(12),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _field(
+                            _password,
+                            'Mot de passe',
+                            obscure: _obscure,
+                            suffix: IconButton(
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 20,
+                                color: const Color(0xFF9A9AA2),
+                              ),
+                            ),
+                          ),
+                          if (_error != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFFFF7A7A),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 56,
+                            child: FilledButton(
+                              onPressed: _loading ? null : _register,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF8B7CF0),
+                                foregroundColor: Colors.white,
+                                disabledBackgroundColor: const Color(
+                                  0xFF5B5296,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              child: _loading
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.4,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text("S'inscrire"),
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Text(
+                                'Déjà un compte ? ',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Color(0xFFC9C9D1),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => Navigator.of(context).pop(),
+                                child: const Text(
+                                  'Se connecter',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF8B7CF0),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
-                    ],
+                    ),
+                    0.3,
                   ),
-                ),
-                0.3,
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

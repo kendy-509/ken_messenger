@@ -99,7 +99,18 @@ class PersonTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = _Palette(dark);
     final t = AppSettings.instance.t;
-    return Container(
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PersonProfilePage(
+            dark: dark,
+            name: name,
+            phone: phone,
+            photoUrl: photoUrl,
+          ),
+        ),
+      ),
+      child: Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
@@ -143,6 +154,7 @@ class PersonTile extends StatelessWidget {
             onTap: () => _soon(context),
           ),
         ],
+      ),
       ),
     );
   }
@@ -546,6 +558,482 @@ class _NewContactPageState extends State<NewContactPage> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Pwofil an gran plan: klike sou yon kontak/moun louvri pwofil li,
+/// foto an gwo, non, nimewo, ikon mesaj + apèl, flèch pou soti.
+class PersonProfilePage extends StatelessWidget {
+  const PersonProfilePage({
+    super.key,
+    required this.dark,
+    required this.name,
+    required this.phone,
+    this.photoUrl,
+  });
+
+  final bool dark;
+  final String name;
+  final String phone;
+  final String? photoUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(dark);
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: p.fg,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: Icon(Icons.arrow_back_rounded, color: p.fg, size: 26),
+        ),
+        title: Text(
+          t('profile'),
+          style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+        ),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+        child: Column(
+          children: [
+            PersonAvatar(name: name, radius: 72, photoUrl: photoUrl),
+            const SizedBox(height: 20),
+            Text(
+              name,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.w800,
+                color: p.fg,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(phone, style: TextStyle(fontSize: 17, color: p.sub)),
+            const SizedBox(height: 34),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _ProfileAction(
+                  dark: dark,
+                  icon: Icons.chat_bubble_rounded,
+                  label: t('message'),
+                  color: const Color(0xFF8B7CF0),
+                  onTap: () => _soon(context),
+                ),
+                const SizedBox(width: 22),
+                _ProfileAction(
+                  dark: dark,
+                  icon: Icons.call_rounded,
+                  label: t('call'),
+                  color: const Color(0xFF22C55E),
+                  onTap: () => _soon(context),
+                ),
+                const SizedBox(width: 22),
+                _ProfileAction(
+                  dark: dark,
+                  icon: Icons.videocam_rounded,
+                  label: t('video'),
+                  color: const Color(0xFF2F7CF6),
+                  onTap: () => _soon(context),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileAction extends StatelessWidget {
+  const _ProfileAction({
+    required this.dark,
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final bool dark;
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(dark);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Material(
+          color: color,
+          shape: const CircleBorder(),
+          child: IconButton(
+            onPressed: onTap,
+            icon: Icon(icon, color: Colors.white, size: 26),
+            constraints: const BoxConstraints.tightFor(width: 62, height: 62),
+            padding: EdgeInsets.zero,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: p.fg,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Composer un numéro: paj klavye a, menm jan ak modèl demo a men pi bèl,
+/// opsyon yo pi anlè. Nimewo a chèche kont lan sou sèvè a.
+class DialerPage extends StatefulWidget {
+  const DialerPage({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  State<DialerPage> createState() => _DialerPageState();
+}
+
+class _DialerPageState extends State<DialerPage> {
+  final _field = TextEditingController();
+  String _number = '';
+  Map<String, dynamic>? _found;
+  bool _searching = false;
+  Timer? _debounce;
+
+  static const _keys = [
+    ('1', ''),
+    ('2', 'ABC'),
+    ('3', 'DEF'),
+    ('4', 'GHI'),
+    ('5', 'JKL'),
+    ('6', 'MNO'),
+    ('7', 'PQRS'),
+    ('8', 'TUV'),
+    ('9', 'WXYZ'),
+    ('+', ''),
+    ('0', ''),
+    ('#', ''),
+  ];
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _setNumber(String value) {
+    setState(() => _number = value);
+    if (_field.text != value) {
+      _field.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+    }
+    _scheduleSearch();
+  }
+
+  void _press(String key) {
+    if (_number.length >= 16) return;
+    _setNumber(_number + key);
+  }
+
+  void _backspace() {
+    if (_number.isEmpty) return;
+    _setNumber(_number.substring(0, _number.length - 1));
+  }
+
+  void _scheduleSearch() {
+    _debounce?.cancel();
+    final digits = _number.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length < 8) {
+      setState(() {
+        _found = null;
+        _searching = false;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 350), () async {
+      setState(() => _searching = true);
+      try {
+        final profile =
+            await AuthService.instance.findProfileByPhone(_number);
+        if (mounted) setState(() => _found = profile);
+      } catch (_) {
+        if (mounted) setState(() => _found = null);
+      } finally {
+        if (mounted) setState(() => _searching = false);
+      }
+    });
+  }
+
+  void _action() {
+    final t = AppSettings.instance.t;
+    if (_found == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(t('notFound'))));
+      return;
+    }
+    _soon(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(widget.dark);
+    final digits = _number.replaceAll(RegExp(r'[^0-9]'), '');
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: p.fg,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: Icon(Icons.arrow_back_rounded, color: p.fg, size: 26),
+        ),
+        title: Text(
+          t('compose'),
+          style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+        ),
+        actions: [
+          IconButton(
+            onPressed: _number.isEmpty ? null : _backspace,
+            icon: Icon(
+              Icons.backspace_outlined,
+              color: _number.isEmpty ? p.sub : p.fg,
+              size: 25,
+            ),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(26, 8, 26, 26),
+        child: Column(
+          children: [
+            SizedBox(
+              height: 96,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: _field,
+                    keyboardType: TextInputType.phone,
+                    textAlign: TextAlign.center,
+                    maxLength: 16,
+                    onChanged: _setNumber,
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                      letterSpacing: 1.2,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: t('dialHint'),
+                      hintStyle: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w500,
+                        color: p.sub,
+                        letterSpacing: 0,
+                      ),
+                      counterText: '',
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 22,
+                    child: _number.isEmpty
+                        ? const SizedBox.shrink()
+                        : Center(
+                            child: _searching
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2.2),
+                                  )
+                                : _found != null
+                                    ? Text(
+                                        '${t('found')} : ${_found!['display_name'] ?? ''}',
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF22C55E),
+                                        ),
+                                      )
+                                    : digits.length >= 8
+                                        ? Text(
+                                            t('notFound'),
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                                fontSize: 14, color: p.sub),
+                                          )
+                                        : const SizedBox.shrink(),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Column(
+                children: [
+                  for (var row = 0; row < 4; row++)
+                    Expanded(
+                      child: Row(
+                        children: [
+                          for (var col = 0; col < 3; col++)
+                            Expanded(
+                              child: _DialKey(
+                                dark: widget.dark,
+                                digit: _keys[row * 3 + col].$1,
+                                letters: _keys[row * 3 + col].$2,
+                                onTap: () =>
+                                    _press(_keys[row * 3 + col].$1),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _DialButton(
+                    label: t('call'),
+                    icon: Icons.call_rounded,
+                    color: const Color(0xFF22C55E),
+                    onTap: _action,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _DialButton(
+                    label: t('video'),
+                    icon: Icons.videocam_rounded,
+                    color: const Color(0xFF2F7CF6),
+                    onTap: _action,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _DialButton(
+                    label: t('message'),
+                    icon: Icons.chat_bubble_rounded,
+                    color: Colors.black,
+                    onTap: _action,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DialButton extends StatelessWidget {
+  const _DialButton({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 56,
+      child: FilledButton.icon(
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+        ),
+        icon: Icon(icon, size: 20),
+        label: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _DialKey extends StatelessWidget {
+  const _DialKey({
+    required this.dark,
+    required this.digit,
+    required this.letters,
+    required this.onTap,
+  });
+
+  final bool dark;
+  final String digit;
+  final String letters;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(dark);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              digit,
+              style: TextStyle(
+                fontSize: 34,
+                fontWeight: FontWeight.w600,
+                color: p.fg,
+              ),
+            ),
+            if (letters.isNotEmpty)
+              Text(
+                letters,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: p.sub,
+                  letterSpacing: 2.4,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
