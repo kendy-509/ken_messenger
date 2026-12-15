@@ -47,22 +47,35 @@ class AuthService {
 
   Future<void> signOut() => _client.auth.signOut();
 
+  /// Dènye pwofil sèvè a voye a, kenbe an memwa pou foto a pa flache
+  /// (reflè K a) lè moun lan chanje paj. Sèvè a rete sous verite a.
+  Map<String, dynamic>? _cachedProfile;
+
   /// Pwofil an tan reyèl depi sèvè a (realtime, san reta).
-  Stream<Map<String, dynamic>?> myProfileStream() {
+  /// Kach la parèt anvan, apre kouran sèvè a mete l ajou.
+  Stream<Map<String, dynamic>?> myProfileStream() async* {
     User? user;
     try {
       user = currentUser;
     } catch (_) {
-      return Stream.value(null);
+      yield null;
+      return;
     }
-    if (user == null) return Stream.value(null);
-    return _client
+    if (user == null) {
+      yield null;
+      return;
+    }
+    if (_cachedProfile != null) yield _cachedProfile;
+    yield* _client
         .from('profiles')
         .stream(primaryKey: ['id'])
         .eq('id', user.id)
-        .map((rows) => rows.isEmpty ? null : rows.first);
+        .map((rows) {
+          final profile = rows.isEmpty ? null : rows.first;
+          if (profile != null) _cachedProfile = profile;
+          return profile;
+        });
   }
-
 
   /// Chanje non an sou sèvè a.
   Future<void> updateName(String name) async {
@@ -84,10 +97,9 @@ class AuthService {
           fileOptions: const FileOptions(upsert: true),
         );
     final url = _client.storage.from('avatars').getPublicUrl(path);
-    await _client
-        .from('profiles')
-        .update({'photo_url': '$url?v=${DateTime.now().millisecondsSinceEpoch}'})
-        .eq('id', user.id);
+    await _client.from('profiles').update({
+      'photo_url': '$url?v=${DateTime.now().millisecondsSinceEpoch}'
+    }).eq('id', user.id);
   }
 
   /// Chanje modpas la sou sèvè a.
@@ -118,6 +130,95 @@ class AuthService {
         .limit(1);
     if (rows.isEmpty) return null;
     return Map<String, dynamic>.from(rows.first);
+  }
+
+  /// Kontak sove yo, an tan reyèl depi sèvè a (tab contacts).
+  /// Chak kontak anrichi ak foto pwofil la si nimewo a gen kont.
+  Stream<List<Map<String, dynamic>>> contactsStream() {
+    User? user;
+    try {
+      user = currentUser;
+    } catch (_) {
+      return Stream.value(const []);
+    }
+    if (user == null) return Stream.value(const []);
+    return _client
+        .from('contacts')
+        .stream(primaryKey: ['id'])
+        .eq('owner_id', user.id)
+        .order('contact_name')
+        .asyncMap((rows) async {
+          final contacts = rows.map(Map<String, dynamic>.from).toList();
+          if (contacts.isEmpty) return contacts;
+          try {
+            final phones =
+                contacts.map((c) => c['contact_phone'] as String).toList();
+            final profiles = await _client
+                .from('profiles')
+                .select()
+                .inFilter('phone', phones);
+            final byPhone = {
+              for (final p in profiles) p['phone'] as String: p,
+            };
+            for (final c in contacts) {
+              final p = byPhone[c['contact_phone']];
+              if (p != null) {
+                c['photo_url'] = p['photo_url'];
+                c['profile_name'] = p['display_name'];
+              }
+            }
+          } catch (_) {
+            // Foto a pa bloke lis la.
+          }
+          return contacts;
+        });
+  }
+
+  /// Sove yon kontak sou sèvè a (non + nimewo konplè).
+  Future<void> saveContact({
+    required String name,
+    required String phone,
+  }) async {
+    final user = currentUser;
+    if (user == null) throw const AuthException('Non connecté.');
+    await _client.from('contacts').upsert(
+      {
+        'owner_id': user.id,
+        'contact_name': name.trim(),
+        'contact_phone': KmConfig.normalizePhone(phone),
+      },
+      onConflict: 'owner_id,contact_phone',
+    );
+  }
+
+  /// Chèche moun ki nimewo yo kòmanse ak sa moun lan konpoze a,
+  /// dirèkteman sou sèvè a (vrè nimewo yo sèlman).
+  Future<List<Map<String, dynamic>>> searchProfilesByPrefix(
+    String composed,
+  ) async {
+    final digits = composed.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length < 3) return const [];
+    final patterns = <String>{'+$digits%'};
+    if (!digits.startsWith('509')) patterns.add('+509$digits%');
+    final found = <String, Map<String, dynamic>>{};
+    for (final pattern in patterns) {
+      final rows = await _client
+          .from('profiles')
+          .select()
+          .ilike('phone', pattern)
+          .order('display_name')
+          .limit(20);
+      for (final row in rows) {
+        final profile = Map<String, dynamic>.from(row);
+        found[profile['phone'] as String] = profile;
+      }
+    }
+    final myPhone = settings['phone'] as String?;
+    found.remove(myPhone);
+    final list = found.values.toList()
+      ..sort((a, b) => ((a['display_name'] as String?) ?? '')
+          .compareTo((b['display_name'] as String?) ?? ''));
+    return list;
   }
 
   static String friendlyError(Object error) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'contacts_page.dart';
 import 'profile_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
@@ -41,12 +42,15 @@ class _ShellPageState extends State<ShellPage> {
           final bg = dark ? const Color(0xFF0B0B0D) : Colors.white;
           return Scaffold(
             backgroundColor: bg,
-            body: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 320),
-              switchInCurve: Curves.easeOutCubic,
-              child: _tab == 0
-                  ? _HomeTab(key: const ValueKey('home'), dark: dark)
-                  : ProfilePage(key: const ValueKey('profile'), dark: dark),
+            // Tab bar la flote pou kont li sou kontni an, san fon anba l.
+            extendBody: true,
+            // Paj yo rete vivan: foto pwofil la pa rechaje, pa gen flache.
+            body: IndexedStack(
+              index: _tab,
+              children: [
+                _HomeTab(dark: dark),
+                ProfilePage(dark: dark),
+              ],
             ),
             bottomNavigationBar: _TabBar(
               dark: dark,
@@ -95,9 +99,8 @@ class _ShellPageState extends State<ShellPage> {
                       children: [
                         Container(
                           decoration: BoxDecoration(
-                            color: dark
-                                ? const Color(0xFF1C1C20)
-                                : Colors.white,
+                            color:
+                                dark ? const Color(0xFF1C1C20) : Colors.white,
                             borderRadius: BorderRadius.circular(26),
                             boxShadow: [
                               BoxShadow(
@@ -117,7 +120,11 @@ class _ShellPageState extends State<ShellPage> {
                                 subtitle: t('newChatSub'),
                                 onTap: () {
                                   Navigator.of(context).pop();
-                                  _openLookup(context, dark, t('newChat'));
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => NewChatPage(dark: dark),
+                                    ),
+                                  );
                                 },
                               ),
                               _SheetOption(
@@ -127,7 +134,12 @@ class _ShellPageState extends State<ShellPage> {
                                 subtitle: t('newContactSub'),
                                 onTap: () {
                                   Navigator.of(context).pop();
-                                  _openLookup(context, dark, t('newContact'));
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          NewContactPage(dark: dark),
+                                    ),
+                                  );
                                 },
                               ),
                               _SheetOption(
@@ -137,7 +149,11 @@ class _ShellPageState extends State<ShellPage> {
                                 subtitle: t('composeSub'),
                                 onTap: () {
                                   Navigator.of(context).pop();
-                                  _openLookup(context, dark, t('compose'));
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => NewChatPage(dark: dark),
+                                    ),
+                                  );
                                 },
                               ),
                             ],
@@ -174,14 +190,6 @@ class _ShellPageState extends State<ShellPage> {
           ),
         );
       },
-    );
-  }
-
-  void _openLookup(BuildContext context, bool dark, String title) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => LookupPage(title: title, dark: dark),
-      ),
     );
   }
 }
@@ -326,7 +334,7 @@ class _TabBar extends StatelessWidget {
 }
 
 class _HomeTab extends StatelessWidget {
-  const _HomeTab({super.key, required this.dark});
+  const _HomeTab({required this.dark});
 
   final bool dark;
 
@@ -335,274 +343,123 @@ class _HomeTab extends StatelessWidget {
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 14, 22, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    // Background Akèy la, epi kontak sove yo parèt la menm:
+    // Akèy la se lis kontak/diskisyon an.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset(
+          'assets/images/home_background.jpg',
+          fit: BoxFit.cover,
+          color: dark ? Colors.black.withValues(alpha: 0.82) : null,
+          colorBlendMode: dark ? BlendMode.darken : null,
+        ),
+        SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 14, 22, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    'Ken Messenger',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      color: fg,
-                      letterSpacing: -0.4,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Ken Messenger',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
                     ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => NewChatPage(dark: dark),
+                        ),
+                      ),
+                      icon: Icon(Icons.search_rounded, size: 26, color: fg),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                Text(
+                  t('chats'),
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
                   ),
                 ),
-                IconButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          LookupPage(title: t('search'), dark: dark),
-                    ),
+                const SizedBox(height: 14),
+                Expanded(
+                  child: StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: AuthService.instance.contactsStream(),
+                    builder: (context, snapshot) {
+                      final contacts = snapshot.data ?? const [];
+                      if (contacts.isEmpty) {
+                        return Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 92,
+                                height: 92,
+                                decoration: BoxDecoration(
+                                  color: dark
+                                      ? const Color(0xFF1C1C20)
+                                      : Colors.white.withValues(alpha: 0.75),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                  size: 40,
+                                  color: Color(0xFF8B7CF0),
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              Text(
+                                t('emptyTitle'),
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: fg,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                t('emptyText'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 14, color: sub),
+                              ),
+                              const SizedBox(height: 110),
+                            ],
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 116),
+                        itemCount: contacts.length,
+                        itemBuilder: (context, i) {
+                          final c = contacts[i];
+                          return PersonTile(
+                            dark: dark,
+                            name: (c['contact_name'] as String?) ?? '',
+                            phone: (c['contact_phone'] as String?) ?? '',
+                            photoUrl: c['photo_url'] as String?,
+                          );
+                        },
+                      );
+                    },
                   ),
-                  icon: Icon(Icons.search_rounded, size: 26, color: fg),
                 ),
               ],
             ),
-            const SizedBox(height: 22),
-            Text(
-              t('chats'),
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-                color: fg,
-              ),
-            ),
-            Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 92,
-                      height: 92,
-                      decoration: BoxDecoration(
-                        color: dark
-                            ? const Color(0xFF1C1C20)
-                            : const Color(0xFFF3F2FA),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 40,
-                        color: Color(0xFF8B7CF0),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      t('emptyTitle'),
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: fg,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      t('emptyText'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: sub),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
-}
-
-/// Chèche yon kont pa nimewo sou sèvè a (New Chat / New Contact / konpoze).
-class LookupPage extends StatefulWidget {
-  const LookupPage({super.key, required this.title, required this.dark});
-
-  final String title;
-  final bool dark;
-
-  @override
-  State<LookupPage> createState() => _LookupPageState();
-}
-
-class _LookupPageState extends State<LookupPage> {
-  final _phone = TextEditingController();
-  bool _loading = false;
-  Map<String, dynamic>? _result;
-  bool _searched = false;
-
-  @override
-  void dispose() {
-    _phone.dispose();
-    super.dispose();
-  }
-
-  Future<void> _search() async {
-    if (_phone.text.trim().isEmpty) return;
-    setState(() {
-      _loading = true;
-      _searched = false;
-    });
-    try {
-      final found =
-          await AuthService.instance.findProfileByPhone(_phone.text);
-      if (!mounted) return;
-      setState(() {
-        _result = found;
-        _searched = true;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppSettings.instance.t('error'))),
-      );
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = AppSettings.instance.t;
-    final dark = widget.dark;
-    final bg = dark ? const Color(0xFF0B0B0D) : Colors.white;
-    final fg = dark ? Colors.white : const Color(0xFF111114);
-    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-    final field = dark ? const Color(0xFF1C1C20) : const Color(0xFFF5F5F7);
-    return Scaffold(
-      backgroundColor: bg,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: fg,
-        title: Text(
-          widget.title,
-          style: TextStyle(fontWeight: FontWeight.w800, color: fg),
-        ),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _phone,
-              keyboardType: TextInputType.phone,
-              style: TextStyle(color: fg, fontSize: 17),
-              decoration: InputDecoration(
-                hintText: '+509 0000 0000',
-                hintStyle: TextStyle(color: sub),
-                filled: true,
-                fillColor: field,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 54,
-              child: FilledButton(
-                onPressed: _loading ? null : _search,
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.black,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(27),
-                  ),
-                ),
-                child: _loading
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.4,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(
-                        t('find'),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-              ),
-            ),
-            const SizedBox(height: 26),
-            if (_searched && _result == null)
-              Text(
-                t('notFound'),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 15, color: sub),
-              ),
-            if (_result != null)
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: field,
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 28,
-                      backgroundColor: const Color(0xFF8B7CF0),
-                      backgroundImage: _result!['photo_url'] != null
-                          ? NetworkImage(_result!['photo_url'] as String)
-                          : null,
-                      child: _result!['photo_url'] == null
-                          ? Text(
-                              ((_result!['display_name'] as String?) ?? 'K')
-                                  .characters
-                                  .first
-                                  .toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 20,
-                              ),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            (_result!['display_name'] as String?) ?? '',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: fg,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            (_result!['phone'] as String?) ?? '',
-                            style: TextStyle(fontSize: 14, color: sub),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.check_circle_rounded,
-                        color: Color(0xFF2ECC71), size: 26),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 }

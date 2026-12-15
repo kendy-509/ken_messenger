@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'contacts_page.dart';
 import 'welcome_page.dart';
 
 /// Paj pwofil la, menm jan ak modèl la: tit Profil, kat foto+non+nimewo,
@@ -31,165 +32,150 @@ class ProfilePage extends StatelessWidget {
         ),
         SafeArea(
           child: StreamBuilder<Map<String, dynamic>?>(
-        stream: AuthService.instance.myProfileStream(),
-        builder: (context, snapshot) {
-          final profile = snapshot.data;
-          final name = (profile?['display_name'] as String?) ?? 'Ken Messenger';
-          final phone = (profile?['phone'] as String?) ?? '';
-          final photo = profile?['photo_url'] as String?;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
-            children: [
-              Text(
-                t('profile'),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  color: fg,
-                ),
-              ),
-              const SizedBox(height: 22),
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: card,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color:
-                          Colors.black.withValues(alpha: dark ? 0.35 : 0.06),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
+            stream: AuthService.instance.myProfileStream(),
+            builder: (context, snapshot) {
+              final profile = snapshot.data;
+              final name =
+                  (profile?['display_name'] as String?) ?? 'Ken Messenger';
+              final phone = (profile?['phone'] as String?) ?? '';
+              final photo = profile?['photo_url'] as String?;
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(22, 14, 22, 116),
+                children: [
+                  Text(
+                    t('profile'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: fg,
                     ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 32,
-                      backgroundColor: const Color(0xFF8B7CF0),
-                      backgroundImage:
-                          photo != null ? NetworkImage(photo) : null,
-                      child: photo == null
-                          ? Text(
-                              name.characters.first.toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 24,
-                                fontWeight: FontWeight.w700,
+                  ),
+                  const SizedBox(height: 22),
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: card,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black
+                              .withValues(alpha: dark ? 0.35 : 0.06),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        PersonAvatar(name: name, radius: 32, photoUrl: photo),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: fg,
+                                ),
                               ),
-                            )
-                          : null,
+                              const SizedBox(height: 3),
+                              Text(
+                                phone,
+                                style: TextStyle(fontSize: 14, color: sub),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: fg,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            phone,
-                            style: TextStyle(fontSize: 14, color: sub),
-                          ),
-                        ],
+                  ),
+                  _SectionTitle(t('account'), sub),
+                  _Group(
+                    dark: dark,
+                    children: [
+                      _Row(
+                        dark: dark,
+                        icon: Icons.person_outline_rounded,
+                        label: t('manageProfile'),
+                        onTap: () => _push(
+                          context,
+                          ManageProfilePage(dark: dark, profile: profile),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              _SectionTitle(t('account'), sub),
-              _Group(
-                dark: dark,
-                children: [
-                  _Row(
-                    dark: dark,
-                    icon: Icons.person_outline_rounded,
-                    label: t('manageProfile'),
-                    onTap: () => _push(
-                      context,
-                      ManageProfilePage(dark: dark, profile: profile),
-                    ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.lock_outline_rounded,
+                        label: t('passwordSecurity'),
+                        onTap: () => _push(context, PasswordPage(dark: dark)),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.notifications_none_rounded,
+                        label: t('notifications'),
+                        onTap: () =>
+                            _push(context, NotificationsPage(dark: dark)),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.language_rounded,
+                        label: t('language'),
+                        trailing: AppSettings
+                            .languageNames[AppSettings.instance.language.value],
+                        onTap: () => _push(context, LanguagePage(dark: dark)),
+                      ),
+                    ],
                   ),
-                  _Row(
+                  _SectionTitle(t('preferences'), sub),
+                  _Group(
                     dark: dark,
-                    icon: Icons.lock_outline_rounded,
-                    label: t('passwordSecurity'),
-                    onTap: () =>
-                        _push(context, PasswordPage(dark: dark)),
+                    children: [
+                      _Row(
+                        dark: dark,
+                        icon: Icons.brightness_6_outlined,
+                        label: t('theme'),
+                        trailing: dark ? t('dark') : t('light'),
+                        onTap: () => _push(context, ThemePage(dark: dark)),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.info_outline_rounded,
+                        label: t('about'),
+                        onTap: () => _push(context, AboutPage(dark: dark)),
+                      ),
+                    ],
                   ),
-                  _Row(
+                  _SectionTitle(t('support'), sub),
+                  _Group(
                     dark: dark,
-                    icon: Icons.notifications_none_rounded,
-                    label: t('notifications'),
-                    onTap: () =>
-                        _push(context, NotificationsPage(dark: dark)),
-                  ),
-                  _Row(
-                    dark: dark,
-                    icon: Icons.language_rounded,
-                    label: t('language'),
-                    trailing: AppSettings.languageNames[
-                        AppSettings.instance.language.value],
-                    onTap: () => _push(context, LanguagePage(dark: dark)),
-                  ),
-                ],
-              ),
-              _SectionTitle(t('preferences'), sub),
-              _Group(
-                dark: dark,
-                children: [
-                  _Row(
-                    dark: dark,
-                    icon: Icons.brightness_6_outlined,
-                    label: t('theme'),
-                    trailing: dark ? t('dark') : t('light'),
-                    onTap: () => _push(context, ThemePage(dark: dark)),
-                  ),
-                  _Row(
-                    dark: dark,
-                    icon: Icons.info_outline_rounded,
-                    label: t('about'),
-                    onTap: () => _push(context, AboutPage(dark: dark)),
-                  ),
-                ],
-              ),
-              _SectionTitle(t('support'), sub),
-              _Group(
-                dark: dark,
-                children: [
-                  _Row(
-                    dark: dark,
-                    icon: Icons.help_outline_rounded,
-                    label: t('helpCenter'),
-                    onTap: () => _push(context, HelpPage(dark: dark)),
-                  ),
-                  _Row(
-                    dark: dark,
-                    icon: Icons.shield_outlined,
-                    label: t('privacy'),
-                    onTap: () => _push(context, PrivacyPage(dark: dark)),
-                  ),
-                  _Row(
-                    dark: dark,
-                    icon: Icons.logout_rounded,
-                    label: t('logout'),
-                    danger: true,
-                    onTap: () => _confirmLogout(context),
+                    children: [
+                      _Row(
+                        dark: dark,
+                        icon: Icons.help_outline_rounded,
+                        label: t('helpCenter'),
+                        onTap: () => _push(context, HelpPage(dark: dark)),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.shield_outlined,
+                        label: t('privacy'),
+                        onTap: () => _push(context, PrivacyPage(dark: dark)),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.logout_rounded,
+                        label: t('logout'),
+                        danger: true,
+                        onTap: () => _confirmLogout(context),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
-          );
-          },
+              );
+            },
           ),
         ),
       ],
@@ -421,15 +407,11 @@ class _ManageProfilePageState extends State<ManageProfilePage>
             Center(
               child: Stack(
                 children: [
-                  CircleAvatar(
+                  PersonAvatar(
+                    name: (widget.profile?['display_name'] as String?) ??
+                        'Ken Messenger',
                     radius: 52,
-                    backgroundColor: const Color(0xFF8B7CF0),
-                    backgroundImage:
-                        photo != null ? NetworkImage(photo) : null,
-                    child: photo == null
-                        ? const Icon(Icons.person_rounded,
-                            size: 52, color: Colors.white)
-                        : null,
+                    photoUrl: photo,
                   ),
                   Positioned(
                     right: 0,
@@ -553,8 +535,7 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
               decoration: decoration(t('confirmPassword')),
             ),
             const SizedBox(height: 22),
-            blackButton(t('save'), _loading ? null : _save,
-                loading: _loading),
+            blackButton(t('save'), _loading ? null : _save, loading: _loading),
           ],
         ),
       ),
@@ -643,10 +624,8 @@ class _NotificationsPageState extends State<NotificationsPage>
           children: [
             _toggle(t('notifMessages'), _messages,
                 (v) => setState(() => _messages = v)),
-            _toggle(
-                t('notifCalls'), _calls, (v) => setState(() => _calls = v)),
-            _toggle(
-                t('notifGames'), _games, (v) => setState(() => _games = v)),
+            _toggle(t('notifCalls'), _calls, (v) => setState(() => _calls = v)),
+            _toggle(t('notifGames'), _games, (v) => setState(() => _games = v)),
           ],
         ),
       ),
@@ -752,8 +731,7 @@ class ThemePage extends StatelessWidget with _SubPageMixin {
               Navigator.of(context).pop();
             },
             child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
               child: Row(
                 children: [
                   Icon(icon, color: fg, size: 23),
