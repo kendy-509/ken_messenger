@@ -9,7 +9,7 @@ import 'home_page.dart';
 
 /// Enskripsyon: non, nimewo, modpas. Pa gen bio.
 /// Foto anlè yo an stil panche menm jan ak premye paj la
-/// (welcome): foto mont lan nan mitan, pi gwo, dwat,
+/// (welcome): foto bul vyolèt yo nan mitan, pi gwo, dwat,
 /// 2 foto yo bò kote l, pi piti, panche, dèyè l.
 /// Menm chan, menm bouton ak login lan, animasyon dous.
 class RegisterPage extends StatefulWidget {
@@ -118,46 +118,49 @@ class _RegisterPageState extends State<RegisterPage>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Background Kendy chwazi a, dèyè tout paj enskripsyon an.
-          // Ti vwal nwa sou li pou tèks blan yo rete lizib; anyen lòt
-          // nan paj la pa chanje.
+          // Background blan swa Kendy chwazi a, dèyè tout paj
+          // enskripsyon an, san vwal dèyè a; anyen lòt nan paj la
+          // pa chanje.
           Image.asset(
             'assets/images/register_background.jpg',
             fit: BoxFit.cover,
-            color: Colors.black.withValues(alpha: 0.58),
-            colorBlendMode: BlendMode.darken,
           ),
           SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.only(bottom: 24),
               child: Column(
                 children: [
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
+                  // Flèch retou a nan kwen anwo agòch, sou pwòp
+                  // ranje l, byen chita — li pa sou kat yo, li pa
+                  // bouche imaj yo.
                   _rise(
-                    Stack(
-                      children: [
-                        AnimatedBuilder(
-                          animation: _float,
-                          builder: (context, _) =>
-                              _TiltedCards(progress: _float.value),
-                        ),
-                        Positioned(
-                          top: 2,
-                          left: 18,
-                          child: Material(
-                            color: Colors.black.withValues(alpha: 0.35),
-                            shape: const CircleBorder(),
-                            child: IconButton(
-                              onPressed: () => Navigator.of(context).pop(),
-                              icon: const Icon(
-                                Icons.arrow_back,
-                                size: 21,
-                                color: Colors.white,
-                              ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 18),
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(
+                              Icons.arrow_back,
+                              size: 21,
+                              color: Colors.white,
                             ),
                           ),
                         ),
-                      ],
+                      ),
+                    ),
+                    0,
+                  ),
+                  const SizedBox(height: 8),
+                  _rise(
+                    AnimatedBuilder(
+                      animation: _float,
+                      builder: (context, _) =>
+                          _TiltedCards(progress: _float.value),
                     ),
                     0,
                   ),
@@ -171,7 +174,7 @@ class _RegisterPageState extends State<RegisterPage>
                           style: TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                            color: Colors.black,
                           ),
                         ),
                         SizedBox(height: 10),
@@ -183,7 +186,7 @@ class _RegisterPageState extends State<RegisterPage>
                             style: TextStyle(
                               fontSize: 13.5,
                               height: 1.45,
-                              color: Color(0xFF9A9AA2),
+                              color: Color(0xFF6B6B72),
                             ),
                           ),
                         ),
@@ -292,7 +295,7 @@ class _RegisterPageState extends State<RegisterPage>
                                 'Déjà un compte ? ',
                                 style: TextStyle(
                                   fontSize: 14,
-                                  color: Color(0xFFC9C9D1),
+                                  color: Color(0xFF3A3A40),
                                 ),
                               ),
                               GestureDetector(
@@ -362,8 +365,8 @@ class _RegisterPageState extends State<RegisterPage>
 }
 
 /// Kat foto panche yo, menm jan ak premye paj la (welcome):
-/// foto mont lan nan mitan, pi gwo, dwat; 2 foto yo bò kote l,
-/// pi piti, panche, dèyè l.
+/// foto bul vyolèt yo nan mitan, pi gwo, dwat; 2 foto yo bò
+/// kote l, pi piti, panche, dèyè l.
 class _TiltedCards extends StatelessWidget {
   const _TiltedCards({required this.progress});
 
@@ -372,8 +375,9 @@ class _TiltedCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final centerW = width * 0.46;
-    final centerH = centerW * 1.32;
+    // Kat mitan an yon ti jan pi laj, paske gen espas.
+    final centerW = width * 0.54;
+    final centerH = centerW * 1.18;
     final sideW = width * 0.34;
     final sideH = sideW * 1.32;
     final spread = (1 - progress.clamp(0.0, 1.0)) * 26;
@@ -383,7 +387,7 @@ class _TiltedCards extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           Transform.translate(
-            offset: Offset(-(centerW * 0.62) + spread, 16),
+            offset: Offset(-(centerW * 0.58) + spread, 16),
             child: Transform.rotate(
               angle: -6 * math.pi / 180,
               child: _Card(
@@ -394,7 +398,7 @@ class _TiltedCards extends StatelessWidget {
             ),
           ),
           Transform.translate(
-            offset: Offset(centerW * 0.62 - spread, 16),
+            offset: Offset(centerW * 0.58 - spread, 16),
             child: Transform.rotate(
               angle: 6 * math.pi / 180,
               child: _Card(

@@ -725,7 +725,7 @@ class _DialerPageState extends State<DialerPage> {
     ('9', 'WXYZ'),
     ('+', ''),
     ('0', ''),
-    ('#', ''),
+    ('⌫', ''),
   ];
 
   @override
@@ -747,6 +747,10 @@ class _DialerPageState extends State<DialerPage> {
   }
 
   void _press(String key) {
+    if (key == '⌫') {
+      _backspace();
+      return;
+    }
     if (_number.length >= 16) return;
     _setNumber(_number + key);
   }
@@ -769,8 +773,7 @@ class _DialerPageState extends State<DialerPage> {
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       setState(() => _searching = true);
       try {
-        final profile =
-            await AuthService.instance.findProfileByPhone(_number);
+        final profile = await AuthService.instance.findProfileByPhone(_number);
         if (mounted) setState(() => _found = profile);
       } catch (_) {
         if (mounted) setState(() => _found = null);
@@ -809,141 +812,138 @@ class _DialerPageState extends State<DialerPage> {
           t('compose'),
           style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
         ),
-        actions: [
-          IconButton(
-            onPressed: _number.isEmpty ? null : _backspace,
-            icon: Icon(
-              Icons.backspace_outlined,
-              color: _number.isEmpty ? p.sub : p.fg,
-              size: 25,
-            ),
-          ),
-        ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(26, 8, 26, 26),
-        child: Column(
-          children: [
-            SizedBox(
-              height: 96,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: _field,
-                    keyboardType: TextInputType.phone,
-                    textAlign: TextAlign.center,
-                    maxLength: 16,
-                    onChanged: _setNumber,
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w800,
-                      color: p.fg,
-                      letterSpacing: 1.2,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: t('dialHint'),
-                      hintStyle: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w500,
-                        color: p.sub,
-                        letterSpacing: 0,
-                      ),
-                      counterText: '',
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
-                    ),
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 6, 22, 16),
+          child: Column(
+            children: [
+              Container(
+                height: 62,
+                decoration: BoxDecoration(
+                  color: p.field,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: TextField(
+                  controller: _field,
+                  keyboardType: TextInputType.phone,
+                  textAlign: TextAlign.center,
+                  maxLength: 16,
+                  onChanged: _setNumber,
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                    letterSpacing: 1.2,
                   ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 22,
-                    child: _number.isEmpty
-                        ? const SizedBox.shrink()
-                        : Center(
-                            child: _searching
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2.2),
+                  decoration: InputDecoration(
+                    hintText: t('phone'),
+                    hintStyle: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: p.sub,
+                      letterSpacing: 0,
+                    ),
+                    prefixIcon: Icon(Icons.dialpad_rounded, color: p.sub),
+                    counterText: '',
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 20,
+                child: _number.isEmpty
+                    ? const SizedBox.shrink()
+                    : Center(
+                        child: _searching
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2.2),
+                              )
+                            : _found != null
+                                ? Text(
+                                    '${t('found')} : ${_found!['display_name'] ?? ''}',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF22C55E),
+                                    ),
                                   )
-                                : _found != null
+                                : digits.length >= 8
                                     ? Text(
-                                        '${t('found')} : ${_found!['display_name'] ?? ''}',
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF22C55E),
-                                        ),
+                                        t('notFound'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                            fontSize: 14, color: p.sub),
                                       )
-                                    : digits.length >= 8
-                                        ? Text(
-                                            t('notFound'),
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                                fontSize: 14, color: p.sub),
-                                          )
-                                        : const SizedBox.shrink(),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Column(
-                children: [
-                  for (var row = 0; row < 4; row++)
-                    Expanded(
-                      child: Row(
-                        children: [
-                          for (var col = 0; col < 3; col++)
-                            Expanded(
-                              child: _DialKey(
-                                dark: widget.dark,
-                                digit: _keys[row * 3 + col].$1,
-                                letters: _keys[row * 3 + col].$2,
-                                onTap: () =>
-                                    _press(_keys[row * 3 + col].$1),
-                              ),
-                            ),
-                        ],
+                                    : const SizedBox.shrink(),
                       ),
+              ),
+              Expanded(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var row = 0; row < 4; row++)
+                        SizedBox(
+                          height: 82,
+                          child: Row(
+                            children: [
+                              for (var col = 0; col < 3; col++)
+                                Expanded(
+                                  child: _DialKey(
+                                    dark: widget.dark,
+                                    digit: _keys[row * 3 + col].$1,
+                                    letters: _keys[row * 3 + col].$2,
+                                    onTap: () =>
+                                        _press(_keys[row * 3 + col].$1),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _DialButton(
+                      label: t('call'),
+                      icon: Icons.call_rounded,
+                      color: const Color(0xFF22C55E),
+                      onTap: _action,
                     ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _DialButton(
+                      label: t('video'),
+                      icon: Icons.videocam_rounded,
+                      color: const Color(0xFF2F7CF6),
+                      onTap: _action,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _DialButton(
+                      label: t('message'),
+                      icon: Icons.chat_bubble_rounded,
+                      color: Colors.black,
+                      onTap: _action,
+                    ),
+                  ),
                 ],
               ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _DialButton(
-                    label: t('call'),
-                    icon: Icons.call_rounded,
-                    color: const Color(0xFF22C55E),
-                    onTap: _action,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _DialButton(
-                    label: t('video'),
-                    icon: Icons.videocam_rounded,
-                    color: const Color(0xFF2F7CF6),
-                    onTap: _action,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _DialButton(
-                    label: t('message'),
-                    icon: Icons.chat_bubble_rounded,
-                    color: Colors.black,
-                    onTap: _action,
-                  ),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -989,7 +989,6 @@ class _DialButton extends StatelessWidget {
   }
 }
 
-
 class _DialKey extends StatelessWidget {
   const _DialKey({
     required this.dark,
@@ -1014,14 +1013,17 @@ class _DialKey extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              digit,
-              style: TextStyle(
-                fontSize: 34,
-                fontWeight: FontWeight.w600,
-                color: p.fg,
+            if (digit == '⌫')
+              Icon(Icons.backspace_outlined, size: 30, color: p.fg)
+            else
+              Text(
+                digit,
+                style: TextStyle(
+                  fontSize: 34,
+                  fontWeight: FontWeight.w600,
+                  color: p.fg,
+                ),
               ),
-            ),
             if (letters.isNotEmpty)
               Text(
                 letters,

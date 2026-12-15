@@ -11,9 +11,10 @@ void main() {
 
     expect(find.text('Composer un numéro'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
-    for (final k in ['1', '5', '9', '+', '0', '#']) {
+    for (final k in ['1', '5', '9', '+', '0']) {
       expect(find.text(k), findsOneWidget);
     }
+    expect(find.byIcon(Icons.backspace_outlined), findsOneWidget);
     expect(find.text('Appel'), findsOneWidget);
     expect(find.text('Vidéo'), findsOneWidget);
     expect(find.text('Message'), findsOneWidget);
@@ -23,6 +24,12 @@ void main() {
     await tester.tap(find.text('3'));
     await tester.pump();
     expect(find.text('53'), findsOneWidget);
+
+    // Ti kwa efase a nan klavye a efase dènye chif la
+    await tester.tap(find.byIcon(Icons.backspace_outlined));
+    await tester.pump();
+    expect(find.text('5'), findsWidgets);
+    expect(find.text('53'), findsNothing);
 
     // Tape ak klavye telefòn lan tou
     await tester.enterText(find.byType(TextField), '+5093534');

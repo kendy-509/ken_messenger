@@ -112,14 +112,12 @@ class _LoginPageState extends State<LoginPage>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Background Kendy chwazi a, dèyè tout paj Se connecter la.
-          // Ti vwal nwa sou li pou tèks blan yo rete lizib; anyen lòt
-          // nan paj la pa chanje.
+          // Background bul vyolèt Kendy chwazi a, dèyè tout paj
+          // Se connecter la, san vwal dèyè a; anyen lòt nan paj la
+          // pa chanje.
           Image.asset(
             'assets/images/login_background.jpg',
             fit: BoxFit.cover,
-            color: Colors.black.withValues(alpha: 0.58),
-            colorBlendMode: BlendMode.darken,
           ),
           SafeArea(
             child: SingleChildScrollView(
@@ -203,7 +201,7 @@ class _LoginPageState extends State<LoginPage>
                           style: TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                            color: Colors.black,
                           ),
                         ),
                         SizedBox(height: 10),
@@ -215,7 +213,7 @@ class _LoginPageState extends State<LoginPage>
                             style: TextStyle(
                               fontSize: 13.5,
                               height: 1.45,
-                              color: Color(0xFF9A9AA2),
+                              color: Color(0xFF8B7CF0),
                             ),
                           ),
                         ),
