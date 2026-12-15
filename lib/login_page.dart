@@ -30,11 +30,11 @@ class _LoginPageState extends State<LoginPage>
   Country _country = kCountries.first;
   String? _error;
 
-  // Foto mont lan nan mitan, 2 lòt yo bò kote l.
+  // Foto orijinal login yo, jan yo te ye anvan.
   static const _photos = [
-    'assets/images/login_left.jpg',
-    'assets/images/login_center.jpg',
-    'assets/images/login_right.jpg',
+    'assets/images/login_1.jpg',
+    'assets/images/login_2.jpg',
+    'assets/images/login_3.jpg',
   ];
 
   @override

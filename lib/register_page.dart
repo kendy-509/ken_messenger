@@ -6,7 +6,9 @@ import 'country_picker.dart';
 import 'home_page.dart';
 
 /// Enskripsyon: non, nimewo, modpas. Pa gen bio.
-/// Menm nivo bèl ak paj login lan: foto anlè, logo, animasyon dous.
+/// Menm jan ak paj login lan: karousèl foto anlè
+/// (foto mont lan nan mitan enskripsyon an),
+/// menm chan, menm bouton, animasyon dous.
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
 
@@ -19,7 +21,20 @@ class _RegisterPageState extends State<RegisterPage>
   final _name = TextEditingController();
   final _phone = TextEditingController();
   final _password = TextEditingController();
+  final _pageController = PageController(
+    viewportFraction: 0.78,
+    initialPage: 1,
+  );
   late final AnimationController _anim;
+  int _page = 1;
+
+  // Foto mont lan nan mitan, 2 foto yo bò kote l,
+  // menm jan ak carousel login lan.
+  static const _photos = [
+    'assets/images/register_left.jpg',
+    'assets/images/register_center.jpg',
+    'assets/images/register_right.jpg',
+  ];
   Country _country = kCountries.first;
   bool _loading = false;
   bool _obscure = true;
@@ -58,6 +73,7 @@ class _RegisterPageState extends State<RegisterPage>
     _name.dispose();
     _phone.dispose();
     _password.dispose();
+    _pageController.dispose();
     _anim.dispose();
     super.dispose();
   }
@@ -108,52 +124,62 @@ class _RegisterPageState extends State<RegisterPage>
           padding: const EdgeInsets.only(bottom: 24),
           child: Column(
             children: [
+              const SizedBox(height: 8),
               _rise(
                 Stack(
                   children: [
-                    Container(
-                      height: height * 0.30,
-                      margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(26),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.45),
-                            blurRadius: 24,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(26),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.asset(
-                              'assets/images/login_center.jpg',
-                              fit: BoxFit.cover,
-                              alignment: Alignment.topCenter,
-                            ),
-                            const DecoratedBox(
+                    SizedBox(
+                      height: height * 0.365,
+                      child: PageView.builder(
+                        controller: _pageController,
+                        itemCount: _photos.length,
+                        onPageChanged: (i) => setState(() => _page = i),
+                        itemBuilder: (context, i) {
+                          return AnimatedBuilder(
+                            animation: _pageController,
+                            builder: (context, child) {
+                              var delta = 0.0;
+                              if (_pageController
+                                  .position
+                                  .hasContentDimensions) {
+                                delta = (_pageController.page ?? 0) - i;
+                              }
+                              final scale = (1 - delta.abs() * 0.07).clamp(
+                                0.9,
+                                1.0,
+                              );
+                              return Transform.scale(
+                                scale: scale,
+                                child: child,
+                              );
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 7),
                               decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Color(0xB30B0B0D),
-                                  ],
-                                  stops: [0.55, 1],
+                                borderRadius: BorderRadius.circular(26),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    blurRadius: 24,
+                                    offset: const Offset(0, 14),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(26),
+                                child: Image.asset(
+                                  _photos[i],
+                                  fit: BoxFit.cover,
                                 ),
                               ),
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
                     Positioned(
-                      top: 22,
-                      left: 26,
+                      top: 14,
+                      left: 18,
                       child: Material(
                         color: Colors.black.withValues(alpha: 0.35),
                         shape: const CircleBorder(),
@@ -167,39 +193,32 @@ class _RegisterPageState extends State<RegisterPage>
                         ),
                       ),
                     ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 14,
-                      child: Center(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(22),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.4),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(22),
-                            child: Image.asset(
-                              'assets/images/logo.jpg',
-                              width: 72,
-                              height: 72,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
                 0,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(_photos.length, (i) {
+                  final active = i == _page;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut,
+                    width: active ? 22 : 8,
+                    height: 8,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? const Color(0xFF8B7CF0)
+                          : const Color(0xFF3A3A40),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 18),
+
               _rise(
                 const Column(
                   children: [
@@ -228,7 +247,7 @@ class _RegisterPageState extends State<RegisterPage>
                 ),
                 0.15,
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               _rise(
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 22),
@@ -237,7 +256,6 @@ class _RegisterPageState extends State<RegisterPage>
                       _field(
                         _name,
                         'Nom complet',
-                        icon: Icons.person_outline,
                         textInputAction: TextInputAction.next,
                       ),
                       const SizedBox(height: 12),
@@ -252,7 +270,6 @@ class _RegisterPageState extends State<RegisterPage>
                             child: _field(
                               _phone,
                               'Numéro de téléphone',
-                              icon: Icons.phone_outlined,
                               keyboardType: TextInputType.phone,
                               textInputAction: TextInputAction.next,
                               formatters: [
@@ -267,7 +284,6 @@ class _RegisterPageState extends State<RegisterPage>
                       _field(
                         _password,
                         'Mot de passe',
-                        icon: Icons.lock_outline,
                         obscure: _obscure,
                         suffix: IconButton(
                           onPressed: () => setState(() => _obscure = !_obscure),
@@ -360,7 +376,6 @@ class _RegisterPageState extends State<RegisterPage>
   Widget _field(
     TextEditingController controller,
     String hint, {
-    required IconData icon,
     TextInputType? keyboardType,
     TextInputAction? textInputAction,
     List<TextInputFormatter>? formatters,
@@ -379,7 +394,6 @@ class _RegisterPageState extends State<RegisterPage>
         hintStyle: const TextStyle(fontSize: 15, color: Color(0xFF7C7C84)),
         filled: true,
         fillColor: const Color(0xFF1C1C20),
-        prefixIcon: Icon(icon, size: 20, color: const Color(0xFF9A9AA2)),
         suffixIcon: suffix,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 18,
