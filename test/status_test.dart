@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ken_messenger/status_page.dart';
 import 'package:ken_messenger/status_service.dart';
@@ -84,6 +88,22 @@ void main() {
     expect(viewers.first.photoUrl, 'https://x/b.jpg');
   });
 
+  test('lis moun ki renmen yo: pwopriyetè retire, dènye an premye', () {
+    final likers = buildLikers(
+      [
+        {'user_id': 'me', 'created_at': '2026-12-15T13:00:00Z'},
+        {'user_id': 'alice', 'created_at': '2026-12-15T12:00:00Z'},
+        {'user_id': 'bob', 'created_at': '2026-12-15T12:30:00Z'},
+      ],
+      {
+        'alice': {'display_name': 'Alice', 'photo_url': null},
+        'bob': {'display_name': 'Bob', 'photo_url': null},
+      },
+      'me',
+    );
+    expect(likers.map((v) => v.name), ['Bob', 'Alice']);
+  });
+
   testWidgets('ranje statut la parèt ak sèk Ou + bouton +', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -93,6 +113,32 @@ void main() {
     await tester.pump();
     expect(find.byIcon(Icons.add_rounded), findsOneWidget);
     expect(find.text('Vous'), findsOneWidget);
+  });
+
+  testWidgets('chan lejand foto a: plizyè liy, li grandi ak tèks la',
+      (tester) async {
+    final dir = Directory.systemTemp.createTempSync('status_caption');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/photo.png');
+    file.writeAsBytesSync(base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    ));
+    await tester.pumpWidget(
+      MaterialApp(home: StatusPhotoPage(dark: false, file: XFile(file.path))),
+    );
+    await tester.pump();
+    final field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    expect(tester.widget<TextField>(field).maxLines, 4);
+    final before = tester.getSize(field).height;
+    await tester.enterText(
+      field,
+      'yon lejand ki long anpil pou l pase sou plizyè liy jan WhatsApp fè l, '
+      'san l pa kouri dwat sou yon sèl liy',
+    );
+    await tester.pump();
+    expect(tester.getSize(field).height, greaterThan(before));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('editè tèks la: 6 background + pibliye, klavye louvri',

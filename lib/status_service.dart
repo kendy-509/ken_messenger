@@ -165,6 +165,29 @@ List<StatusViewer> buildViewers(
   return viewers;
 }
 
+/// Konstwi lis moun ki renmen yo apati liy status_likes yo ak
+/// pwofil yo: pwopriyetè a pa ladan l, dènye ki renmen an premye.
+List<StatusViewer> buildLikers(
+  List<Map<String, dynamic>> likeRows,
+  Map<String, Map<String, dynamic>> profilesById,
+  String ownerId,
+) {
+  final likers = <StatusViewer>[];
+  for (final row in likeRows) {
+    final userId = row['user_id'] as String?;
+    if (userId == null || userId == ownerId) continue;
+    final profile = profilesById[userId];
+    likers.add(StatusViewer(
+      userId: userId,
+      name: (profile?['display_name'] as String?) ?? '',
+      photoUrl: profile?['photo_url'] as String?,
+      viewedAt: DateTime.parse(row['created_at'] as String).toLocal(),
+    ));
+  }
+  likers.sort((a, b) => b.viewedAt.compareTo(a.viewedAt));
+  return likers;
+}
+
 class StatusService {
   StatusService._();
   static final StatusService instance = StatusService._();
@@ -364,6 +387,42 @@ class StatusService {
             }
           }
           return buildViewers(
+            rows.map(Map<String, dynamic>.from).toList(),
+            profilesById,
+            item.ownerId,
+          );
+        });
+  }
+
+  /// Lis moun ki renmen statut la an tan reyèl (pou pwopriyetè a):
+  /// foto, non, kilè yo renmen l, apati vrè done sèvè a.
+  Stream<List<StatusViewer>> likersStream(StatusItem item) {
+    return _client
+        .from('status_likes')
+        .stream(primaryKey: ['status_id', 'user_id'])
+        .eq('status_id', item.id)
+        .asyncMap((rows) async {
+          final ids = rows
+              .map((r) => r['user_id'] as String)
+              .where((id) => id != item.ownerId)
+              .toSet()
+              .toList();
+          var profilesById = <String, Map<String, dynamic>>{};
+          if (ids.isNotEmpty) {
+            try {
+              final profiles = await _client
+                  .from('profiles')
+                  .select('id, display_name, photo_url')
+                  .inFilter('id', ids);
+              profilesById = {
+                for (final p in profiles)
+                  p['id'] as String: Map<String, dynamic>.from(p),
+              };
+            } catch (_) {
+              // Non yo pa bloke lis la.
+            }
+          }
+          return buildLikers(
             rows.map(Map<String, dynamic>.from).toList(),
             profilesById,
             item.ownerId,

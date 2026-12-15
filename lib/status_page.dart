@@ -153,13 +153,13 @@ class _OwnCircle extends StatelessWidget {
                   ),
                 ),
                 Positioned(
-                  right: -2,
-                  bottom: -2,
+                  right: -3,
+                  bottom: -3,
                   child: GestureDetector(
                     onTap: () => showStatusCreateSheet(context, dark),
                     child: Container(
-                      width: 24,
-                      height: 24,
+                      width: 30,
+                      height: 30,
                       decoration: BoxDecoration(
                         color: _blue,
                         shape: BoxShape.circle,
@@ -170,7 +170,7 @@ class _OwnCircle extends StatelessWidget {
                       ),
                       child: const Icon(
                         Icons.add_rounded,
-                        size: 15,
+                        size: 19,
                         color: Colors.white,
                       ),
                     ),
@@ -756,10 +756,13 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
                 ),
                 const Spacer(),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 30),
                   child: TextField(
                     controller: _caption,
                     maxLength: 140,
+                    minLines: 1,
+                    maxLines: 4,
+                    keyboardType: TextInputType.multiline,
                     style: const TextStyle(color: Colors.white, fontSize: 15.5),
                     decoration: InputDecoration(
                       counterText: '',
@@ -941,10 +944,13 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
               ),
             ],
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 30),
               child: TextField(
                 controller: _caption,
                 maxLength: 140,
+                minLines: 1,
+                maxLines: 4,
+                keyboardType: TextInputType.multiline,
                 style: const TextStyle(color: Colors.white, fontSize: 15.5),
                 decoration: InputDecoration(
                   counterText: '',
@@ -1180,6 +1186,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   int _likes = 0;
   Timer? _timer;
   StreamSubscription<List<StatusViewer>>? _viewersSub;
+  StreamSubscription<List<StatusViewer>>? _likersSub;
   VideoPlayerController? _video;
   AudioPlayer? _audio;
   final _reply = TextEditingController();
@@ -1206,6 +1213,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   void dispose() {
     _timer?.cancel();
     _viewersSub?.cancel();
+    _likersSub?.cancel();
     _video?.dispose();
     _audio?.dispose();
     _reply.dispose();
@@ -1233,6 +1241,8 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     }).catchError((_) {});
     _viewersSub?.cancel();
     _viewersSub = null;
+    _likersSub?.cancel();
+    _likersSub = null;
     if (_group.isMine) {
       StatusService.instance.counts(item.id).then((value) {
         if (mounted && _item.id == item.id) {
@@ -1247,6 +1257,13 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
           StatusService.instance.viewersStream(item).listen((viewers) {
         if (mounted && _item.id == item.id) {
           setState(() => _views = viewers.length);
+        }
+      }, onError: (_) {});
+      // Kontè J'aime la an tan reyèl tou, apati vrè done sèvè a.
+      _likersSub =
+          StatusService.instance.likersStream(item).listen((likers) {
+        if (mounted && _item.id == item.id) {
+          setState(() => _likes = likers.length);
         }
       }, onError: (_) {});
     }
@@ -1456,6 +1473,97 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                                 ),
                                 Text(
                                   statusTimeAgo(viewer.viewedAt),
+                                  style: const TextStyle(
+                                    color: Color(0xFF8A8A93),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    ).whenComplete(_resume);
+  }
+
+  /// Lis moun ki renmen statut la an tan reyèl: foto, non, kilè.
+  void _showLikers() {
+    final t = AppSettings.instance.t;
+    _pause();
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+          child: StreamBuilder<List<StatusViewer>>(
+            stream: StatusService.instance.likersStream(_item),
+            builder: (context, snapshot) {
+              final likers = snapshot.data ?? const <StatusViewer>[];
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t('likedBy'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (likers.isEmpty)
+                    Text(
+                      t('noLikes'),
+                      style: const TextStyle(color: Color(0xFF8A8A93)),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 340),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: likers.length,
+                        itemBuilder: (context, i) {
+                          final liker = likers[i];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Row(
+                              children: [
+                                PersonAvatar(
+                                  name: liker.name,
+                                  radius: 21,
+                                  photoUrl: liker.photoUrl,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    liker.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.favorite_rounded,
+                                  color: Color(0xFFE5484D),
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  statusTimeAgo(liker.viewedAt),
                                   style: const TextStyle(
                                     color: Color(0xFF8A8A93),
                                     fontSize: 12.5,
@@ -1817,7 +1925,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                 ),
                 const Spacer(),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
                   child: _group.isMine
                       ? Row(
                           children: [
@@ -1830,7 +1938,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                             _CountChip(
                               icon: Icons.favorite_rounded,
                               label: '$_likes ${t('likes')}',
-                              onTap: _showReplies,
+                              onTap: _showLikers,
                             ),
                             const Spacer(),
                             _CountChip(
@@ -1847,8 +1955,10 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                                 controller: _reply,
                                 focusNode: _replyFocus,
                                 maxLength: 280,
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: (_) => _sendReply(),
+                                minLines: 1,
+                                maxLines: 4,
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.newline,
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,
