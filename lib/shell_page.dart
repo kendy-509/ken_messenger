@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'call_service.dart';
 import 'contacts_page.dart';
 import 'profile_page.dart';
 
@@ -30,6 +31,13 @@ class _ShellPageState extends State<ShellPage> {
       AppSettings.instance.language.value = lang;
     }
     AppSettings.instance.dark.value = s['dark'] == true;
+    CallService.instance.startListening();
+  }
+
+  @override
+  void dispose() {
+    CallService.instance.stopListening();
+    super.dispose();
   }
 
   @override
@@ -449,6 +457,7 @@ class _HomeTab extends StatelessWidget {
                             name: (c['contact_name'] as String?) ?? '',
                             phone: (c['contact_phone'] as String?) ?? '',
                             photoUrl: c['photo_url'] as String?,
+                            calleeId: c['profile_id'] as String?,
                           );
                         },
                       );

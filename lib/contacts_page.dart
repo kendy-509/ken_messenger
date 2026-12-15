@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'call_models.dart';
+import 'call_service.dart';
 import 'country_picker.dart';
 
 /// New Chat + New Contact: lis zanmi pwofesyonèl, rechèch, konpoze nimewo.
@@ -88,12 +90,14 @@ class PersonTile extends StatelessWidget {
     required this.name,
     required this.phone,
     this.photoUrl,
+    this.calleeId,
   });
 
   final bool dark;
   final String name;
   final String phone;
   final String? photoUrl;
+  final String? calleeId;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +111,7 @@ class PersonTile extends StatelessWidget {
             name: name,
             phone: phone,
             photoUrl: photoUrl,
+            calleeId: calleeId,
           ),
         ),
       ),
@@ -151,7 +156,14 @@ class PersonTile extends StatelessWidget {
             dark: dark,
             icon: Icons.call_rounded,
             tooltip: t('call'),
-            onTap: () => _soon(context),
+            onTap: () => CallService.instance.startCall(
+              context: context,
+              callType: CallType.audio,
+              phone: phone,
+              calleeId: calleeId,
+              displayName: name,
+              photoUrl: photoUrl,
+            ),
           ),
         ],
       ),
@@ -366,6 +378,7 @@ class _NewChatPageState extends State<NewChatPage> {
                           name: (c['contact_name'] as String?) ?? '',
                           phone: (c['contact_phone'] as String?) ?? '',
                           photoUrl: c['photo_url'] as String?,
+                          calleeId: c['profile_id'] as String?,
                         ),
                     if (serverOnly.isNotEmpty) ...[
                       _SectionTitle(dark: widget.dark, text: t('results')),
@@ -375,6 +388,7 @@ class _NewChatPageState extends State<NewChatPage> {
                           name: (r['display_name'] as String?) ?? '',
                           phone: (r['phone'] as String?) ?? '',
                           photoUrl: r['photo_url'] as String?,
+                          calleeId: r['id'] as String?,
                         ),
                     ],
                   ],
@@ -424,9 +438,11 @@ class _NewContactPageState extends State<NewContactPage> {
       final full = fullPhoneNumber(_country, _phone.text);
       await AuthService.instance.saveContact(name: _name.text, phone: full);
       String? photo;
+      String? profileId;
       try {
         final profile = await AuthService.instance.findProfileByPhone(full);
         photo = profile?['photo_url'] as String?;
+        profileId = profile?['id'] as String?;
       } catch (_) {}
       if (!mounted) return;
       setState(() {
@@ -434,6 +450,7 @@ class _NewContactPageState extends State<NewContactPage> {
           'name': _name.text.trim(),
           'phone': full,
           'photo_url': photo,
+          'profile_id': profileId,
         };
       });
       ScaffoldMessenger.of(context)
@@ -555,6 +572,7 @@ class _NewContactPageState extends State<NewContactPage> {
               name: _saved!['name'] as String,
               phone: _saved!['phone'] as String,
               photoUrl: _saved!['photo_url'] as String?,
+              calleeId: _saved!['profile_id'] as String?,
             ),
           ],
         ],
@@ -572,12 +590,14 @@ class PersonProfilePage extends StatelessWidget {
     required this.name,
     required this.phone,
     this.photoUrl,
+    this.calleeId,
   });
 
   final bool dark;
   final String name;
   final String phone;
   final String? photoUrl;
+  final String? calleeId;
 
   @override
   Widget build(BuildContext context) {
@@ -632,7 +652,14 @@ class PersonProfilePage extends StatelessWidget {
                   icon: Icons.call_rounded,
                   label: t('call'),
                   color: const Color(0xFF22C55E),
-                  onTap: () => _soon(context),
+                  onTap: () => CallService.instance.startCall(
+                    context: context,
+                    callType: CallType.audio,
+                    phone: phone,
+                    calleeId: calleeId,
+                    displayName: name,
+                    photoUrl: photoUrl,
+                  ),
                 ),
                 const SizedBox(width: 22),
                 _ProfileAction(
@@ -640,7 +667,14 @@ class PersonProfilePage extends StatelessWidget {
                   icon: Icons.videocam_rounded,
                   label: t('video'),
                   color: const Color(0xFF2F7CF6),
-                  onTap: () => _soon(context),
+                  onTap: () => CallService.instance.startCall(
+                    context: context,
+                    callType: CallType.video,
+                    phone: phone,
+                    calleeId: calleeId,
+                    displayName: name,
+                    photoUrl: photoUrl,
+                  ),
                 ),
               ],
             ),
@@ -785,6 +819,23 @@ class _DialerPageState extends State<DialerPage> {
     _soon(context);
   }
 
+  void _startDialerCall(CallType callType) {
+    final t = AppSettings.instance.t;
+    if (_found == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(t('notFound'))));
+      return;
+    }
+    CallService.instance.startCall(
+      context: context,
+      callType: callType,
+      phone: (_found!['phone'] as String?) ?? _number,
+      calleeId: _found!['id'] as String?,
+      displayName: _found!['display_name'] as String?,
+      photoUrl: _found!['photo_url'] as String?,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
@@ -926,14 +977,14 @@ class _DialerPageState extends State<DialerPage> {
                     label: t('call'),
                     icon: Icons.call_rounded,
                     color: const Color(0xFF22C55E),
-                    onTap: _action,
+                    onTap: () => _startDialerCall(CallType.audio),
                   ),
                   const SizedBox(height: 10),
                   _DialButton(
                     label: t('video'),
                     icon: Icons.videocam_rounded,
                     color: const Color(0xFF2F7CF6),
-                    onTap: _action,
+                    onTap: () => _startDialerCall(CallType.video),
                   ),
                   const SizedBox(height: 10),
                   _DialButton(

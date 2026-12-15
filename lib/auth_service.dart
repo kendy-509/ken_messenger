@@ -163,6 +163,7 @@ class AuthService {
             for (final c in contacts) {
               final p = byPhone[c['contact_phone']];
               if (p != null) {
+                c['profile_id'] = p['id'];
                 c['photo_url'] = p['photo_url'];
                 c['profile_name'] = p['display_name'];
               }

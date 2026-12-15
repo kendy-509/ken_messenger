@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_service.dart';
+import 'call_service.dart';
 import 'config.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
@@ -24,6 +25,7 @@ class KenMessengerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Ken Messenger',
+      navigatorKey: CallService.navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
