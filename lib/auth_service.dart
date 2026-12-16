@@ -45,11 +45,20 @@ class AuthService {
     });
   }
 
-  Future<void> signOut() => _client.auth.signOut();
+  Future<void> signOut() async {
+    _cachedProfileUserId = null;
+    _cachedProfile = null;
+    _cachedContactsUserId = null;
+    _cachedContacts = null;
+    await _client.auth.signOut();
+  }
 
-  /// Dènye pwofil sèvè a voye a, kenbe an memwa pou foto a pa flache
-  /// (reflè K a) lè moun lan chanje paj. Sèvè a rete sous verite a.
+  /// Dènye pwofil sèvè a voye a, kenbe an memwa pa itilizatè pou foto a pa flache
+  /// lè moun lan chanje paj. Sèvè a rete sous verite a.
+  String? _cachedProfileUserId;
   Map<String, dynamic>? _cachedProfile;
+  String? _cachedContactsUserId;
+  List<Map<String, dynamic>>? _cachedContacts;
 
   /// Pwofil an tan reyèl depi sèvè a (realtime, san reta).
   /// Kach la parèt anvan, apre kouran sèvè a mete l ajou.
@@ -65,14 +74,20 @@ class AuthService {
       yield null;
       return;
     }
-    if (_cachedProfile != null) yield _cachedProfile;
+    final uid = user.id;
+    if (_cachedProfileUserId == uid && _cachedProfile != null) {
+      yield _cachedProfile;
+    }
     yield* _client
         .from('profiles')
         .stream(primaryKey: ['id'])
-        .eq('id', user.id)
+        .eq('id', uid)
         .map((rows) {
           final profile = rows.isEmpty ? null : rows.first;
-          if (profile != null) _cachedProfile = profile;
+          if (profile != null) {
+            _cachedProfileUserId = uid;
+            _cachedProfile = profile;
+          }
           return profile;
         });
   }
@@ -134,22 +149,34 @@ class AuthService {
 
   /// Kontak sove yo, an tan reyèl depi sèvè a (tab contacts).
   /// Chak kontak anrichi ak foto pwofil la si nimewo a gen kont.
-  Stream<List<Map<String, dynamic>>> contactsStream() {
+  Stream<List<Map<String, dynamic>>> contactsStream() async* {
     User? user;
     try {
       user = currentUser;
     } catch (_) {
-      return Stream.value(const []);
+      yield const [];
+      return;
     }
-    if (user == null) return Stream.value(const []);
-    return _client
+    if (user == null) {
+      yield const [];
+      return;
+    }
+    final uid = user.id;
+    if (_cachedContactsUserId == uid && _cachedContacts != null) {
+      yield _cachedContacts!;
+    }
+    yield* _client
         .from('contacts')
         .stream(primaryKey: ['id'])
-        .eq('owner_id', user.id)
+        .eq('owner_id', uid)
         .order('contact_name')
         .asyncMap((rows) async {
           final contacts = rows.map(Map<String, dynamic>.from).toList();
-          if (contacts.isEmpty) return contacts;
+          if (contacts.isEmpty) {
+            _cachedContactsUserId = uid;
+            _cachedContacts = const [];
+            return contacts;
+          }
           try {
             final phones =
                 contacts.map((c) => c['contact_phone'] as String).toList();
@@ -171,6 +198,8 @@ class AuthService {
           } catch (_) {
             // Foto a pa bloke lis la.
           }
+          _cachedContactsUserId = uid;
+          _cachedContacts = contacts;
           return contacts;
         });
   }

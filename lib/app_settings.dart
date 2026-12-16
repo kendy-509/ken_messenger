@@ -191,6 +191,10 @@ class AppSettings {
       'lockSaved': 'Discussion verrouillée',
       'lockRemoved': 'Verrouillage retiré',
       'lockedTitle': 'Discussion verrouillée',
+      'cannotMessageBlocked':
+          'Impossible d\'envoyer ce message : discussion bloquée.',
+      'lockTooShort':
+          'Mot de passe (4+ caractères) et mot-clé (3+ caractères) requis.',
     },
     'ht': {
       'chats': 'Diskisyon',
@@ -359,6 +363,10 @@ class AppSettings {
       'lockSaved': 'Diskisyon an verrouiller',
       'lockRemoved': 'Verrouillage la retire',
       'lockedTitle': 'Diskisyon verrouiller',
+      'cannotMessageBlocked':
+          'Enposib pou voye mesaj la : diskisyon sa a bloke.',
+      'lockTooShort':
+          'Modpas (4+ karaktè) ak mo kle (3+ karaktè) obligatwa.',
     },
     'en': {
       'chats': 'Chats',
@@ -528,6 +536,9 @@ class AppSettings {
       'lockSaved': 'Chat locked',
       'lockRemoved': 'Lock removed',
       'lockedTitle': 'Chat locked',
+      'cannotMessageBlocked': 'Cannot send message: this chat is blocked.',
+      'lockTooShort':
+          'Password (4+ characters) and keyword (3+ characters) required.',
     },
     'es': {
       'chats': 'Chats',
@@ -697,6 +708,10 @@ class AppSettings {
       'lockSaved': 'Chat bloqueado',
       'lockRemoved': 'Bloqueo eliminado',
       'lockedTitle': 'Chat bloqueado',
+      'cannotMessageBlocked':
+          'No se puede enviar el mensaje: este chat está bloqueado.',
+      'lockTooShort':
+          'Se requiere contraseña (4+ caracteres) y palabra clave (3+ caracteres).',
     },
   };
 }

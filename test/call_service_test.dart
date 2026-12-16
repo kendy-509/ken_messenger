@@ -123,6 +123,48 @@ void main() {
       expect(row['sdp_mid'], '0');
       expect(row['sdp_mline_index'], 0);
     });
+
+    test('asStringMap safely converts nested dynamic maps from Realtime', () {
+      final raw = <dynamic, dynamic>{'sdp': 'v=0...', 'type': 'answer'};
+      final converted = CallLogic.asStringMap(raw);
+      expect(converted, isNotNull);
+      expect(converted!['sdp'], 'v=0...');
+      expect(converted['type'], 'answer');
+      expect(CallLogic.asStringMap(null), isNull);
+      expect(CallLogic.asStringMap('invalid'), isNull);
+    });
+
+    test('parseInt handles int, num, String and null safely', () {
+      expect(CallLogic.parseInt(0), 0);
+      expect(CallLogic.parseInt(1.0), 1);
+      expect(CallLogic.parseInt(' 2 '), 2);
+      expect(CallLogic.parseInt(null), isNull);
+      expect(CallLogic.parseInt('abc'), isNull);
+    });
+
+    test('buildRtcConfiguration merges extra TURN servers cleanly', () {
+      final base = CallLogic.buildRtcConfiguration();
+      expect(
+        (base['iceServers'] as List).length,
+        CallLogic.defaultStunServers.length,
+      );
+      expect(base['sdpSemantics'], 'unified-plan');
+      expect(base['iceCandidatePoolSize'], 4);
+
+      final withTurn = CallLogic.buildRtcConfiguration(
+        extraIceServers: const [
+          {
+            'urls': 'turn:turn.example.com:3478',
+            'username': 'u',
+            'credential': 'p',
+          },
+        ],
+      );
+      expect(
+        (withTurn['iceServers'] as List).length,
+        CallLogic.defaultStunServers.length + 1,
+      );
+    });
   });
 
   group('CallToneSynthesizer', () {

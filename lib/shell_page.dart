@@ -21,12 +21,13 @@ class ShellPage extends StatefulWidget {
   State<ShellPage> createState() => _ShellPageState();
 }
 
-class _ShellPageState extends State<ShellPage> {
+class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   int _tab = 0; // 0 = Akèy, 1 = Pwofil
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Paramèt yo soti sou sèvè a (metadata kont lan).
     final s = AuthService.instance.settings;
     final lang = s['language'] as String?;
@@ -39,7 +40,16 @@ class _ShellPageState extends State<ShellPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      CallService.instance.onAppResumed();
+      ChatService.instance.onAppResumed();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     CallService.instance.stopListening();
     ChatService.instance.stopGlobal();
     super.dispose();
@@ -346,13 +356,24 @@ class _TabBar extends StatelessWidget {
   }
 }
 
-class _HomeTab extends StatelessWidget {
+class _HomeTab extends StatefulWidget {
   const _HomeTab({required this.dark});
 
   final bool dark;
 
   @override
+  State<_HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<_HomeTab> {
+  late final Stream<List<ConversationSummary>> _summariesStream =
+      ChatService.instance.summariesStream();
+  late final Stream<List<Map<String, dynamic>>> _contactsStream =
+      AuthService.instance.contactsStream();
+
+  @override
   Widget build(BuildContext context) {
+    final dark = widget.dark;
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
@@ -423,7 +444,7 @@ class _HomeTab extends StatelessWidget {
                 const SizedBox(height: 10),
                 Expanded(
                   child: StreamBuilder<List<ConversationSummary>>(
-                    stream: ChatService.instance.summariesStream(),
+                    stream: _summariesStream,
                     builder: (context, summarySnap) {
                       final all = summarySnap.data ?? const [];
                       final summaries =
@@ -431,7 +452,7 @@ class _HomeTab extends StatelessWidget {
                       final archived =
                           all.where((s) => s.archived && !s.deleted).toList();
                       return StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: AuthService.instance.contactsStream(),
+                        stream: _contactsStream,
                         builder: (context, contactSnap) {
                           final contacts = contactSnap.data ?? const [];
                           final inChatIds = all.map((s) => s.otherId).toSet();
@@ -439,6 +460,10 @@ class _HomeTab extends StatelessWidget {
                               .where(
                                   (c) => !inChatIds.contains(c['profile_id']))
                               .toList();
+                          if (!summarySnap.hasData || !contactSnap.hasData) {
+                            // Pandan l ap chaje, pa montre splash vid la.
+                            return const SizedBox.shrink();
+                          }
                           if (summaries.isEmpty &&
                               archived.isEmpty &&
                               otherContacts.isEmpty) {
@@ -521,6 +546,7 @@ class _HomeTab extends StatelessWidget {
   }
 
   Widget _summaryTile(BuildContext context, ConversationSummary summary) {
+    final dark = widget.dark;
     return PersonTile(
       dark: dark,
       name: summary.otherName,
@@ -650,13 +676,22 @@ class _ArchivedTile extends StatelessWidget {
 
 /// Paj diskisyon achive yo: peze youn louvri l, kenbe l dezachive l
 /// (li repran plas li nan lis la) oswa efase l.
-class _ArchivedPage extends StatelessWidget {
+class _ArchivedPage extends StatefulWidget {
   const _ArchivedPage({required this.dark});
 
   final bool dark;
 
   @override
+  State<_ArchivedPage> createState() => _ArchivedPageState();
+}
+
+class _ArchivedPageState extends State<_ArchivedPage> {
+  late final Stream<List<ConversationSummary>> _summariesStream =
+      ChatService.instance.summariesStream();
+
+  @override
   Widget build(BuildContext context) {
+    final dark = widget.dark;
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     return Scaffold(
@@ -690,8 +725,9 @@ class _ArchivedPage extends StatelessWidget {
               const SizedBox(height: 10),
               Expanded(
                 child: StreamBuilder<List<ConversationSummary>>(
-                  stream: ChatService.instance.summariesStream(),
+                  stream: _summariesStream,
                   builder: (context, snapshot) {
+                    if (!snapshot.hasData) return const SizedBox.shrink();
                     final archived = (snapshot.data ?? const [])
                         .where((s) => s.archived && !s.deleted)
                         .toList();

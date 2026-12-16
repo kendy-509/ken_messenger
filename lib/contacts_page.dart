@@ -24,6 +24,10 @@ class _Palette {
 
 /// Louvri diskisyon an ak moun sa a. Si kont lan poko konnen,
 /// chèche l sou sèvè a pa nimewo a anvan.
+bool _openingChat = false;
+
+/// Louvri diskisyon an ak moun sa a. Si kont lan poko konnen,
+/// chèche l sou sèvè a pa nimewo a anvan.
 Future<void> openChat(
   BuildContext context, {
   required bool dark,
@@ -32,38 +36,44 @@ Future<void> openChat(
   String? photoUrl,
   String? otherId,
 }) async {
-  var id = otherId;
-  var displayName = name;
-  var displayPhone = phone;
-  var displayPhoto = photoUrl;
-  if (id == null || id.isEmpty) {
-    final profile = await AuthService.instance.findProfileByPhone(phone);
-    if (!context.mounted) return;
-    if (profile == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppSettings.instance.t('notFound'))),
-      );
-      return;
+  if (_openingChat) return;
+  _openingChat = true;
+  try {
+    var id = otherId;
+    var displayName = name;
+    var displayPhone = phone;
+    var displayPhoto = photoUrl;
+    if (id == null || id.isEmpty) {
+      final profile = await AuthService.instance.findProfileByPhone(phone);
+      if (!context.mounted) return;
+      if (profile == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('notFound'))),
+        );
+        return;
+      }
+      id = profile['id'] as String?;
+      if (displayName.trim().isEmpty) {
+        displayName = (profile['display_name'] as String?) ?? '';
+      }
+      displayPhone = (profile['phone'] as String?) ?? phone;
+      displayPhoto ??= profile['photo_url'] as String?;
     }
-    id = profile['id'] as String?;
-    if (displayName.trim().isEmpty) {
-      displayName = (profile['display_name'] as String?) ?? '';
-    }
-    displayPhone = (profile['phone'] as String?) ?? phone;
-    displayPhoto ??= profile['photo_url'] as String?;
-  }
-  if (id == null || id.isEmpty || !context.mounted) return;
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ChatPage(
-        dark: dark,
-        otherId: id!,
-        name: displayName,
-        phone: displayPhone,
-        photoUrl: displayPhoto,
+    if (id == null || id.isEmpty || !context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatPage(
+          dark: dark,
+          otherId: id!,
+          name: displayName,
+          phone: displayPhone,
+          photoUrl: displayPhoto,
+        ),
       ),
-    ),
-  );
+    );
+  } finally {
+    _openingChat = false;
+  }
 }
 
 /// Foto an sèk ki pa flache: imaj la rete nan kach memwa a epi

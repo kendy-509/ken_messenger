@@ -154,11 +154,21 @@ class CallTonePlayer {
       );
     } catch (_) {}
 
-    if (token != _token) return;
+    if (token != _token) {
+      await _stopInternal();
+      return;
+    }
     try {
       await _player.setReleaseMode(ReleaseMode.loop);
+      if (token != _token) {
+        await _stopInternal();
+        return;
+      }
       await _player.setVolume(1.0);
-      if (token != _token) return;
+      if (token != _token) {
+        await _stopInternal();
+        return;
+      }
       await _player.play(BytesSource(_ringtoneBytes));
     } catch (_) {}
 
@@ -170,7 +180,7 @@ class CallTonePlayer {
     _startVibrationLoop(token);
   }
 
-  Future<void> startDialtone() async {
+  Future<void> startDialtone({bool speakerOn = false}) async {
     final token = ++_token;
     await _stopInternal();
     if (token != _token) return;
@@ -179,7 +189,7 @@ class CallTonePlayer {
       await _player.setAudioContext(
         AudioContext(
           android: AudioContextAndroid(
-            isSpeakerphoneOn: false,
+            isSpeakerphoneOn: speakerOn,
             stayAwake: true,
             contentType: AndroidContentType.speech,
             usageType: AndroidUsageType.voiceCommunicationSignalling,
@@ -189,11 +199,21 @@ class CallTonePlayer {
       );
     } catch (_) {}
 
-    if (token != _token) return;
+    if (token != _token) {
+      await _stopInternal();
+      return;
+    }
     try {
       await _player.setReleaseMode(ReleaseMode.loop);
+      if (token != _token) {
+        await _stopInternal();
+        return;
+      }
       await _player.setVolume(0.75);
-      if (token != _token) return;
+      if (token != _token) {
+        await _stopInternal();
+        return;
+      }
       await _player.play(BytesSource(_dialtoneBytes));
     } catch (_) {}
 
@@ -225,6 +245,10 @@ class CallTonePlayer {
     _vibrationTimer = null;
     try {
       await _player.stop();
+    } catch (_) {}
+    // Libère explicitement l'AudioFocus Android avant la prise de main WebRTC.
+    try {
+      await _player.release();
     } catch (_) {}
   }
 

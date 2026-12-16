@@ -7,6 +7,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// 0 local, 0 demo. Sèlman 2 patisipan yo ka li mesaj yo (RLS).
 /// Tik yo onèt: ✓ voye, ✓✓ resevwa/online, ✓✓ ble li.
 
+Map<String, dynamic>? _asStringMap(dynamic raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) {
+    return raw.map((k, v) => MapEntry(k.toString(), v));
+  }
+  return null;
+}
+
 /// Yon mesaj nan yon diskisyon.
 class ChatMessage {
   const ChatMessage({
@@ -67,20 +75,20 @@ class ChatMessage {
 
   factory ChatMessage.fromRow(Map<String, dynamic> row) {
     DateTime? parse(Object? value) =>
-        value == null ? null : DateTime.parse(value as String).toLocal();
+        value == null ? null : DateTime.parse(value.toString()).toLocal();
     return ChatMessage(
-      id: row['id'] as String,
-      conversationId: row['conversation_id'] as String,
-      senderId: row['sender_id'] as String,
-      kind: (row['kind'] as String?) ?? 'text',
-      body: (row['body'] as String?) ?? '',
-      mediaUrl: row['media_url'] as String?,
+      id: row['id'].toString(),
+      conversationId: row['conversation_id'].toString(),
+      senderId: row['sender_id'].toString(),
+      kind: (row['kind']?.toString()) ?? 'text',
+      body: (row['body']?.toString()) ?? '',
+      mediaUrl: row['media_url']?.toString(),
       mediaStartMs: (row['media_start_ms'] as num?)?.toInt() ?? 0,
       durationMs: (row['duration_ms'] as num?)?.toInt() ?? 0,
-      replyToId: row['reply_to'] as String?,
+      replyToId: row['reply_to']?.toString(),
       deliveredAt: parse(row['delivered_at']),
       readAt: parse(row['read_at']),
-      createdAt: DateTime.parse(row['created_at'] as String).toLocal(),
+      createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
     );
   }
 }
@@ -150,9 +158,9 @@ List<ConversationSummary> buildSummaries({
   }
   final summaries = <ConversationSummary>[];
   for (final row in conversationRows) {
-    final id = row['id'] as String;
-    final low = row['user_low'] as String;
-    final high = row['user_high'] as String;
+    final id = row['id'].toString();
+    final low = row['user_low'].toString();
+    final high = row['user_high'].toString();
     final otherId = low == myId ? high : low;
     final profile = profilesById[otherId];
     final messages = (byConversation[id] ?? <ChatMessage>[])
@@ -160,18 +168,18 @@ List<ConversationSummary> buildSummaries({
     final unread =
         messages.where((m) => m.senderId != myId && m.readAt == null).length;
     final settings = settingsByConversation[id];
-    final deletedAtRaw = settings?['deleted_at'] as String?;
+    final deletedAtRaw = settings?['deleted_at']?.toString();
     final deletedAt =
         deletedAtRaw == null ? null : DateTime.parse(deletedAtRaw).toLocal();
     final lastAt = messages.isEmpty
-        ? DateTime.parse(row['last_message_at'] as String).toLocal()
+        ? DateTime.parse(row['last_message_at'].toString()).toLocal()
         : messages.last.createdAt;
     summaries.add(ConversationSummary(
       conversationId: id,
       otherId: otherId,
-      otherName: (profile?['display_name'] as String?) ?? '',
-      otherPhone: (profile?['phone'] as String?) ?? '',
-      otherPhotoUrl: profile?['photo_url'] as String?,
+      otherName: (profile?['display_name']?.toString()) ?? '',
+      otherPhone: (profile?['phone']?.toString()) ?? '',
+      otherPhotoUrl: profile?['photo_url']?.toString(),
       lastMessage: messages.isEmpty ? null : messages.last,
       unreadCount: unread,
       lastMessageAt: lastAt,
@@ -206,6 +214,86 @@ class ChatService {
   }
 
   // --------------------------------------------------------------------------
+  // Kach sesyon an memwa (pa itilizatè, toujou ranplase pa done sèvè reyèl).
+  // --------------------------------------------------------------------------
+  String? _cacheOwnerId;
+  List<ConversationSummary>? _cachedSummaries;
+  final Map<String, String> _cachedConvIdByOther = {};
+  final Map<String, List<ChatMessage>> _cachedMessagesByConv = {};
+  final Map<String, String> _cachedWallpaperByConv = {};
+  final Map<String, bool> _cachedLockByConv = {};
+  final Map<String, bool> _cachedBlockedByOther = {};
+
+  final Map<String, RealtimeChannel> _chatBroadcastChannels = {};
+  final Map<String, Set<void Function(Map<String, dynamic>)>>
+      _localMessageReceivers = {};
+  final Set<void Function()> _summaryRefreshCallbacks = {};
+
+  void _ensureCacheOwner(String? uid) {
+    if (_cacheOwnerId == uid) return;
+    _cacheOwnerId = uid;
+    _cachedSummaries = null;
+    _cachedConvIdByOther.clear();
+    _cachedMessagesByConv.clear();
+    _cachedWallpaperByConv.clear();
+    _cachedLockByConv.clear();
+    _cachedBlockedByOther.clear();
+  }
+
+  String? cachedConversationId(String otherId) {
+    final uid = myId;
+    _ensureCacheOwner(uid);
+    if (uid == null) return null;
+    return _cachedConvIdByOther[otherId];
+  }
+
+  List<ChatMessage>? cachedMessages(String conversationId) {
+    final uid = myId;
+    _ensureCacheOwner(uid);
+    if (uid == null) return null;
+    return _cachedMessagesByConv[conversationId];
+  }
+
+  String? cachedWallpaper(String conversationId) {
+    _ensureCacheOwner(myId);
+    return _cachedWallpaperByConv[conversationId];
+  }
+
+  bool? cachedHasLock(String conversationId) {
+    _ensureCacheOwner(myId);
+    return _cachedLockByConv[conversationId];
+  }
+
+  bool? cachedBlocked(String otherId) {
+    _ensureCacheOwner(myId);
+    return _cachedBlockedByOther[otherId];
+  }
+
+  void _notifySummaryWatchers() {
+    for (final cb in List<void Function()>.from(_summaryRefreshCallbacks)) {
+      cb();
+    }
+  }
+
+  void _deliverLocalMessageRow(String conversationId, Map<String, dynamic> row) {
+    final receivers = _localMessageReceivers[conversationId];
+    if (receivers != null) {
+      for (final cb in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+        cb(row);
+      }
+    }
+    final ch = _chatBroadcastChannels[conversationId];
+    if (ch != null) {
+      unawaited(() async {
+        try {
+          await ch.sendBroadcastMessage(event: 'chat-msg', payload: row);
+        } catch (_) {}
+      }());
+    }
+    _notifySummaryWatchers();
+  }
+
+  // --------------------------------------------------------------------------
   // Prezans: ki moun ki online kounya (an tan reyèl, vre).
   // --------------------------------------------------------------------------
   RealtimeChannel? _presenceChannel;
@@ -224,6 +312,7 @@ class ChatService {
   /// (✓✓ onèt: telefòn lan resevwa yo vre).
   void startGlobal() {
     final uid = myId;
+    _ensureCacheOwner(uid);
     if (uid == null || _presenceChannel != null) return;
     final channel = _client.channel(
       'ken-presence',
@@ -234,7 +323,7 @@ class ChatService {
       final ids = <String>{};
       for (final state in channel.presenceState()) {
         for (final presence in state.presences) {
-          final id = presence.payload['user_id'] as String?;
+          final id = presence.payload['user_id']?.toString();
           if (id != null) ids.add(id);
         }
       }
@@ -246,26 +335,45 @@ class ChatService {
       schema: 'public',
       table: 'messages',
       callback: (payload) {
-        final row = payload.newRecord;
-        final sender = row['sender_id'] as String?;
-        final conv = row['conversation_id'] as String?;
+        final row = _asStringMap(payload.newRecord);
+        if (row == null) return;
+        final sender = row['sender_id']?.toString();
+        final conv = row['conversation_id']?.toString();
         if (sender != null && sender != uid && conv != null) {
-          markDelivered(conv);
+          unawaited(markDelivered(conv));
         }
       },
     );
     channel.subscribe((status, _) async {
       if (status == RealtimeSubscribeStatus.subscribed) {
-        await channel.track({'user_id': uid});
+        try {
+          await channel.track({'user_id': uid});
+        } catch (_) {}
       }
     });
+  }
+
+  Future<void> onAppResumed() async {
+    final uid = myId;
+    if (uid == null) return;
+    final ch = _presenceChannel;
+    if (ch == null) {
+      startGlobal();
+    } else {
+      try {
+        await ch.track({'user_id': uid});
+      } catch (_) {}
+    }
+    _notifySummaryWatchers();
   }
 
   void stopGlobal() {
     final channel = _presenceChannel;
     _presenceChannel = null;
     _onlineIds = const {};
-    if (channel != null) _client.removeChannel(channel);
+    _ensureCacheOwner(null);
+    if (!_onlineController.isClosed) _onlineController.add(const {});
+    if (channel != null) unawaited(_client.removeChannel(channel));
   }
 
   // --------------------------------------------------------------------------
@@ -274,11 +382,17 @@ class ChatService {
 
   /// Kreye oswa jwenn diskisyon an ak moun sa a (yon sèl, toujou menm lan).
   Future<String> conversationWith(String otherId) async {
+    final uid = myId;
+    _ensureCacheOwner(uid);
+    final cached = _cachedConvIdByOther[otherId];
+    if (cached != null) return cached;
     final result = await _client.rpc(
       'get_or_create_conversation',
       params: {'other_id': otherId},
     );
-    return result as String;
+    final convId = result.toString();
+    _cachedConvIdByOther[otherId] = convId;
+    return convId;
   }
 
   /// Lis diskisyon Akèy la an tan reyèl: dènye mesaj, badj non-li,
@@ -286,72 +400,126 @@ class ChatService {
   Stream<List<ConversationSummary>> summariesStream() {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
+    _ensureCacheOwner(uid);
     late StreamController<List<ConversationSummary>> controller;
     RealtimeChannel? channel;
+    Timer? debounce;
     var closed = false;
+    var refreshing = false;
+    var refreshAgain = false;
 
     Future<void> refresh() async {
+      if (closed) return;
+      if (refreshing) {
+        refreshAgain = true;
+        return;
+      }
+      refreshing = true;
       try {
-        final convRows = await _client
-            .from('conversations')
-            .select()
-            .or('user_low.eq.$uid,user_high.eq.$uid')
-            .order('last_message_at', ascending: false);
-        final conversations = convRows.map(Map<String, dynamic>.from).toList();
+        final initial = await Future.wait<List<dynamic>>([
+          _client
+              .from('conversations')
+              .select()
+              .or('user_low.eq.$uid,user_high.eq.$uid')
+              .order('last_message_at', ascending: false),
+          _client
+              .from('message_deletions')
+              .select('message_id')
+              .eq('user_id', uid),
+          _client
+              .from('chat_settings')
+              .select('conversation_id, archived, pinned, deleted_at')
+              .eq('user_id', uid),
+        ]);
+        if (closed) return;
+
+        final conversations =
+            initial[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
         if (conversations.isEmpty) {
+          _cachedSummaries = const [];
           if (!closed) controller.add(const []);
           return;
         }
-        final convIds = conversations.map((c) => c['id'] as String).toList();
+        final deletionRows =
+            initial[1].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final settingRows =
+            initial[2].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+        final convIds = conversations.map((c) => c['id'].toString()).toList();
         final otherIds = conversations
-            .map((c) => (c['user_low'] as String) == uid
-                ? c['user_high'] as String
-                : c['user_low'] as String)
+            .map((c) => c['user_low'].toString() == uid
+                ? c['user_high'].toString()
+                : c['user_low'].toString())
             .toSet()
             .toList();
-        final messageRows = await _client
-            .from('messages')
-            .select()
-            .inFilter('conversation_id', convIds)
-            .order('created_at', ascending: false)
-            .limit(400);
-        final deletionRows = await _client
-            .from('message_deletions')
-            .select('message_id')
-            .eq('user_id', uid);
-        final settingRows = await _client
-            .from('chat_settings')
-            .select('conversation_id, archived, pinned, deleted_at')
-            .eq('user_id', uid);
-        final profileRows = await _client
-            .from('profiles')
-            .select('id, display_name, phone, photo_url')
-            .inFilter('id', otherIds);
+
+        final details = await Future.wait<List<dynamic>>([
+          _client
+              .from('messages')
+              .select()
+              .inFilter('conversation_id', convIds)
+              .order('created_at', ascending: false)
+              .limit(400),
+          _client
+              .from('profiles')
+              .select('id, display_name, phone, photo_url')
+              .inFilter('id', otherIds),
+        ]);
         if (closed) return;
-        controller.add(buildSummaries(
+
+        final messageRows =
+            details[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final profileRows =
+            details[1].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+        final summaries = buildSummaries(
           conversationRows: conversations,
-          messageRows: messageRows.map(Map<String, dynamic>.from).toList(),
+          messageRows: messageRows,
           deletedForMeIds:
-              deletionRows.map((r) => r['message_id'] as String).toSet(),
+              deletionRows.map((r) => r['message_id'].toString()).toSet(),
           profilesById: {
-            for (final p in profileRows)
-              p['id'] as String: Map<String, dynamic>.from(p),
+            for (final p in profileRows) p['id'].toString(): p,
           },
           myId: uid,
           settingsByConversation: {
-            for (final s in settingRows)
-              s['conversation_id'] as String: Map<String, dynamic>.from(s),
+            for (final s in settingRows) s['conversation_id'].toString(): s,
           },
-        ));
+        );
+
+        for (final s in summaries) {
+          _cachedConvIdByOther[s.otherId] = s.conversationId;
+        }
+        _cachedSummaries = summaries;
+        if (!closed) controller.add(summaries);
       } catch (error) {
-        if (!closed) controller.addError(error);
+        if (!closed && _cachedSummaries == null) controller.addError(error);
+      } finally {
+        refreshing = false;
+        if (refreshAgain && !closed) {
+          refreshAgain = false;
+          unawaited(refresh());
+        }
       }
+    }
+
+    void scheduleRefresh() {
+      if (closed) return;
+      debounce?.cancel();
+      debounce = Timer(const Duration(milliseconds: 90), () {
+        if (!closed) unawaited(refresh());
+      });
     }
 
     controller = StreamController<List<ConversationSummary>>(
       onListen: () {
-        refresh();
-        channel = _client.channel('ken-summaries-$uid');
+        if (_cachedSummaries != null) {
+          controller.add(_cachedSummaries!);
+        }
+        _summaryRefreshCallbacks.add(scheduleRefresh);
+        unawaited(refresh());
+        channel = _client.channel(
+          'ken-summaries-$uid-${DateTime.now().microsecondsSinceEpoch}',
+        );
         for (final table in const [
           'conversations',
           'messages',
@@ -362,15 +530,17 @@ class ChatService {
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: table,
-            callback: (_) => refresh(),
+            callback: (_) => scheduleRefresh(),
           );
         }
         channel!.subscribe();
       },
       onCancel: () {
         closed = true;
+        debounce?.cancel();
+        _summaryRefreshCallbacks.remove(scheduleRefresh);
         final ch = channel;
-        if (ch != null) _client.removeChannel(ch);
+        if (ch != null) unawaited(_client.removeChannel(ch));
       },
     );
     return controller.stream;
@@ -378,81 +548,270 @@ class ChatService {
 
   /// Mesaj yon diskisyon an tan reyèl, ak reyaksyon yo,
   /// san mesaj mwen efase pou mwen yo.
+  /// Mizajou incrémental san rafrechi tout lis la lè yon mesaj/tik/reyaksyon chanje.
   Stream<List<ChatMessage>> messagesStream(String conversationId) {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
+    _ensureCacheOwner(uid);
     late StreamController<List<ChatMessage>> controller;
     RealtimeChannel? channel;
+    Timer? debounce;
     var closed = false;
+
+    final byId = <String, ChatMessage>{};
+    final deletedIds = <String>{};
+
+    void emitCurrent() {
+      if (closed) return;
+      final list = byId.values.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      _cachedMessagesByConv[conversationId] = list;
+      controller.add(list);
+    }
+
+    void mergeMessageRow(Map<String, dynamic> row) {
+      try {
+        final parsed = ChatMessage.fromRow(row);
+        if (deletedIds.contains(parsed.id)) return;
+        final existing = byId[parsed.id];
+        byId[parsed.id] = existing == null
+            ? parsed
+            : parsed.withReactions(existing.reactions);
+        emitCurrent();
+      } catch (_) {}
+    }
 
     Future<void> refresh() async {
       try {
-        final messageRows = await _client
-            .from('messages')
-            .select()
-            .eq('conversation_id', conversationId)
-            .order('created_at')
-            .limit(500);
-        final reactionRows = await _client
-            .from('message_reactions')
-            .select()
-            .eq('conversation_id', conversationId);
-        final deletionRows = await _client
-            .from('message_deletions')
-            .select('message_id')
-            .eq('conversation_id', conversationId)
-            .eq('user_id', uid);
+        final res = await Future.wait<List<dynamic>>([
+          _client
+              .from('messages')
+              .select()
+              .eq('conversation_id', conversationId)
+              .order('created_at', ascending: false)
+              .limit(500),
+          _client
+              .from('message_reactions')
+              .select()
+              .eq('conversation_id', conversationId),
+          _client
+              .from('message_deletions')
+              .select('message_id')
+              .eq('conversation_id', conversationId)
+              .eq('user_id', uid),
+        ]);
         if (closed) return;
-        final deleted =
-            deletionRows.map((r) => r['message_id'] as String).toSet();
+
+        final messageRows = res[0];
+        final reactionRows = res[1];
+        final deletionRows = res[2];
+
+        deletedIds
+          ..clear()
+          ..addAll(deletionRows.map((r) => (r as Map)['message_id'].toString()));
+
         final reactionsByMessage =
             <String, List<({String userId, String emoji})>>{};
-        for (final row in reactionRows) {
+        for (final raw in reactionRows) {
+          final row = raw as Map;
           reactionsByMessage
-              .putIfAbsent(row['message_id'] as String, () => [])
+              .putIfAbsent(row['message_id'].toString(), () => [])
               .add((
-            userId: row['user_id'] as String,
-            emoji: row['emoji'] as String,
+            userId: row['user_id'].toString(),
+            emoji: row['emoji'].toString(),
           ));
         }
-        final messages = messageRows
-            .map((row) => ChatMessage.fromRow(Map<String, dynamic>.from(row)))
-            .where((m) => !deleted.contains(m.id))
-            .map((m) => m.withReactions(reactionsByMessage[m.id] ?? const []))
-            .toList();
-        controller.add(messages);
+
+        final nextById = <String, ChatMessage>{};
+        for (final raw in messageRows.reversed) {
+          final row = Map<String, dynamic>.from(raw as Map);
+          final msg = ChatMessage.fromRow(row);
+          if (deletedIds.contains(msg.id)) continue;
+          nextById[msg.id] =
+              msg.withReactions(reactionsByMessage[msg.id] ?? const []);
+        }
+        byId
+          ..clear()
+          ..addAll(nextById);
+        emitCurrent();
       } catch (error) {
-        if (!closed) controller.addError(error);
+        if (!closed && _cachedMessagesByConv[conversationId] == null) {
+          controller.addError(error);
+        }
       }
+    }
+
+    void scheduleRefresh() {
+      if (closed) return;
+      debounce?.cancel();
+      debounce = Timer(const Duration(milliseconds: 100), () {
+        if (!closed) unawaited(refresh());
+      });
     }
 
     controller = StreamController<List<ChatMessage>>(
       onListen: () {
-        refresh();
-        channel = _client.channel('ken-messages-$conversationId');
-        for (final table in const [
-          'messages',
-          'message_reactions',
-          'message_deletions',
-        ]) {
-          channel!.onPostgresChanges(
-            event: PostgresChangeEvent.all,
-            schema: 'public',
-            table: table,
-            filter: PostgresChangeFilter(
-              type: PostgresChangeFilterType.eq,
-              column: 'conversation_id',
-              value: conversationId,
-            ),
-            callback: (_) => refresh(),
-          );
+        final cached = _cachedMessagesByConv[conversationId];
+        if (cached != null) {
+          for (final m in cached) {
+            byId[m.id] = m;
+          }
+          controller.add(cached);
         }
+        _localMessageReceivers
+            .putIfAbsent(conversationId, () => {})
+            .add(mergeMessageRow);
+
+        unawaited(refresh());
+
+        channel = _client.channel('ken-messages-$conversationId');
+        _chatBroadcastChannels[conversationId] = channel!;
+
+        channel!.onBroadcast(
+          event: 'chat-msg',
+          callback: (raw) {
+            if (closed) return;
+            final data =
+                _asStringMap(raw['payload']) ?? _asStringMap(raw);
+            if (data != null) mergeMessageRow(data);
+          },
+        );
+
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'conversation_id',
+            value: conversationId,
+          ),
+          callback: (payload) {
+            final row = _asStringMap(payload.newRecord);
+            if (row != null) mergeMessageRow(row);
+          },
+        );
+
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'conversation_id',
+            value: conversationId,
+          ),
+          callback: (payload) {
+            final row = _asStringMap(payload.newRecord);
+            if (row != null) mergeMessageRow(row);
+          },
+        );
+
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.delete,
+          schema: 'public',
+          table: 'messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'conversation_id',
+            value: conversationId,
+          ),
+          callback: (payload) {
+            final oldId = payload.oldRecord['id']?.toString();
+            if (oldId != null && byId.remove(oldId) != null) {
+              emitCurrent();
+            } else {
+              scheduleRefresh();
+            }
+          },
+        );
+
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'message_reactions',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'conversation_id',
+            value: conversationId,
+          ),
+          callback: (payload) {
+            if (payload.eventType == PostgresChangeEvent.insert ||
+                payload.eventType == PostgresChangeEvent.update) {
+              final row = _asStringMap(payload.newRecord);
+              final msgId = row?['message_id']?.toString();
+              final userId = row?['user_id']?.toString();
+              final emoji = row?['emoji']?.toString();
+              final msg = msgId == null ? null : byId[msgId];
+              if (msg != null && userId != null && emoji != null) {
+                final updated = msg.reactions
+                    .where((r) => r.userId != userId)
+                    .toList()
+                  ..add((userId: userId, emoji: emoji));
+                byId[msgId!] = msg.withReactions(updated);
+                emitCurrent();
+                return;
+              }
+            } else if (payload.eventType == PostgresChangeEvent.delete) {
+              final old = _asStringMap(payload.oldRecord);
+              final msgId = old?['message_id']?.toString();
+              final userId = old?['user_id']?.toString();
+              final msg = msgId == null ? null : byId[msgId];
+              if (msg != null && userId != null) {
+                final updated =
+                    msg.reactions.where((r) => r.userId != userId).toList();
+                byId[msgId!] = msg.withReactions(updated);
+                emitCurrent();
+                return;
+              }
+            }
+            scheduleRefresh();
+          },
+        );
+
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'message_deletions',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'conversation_id',
+            value: conversationId,
+          ),
+          callback: (payload) {
+            if (payload.eventType == PostgresChangeEvent.insert) {
+              final row = _asStringMap(payload.newRecord);
+              final userId = row?['user_id']?.toString();
+              final msgId = row?['message_id']?.toString();
+              if (userId == uid && msgId != null) {
+                deletedIds.add(msgId);
+                byId.remove(msgId);
+                emitCurrent();
+                return;
+              }
+            }
+            scheduleRefresh();
+          },
+        );
+
         channel!.subscribe();
       },
       onCancel: () {
         closed = true;
+        debounce?.cancel();
+        _localMessageReceivers[conversationId]?.remove(mergeMessageRow);
+        if (_localMessageReceivers[conversationId]?.isEmpty ?? false) {
+          _localMessageReceivers.remove(conversationId);
+        }
         final ch = channel;
-        if (ch != null) _client.removeChannel(ch);
+        if (ch != null) {
+          if (identical(_chatBroadcastChannels[conversationId], ch)) {
+            _chatBroadcastChannels.remove(conversationId);
+          }
+          if (!_localMessageReceivers.containsKey(conversationId)) {
+            unawaited(_client.removeChannel(ch));
+          }
+        }
       },
     );
     return controller.stream;
@@ -468,13 +827,21 @@ class ChatService {
   }) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    await _client.from('messages').insert({
-      'conversation_id': conversationId,
-      'sender_id': uid,
-      'kind': 'text',
-      'body': body.trim(),
-      'reply_to': replyToId,
-    });
+    final inserted = await _client
+        .from('messages')
+        .insert({
+          'conversation_id': conversationId,
+          'sender_id': uid,
+          'kind': 'text',
+          'body': body.trim(),
+          'reply_to': replyToId,
+        })
+        .select()
+        .single();
+    _deliverLocalMessageRow(
+      conversationId,
+      Map<String, dynamic>.from(inserted),
+    );
   }
 
   Future<String> _uploadMedia(
@@ -504,14 +871,22 @@ class ChatService {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     final url = await _uploadMedia(bytes, extension, 'image/jpeg');
-    await _client.from('messages').insert({
-      'conversation_id': conversationId,
-      'sender_id': uid,
-      'kind': 'photo',
-      'body': caption.trim(),
-      'media_url': url,
-      'reply_to': replyToId,
-    });
+    final inserted = await _client
+        .from('messages')
+        .insert({
+          'conversation_id': conversationId,
+          'sender_id': uid,
+          'kind': 'photo',
+          'body': caption.trim(),
+          'media_url': url,
+          'reply_to': replyToId,
+        })
+        .select()
+        .single();
+    _deliverLocalMessageRow(
+      conversationId,
+      Map<String, dynamic>.from(inserted),
+    );
   }
 
   Future<void> sendVideo(
@@ -525,16 +900,24 @@ class ChatService {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     final url = await _uploadMedia(bytes, extension, 'video/mp4');
-    await _client.from('messages').insert({
-      'conversation_id': conversationId,
-      'sender_id': uid,
-      'kind': 'video',
-      'body': caption.trim(),
-      'media_url': url,
-      'media_start_ms': startMs,
-      'duration_ms': 15000,
-      'reply_to': replyToId,
-    });
+    final inserted = await _client
+        .from('messages')
+        .insert({
+          'conversation_id': conversationId,
+          'sender_id': uid,
+          'kind': 'video',
+          'body': caption.trim(),
+          'media_url': url,
+          'media_start_ms': startMs,
+          'duration_ms': 15000,
+          'reply_to': replyToId,
+        })
+        .select()
+        .single();
+    _deliverLocalMessageRow(
+      conversationId,
+      Map<String, dynamic>.from(inserted),
+    );
   }
 
   Future<void> sendVoice(
@@ -546,14 +929,22 @@ class ChatService {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     final url = await _uploadMedia(bytes, 'm4a', 'audio/mp4');
-    await _client.from('messages').insert({
-      'conversation_id': conversationId,
-      'sender_id': uid,
-      'kind': 'voice',
-      'media_url': url,
-      'duration_ms': durationMs,
-      'reply_to': replyToId,
-    });
+    final inserted = await _client
+        .from('messages')
+        .insert({
+          'conversation_id': conversationId,
+          'sender_id': uid,
+          'kind': 'voice',
+          'media_url': url,
+          'duration_ms': durationMs,
+          'reply_to': replyToId,
+        })
+        .select()
+        .single();
+    _deliverLocalMessageRow(
+      conversationId,
+      Map<String, dynamic>.from(inserted),
+    );
   }
 
   // --------------------------------------------------------------------------
@@ -576,6 +967,7 @@ class ChatService {
         'mark_messages_read',
         params: {'conv': conversationId},
       );
+      _notifySummaryWatchers();
     } catch (_) {
       // Tik la pa bloke mesaj yo.
     }
@@ -617,12 +1009,24 @@ class ChatService {
       },
       onConflict: 'message_id,user_id',
     );
+    final cached = _cachedMessagesByConv[message.conversationId];
+    if (cached != null) {
+      _cachedMessagesByConv[message.conversationId] =
+          cached.where((m) => m.id != message.id).toList();
+    }
+    _notifySummaryWatchers();
   }
 
   /// Efase pou tout moun: liy la ale nèt sou sèvè a, fichye medya a tou.
   /// Sèlman moun ki voye l la ka fè sa (RLS la veye sa tou).
   Future<void> deleteForEveryone(ChatMessage message) async {
     await _client.from('messages').delete().eq('id', message.id);
+    final cached = _cachedMessagesByConv[message.conversationId];
+    if (cached != null) {
+      _cachedMessagesByConv[message.conversationId] =
+          cached.where((m) => m.id != message.id).toList();
+    }
+    _notifySummaryWatchers();
     final url = message.mediaUrl;
     if (url != null && url.contains('/chat-media/')) {
       try {
@@ -642,6 +1046,7 @@ class ChatService {
   Future<String> wallpaper(String conversationId) async {
     final uid = myId;
     if (uid == null) return 'default';
+    _ensureCacheOwner(uid);
     try {
       final rows = await _client
           .from('chat_settings')
@@ -649,16 +1054,20 @@ class ChatService {
           .eq('user_id', uid)
           .eq('conversation_id', conversationId)
           .limit(1);
-      if (rows.isEmpty) return 'default';
-      return (rows.first['wallpaper'] as String?) ?? 'default';
+      final value = rows.isEmpty
+          ? 'default'
+          : (rows.first['wallpaper']?.toString()) ?? 'default';
+      _cachedWallpaperByConv[conversationId] = value;
+      return value;
     } catch (_) {
-      return 'default';
+      return _cachedWallpaperByConv[conversationId] ?? 'default';
     }
   }
 
   Future<void> setWallpaper(String conversationId, String value) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
+    _ensureCacheOwner(uid);
     await _client.from('chat_settings').upsert(
       {
         'user_id': uid,
@@ -668,6 +1077,7 @@ class ChatService {
       },
       onConflict: 'user_id,conversation_id',
     );
+    _cachedWallpaperByConv[conversationId] = value;
   }
 
   Future<void> _setChatFlag(
@@ -685,6 +1095,7 @@ class ChatService {
       },
       onConflict: 'user_id,conversation_id',
     );
+    _notifySummaryWatchers();
   }
 
   /// Achive / dezachive diskisyon an pou mwen (sou sèvè a).
@@ -697,12 +1108,14 @@ class ChatService {
 
   /// Efase diskisyon an pou mwen sèlman: li disparèt nan lis mwen,
   /// lòt moun lan kenbe pa l la. Yon nouvo mesaj fè l reparèt.
-  Future<void> deleteConversationForMe(String conversationId) =>
-      _setChatFlag(conversationId, {
-        'deleted_at': DateTime.now().toUtc().toIso8601String(),
-        'archived': false,
-        'pinned': false,
-      });
+  Future<void> deleteConversationForMe(String conversationId) async {
+    _cachedMessagesByConv.remove(conversationId);
+    await _setChatFlag(conversationId, {
+      'deleted_at': DateTime.now().toUtc().toIso8601String(),
+      'archived': false,
+      'pinned': false,
+    });
+  }
 
   /// Monte yon foto fond d'écran sou sèvè a, retounen URL li.
   Future<String> uploadWallpaperPhoto(List<int> bytes, String extension) {
@@ -713,6 +1126,7 @@ class ChatService {
   Future<bool> isBlockedByMe(String otherId) async {
     final uid = myId;
     if (uid == null) return false;
+    _ensureCacheOwner(uid);
     try {
       final rows = await _client
           .from('chat_blocks')
@@ -720,9 +1134,11 @@ class ChatService {
           .eq('blocker_id', uid)
           .eq('blocked_id', otherId)
           .limit(1);
-      return rows.isNotEmpty;
+      final blocked = rows.isNotEmpty;
+      _cachedBlockedByOther[otherId] = blocked;
+      return blocked;
     } catch (_) {
-      return false;
+      return _cachedBlockedByOther[otherId] ?? false;
     }
   }
 
@@ -733,6 +1149,7 @@ class ChatService {
       {'blocker_id': uid, 'blocked_id': otherId},
       onConflict: 'blocker_id,blocked_id',
     );
+    _cachedBlockedByOther[otherId] = true;
   }
 
   Future<void> unblock(String otherId) async {
@@ -743,18 +1160,22 @@ class ChatService {
         .delete()
         .eq('blocker_id', uid)
         .eq('blocked_id', otherId);
+    _cachedBlockedByOther[otherId] = false;
   }
 
   /// Verrouillage: modpas + mo kle, hash sou sèvè a sèlman.
   Future<bool> hasLock(String conversationId) async {
+    _ensureCacheOwner(myId);
     try {
       final result = await _client.rpc(
         'has_chat_lock',
         params: {'conv': conversationId},
       );
-      return result == true;
+      final locked = result == true;
+      _cachedLockByConv[conversationId] = locked;
+      return locked;
     } catch (_) {
-      return false;
+      return _cachedLockByConv[conversationId] ?? false;
     }
   }
 
@@ -771,6 +1192,7 @@ class ChatService {
         'new_keyword': keyword,
       },
     );
+    _cachedLockByConv[conversationId] = true;
   }
 
   /// Verifye modpas la OSWA mo kle a sou sèvè a.
@@ -792,7 +1214,9 @@ class ChatService {
         'remove_chat_lock',
         params: {'conv': conversationId, 'secret': secret},
       );
-      return result == true;
+      final removed = result == true;
+      if (removed) _cachedLockByConv[conversationId] = false;
+      return removed;
     } catch (_) {
       return false;
     }
@@ -860,21 +1284,23 @@ class ChatPresence {
   void setTyping(String myId, bool value) {
     if (_typing == value) return;
     _typing = value;
-    _track(myId);
+    unawaited(_track(myId));
   }
 
   void setRecording(String myId, bool value) {
     if (_recording == value) return;
     _recording = value;
-    _track(myId);
+    unawaited(_track(myId));
   }
 
   void dispose() {
+    _typing = false;
+    _recording = false;
     final channel = _channel;
     _channel = null;
     if (channel != null) {
-      Supabase.instance.client.removeChannel(channel);
+      unawaited(Supabase.instance.client.removeChannel(channel));
     }
-    _controller.close();
+    unawaited(_controller.close());
   }
 }

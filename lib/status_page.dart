@@ -45,16 +45,25 @@ void _toast(BuildContext context, String message) {
 }
 
 /// Ranje sèk statut yo anlè Akèy la, jan modèl la.
-class StatusRow extends StatelessWidget {
+class StatusRow extends StatefulWidget {
   const StatusRow({super.key, required this.dark});
 
   final bool dark;
 
   @override
+  State<StatusRow> createState() => _StatusRowState();
+}
+
+class _StatusRowState extends State<StatusRow> {
+  late final Stream<List<StatusGroup>> _groupsStream =
+      StatusService.instance.groupsStream();
+
+  @override
   Widget build(BuildContext context) {
+    final dark = widget.dark;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     return StreamBuilder<List<StatusGroup>>(
-      stream: StatusService.instance.groupsStream(),
+      stream: _groupsStream,
       builder: (context, snapshot) {
         final groups = snapshot.data ?? const <StatusGroup>[];
         final mine = groups.where((g) => g.isMine).firstOrNull;
@@ -815,22 +824,33 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
   }
 
   Future<void> _init() async {
-    final controller = VideoPlayerController.file(File(widget.file.path));
-    _controller = controller;
-    await controller.initialize();
-    await controller.setLooping(false);
-    controller.addListener(_onTick);
-    if (!mounted) return;
-    setState(() => _ready = true);
-    await controller.play();
+    try {
+      final controller = VideoPlayerController.file(File(widget.file.path));
+      _controller = controller;
+      await controller.initialize();
+      await controller.setLooping(false);
+      controller.addListener(_onTick);
+      if (!mounted) return;
+      setState(() => _ready = true);
+      await controller.play();
+    } catch (_) {
+      if (mounted) {
+        _toast(context, AppSettings.instance.t('error'));
+        Navigator.of(context).pop();
+      }
+    }
   }
 
   void _onTick() {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    final endMs = (_startSec * 1000).round() + 15000;
-    if (controller.value.position.inMilliseconds >= endMs) {
-      controller.seekTo(Duration(milliseconds: (_startSec * 1000).round()));
+    final startMs = (_startSec * 1000).round();
+    final posMs = controller.value.position.inMilliseconds;
+    final totalMs = controller.value.duration.inMilliseconds;
+    final endedShort =
+        totalMs > 0 && !controller.value.isPlaying && posMs >= totalMs - 120;
+    if (posMs >= startMs + 15000 || endedShort) {
+      controller.seekTo(Duration(milliseconds: startMs));
       controller.play();
     }
   }
@@ -998,6 +1018,11 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
   @override
   void dispose() {
     _timer?.cancel();
+    final leftover = _path;
+    _path = null;
+    if (leftover != null) {
+      unawaited(File(leftover).delete().catchError((_) => File(leftover)));
+    }
     _recorder?.dispose();
     _player.dispose();
     super.dispose();
@@ -1008,35 +1033,44 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
       await _stop();
       return;
     }
-    // Anrejistrè a kreye parese, sèlman lè yo peze mikwo a.
-    _recorder ??= AudioRecorder();
-    if (!await _recorder!.hasPermission()) {
-      if (mounted) _toast(context, AppSettings.instance.t('error'));
-      return;
-    }
-    final dir = await getTemporaryDirectory();
-    final path =
-        '${dir.path}/status_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _recorder!.start(
-      const RecordConfig(encoder: AudioEncoder.aacLc),
-      path: path,
-    );
-    if (!mounted) return;
-    setState(() {
-      _recording = true;
-      _seconds = 0;
-      _path = null;
-    });
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    try {
+      // Anrejistrè a kreye parese, sèlman lè yo peze mikwo a.
+      _recorder ??= AudioRecorder();
+      if (!await _recorder!.hasPermission()) {
+        if (mounted) {
+          _toast(context, AppSettings.instance.t('callPermissionDenied'));
+        }
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final path =
+          '${dir.path}/status_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder!.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc),
+        path: path,
+      );
       if (!mounted) return;
-      setState(() => _seconds++);
-      if (_seconds >= 30) _stop();
-    });
+      setState(() {
+        _recording = true;
+        _seconds = 0;
+        _path = null;
+      });
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _seconds++);
+        if (_seconds >= 30) _stop();
+      });
+    } catch (_) {
+      if (mounted) _toast(context, AppSettings.instance.t('error'));
+    }
   }
 
   Future<void> _stop() async {
     _timer?.cancel();
-    final path = await _recorder?.stop();
+    String? path;
+    try {
+      path = await _recorder?.stop();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _recording = false;
@@ -1179,6 +1213,7 @@ class StatusViewerPage extends StatefulWidget {
 class _StatusViewerPageState extends State<StatusViewerPage> {
   late int _groupIndex;
   int _itemIndex = 0;
+  int _itemSeq = 0;
   double _progress = 0;
   bool _paused = false;
   bool _liked = false;
@@ -1222,11 +1257,17 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   }
 
   Future<void> _startItem() async {
+    final itemSeq = ++_itemSeq;
     _timer?.cancel();
-    await _video?.dispose();
+    _timer = null;
+    final oldVideo = _video;
     _video = null;
-    await _audio?.dispose();
+    final oldAudio = _audio;
     _audio = null;
+    await oldVideo?.dispose();
+    await oldAudio?.dispose();
+    if (!mounted || itemSeq != _itemSeq) return;
+
     _progress = 0;
     _paused = false;
     final item = _item;
@@ -1237,7 +1278,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     if (mounted) setState(() {});
     // J'aime + kontè yo soti sou sèvè a.
     StatusService.instance.hasLiked(item.id).then((value) {
-      if (mounted && _item.id == item.id) setState(() => _liked = value);
+      if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
+        setState(() => _liked = value);
+      }
     }).catchError((_) {});
     _viewersSub?.cancel();
     _viewersSub = null;
@@ -1245,7 +1288,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _likersSub = null;
     if (_group.isMine) {
       StatusService.instance.counts(item.id).then((value) {
-        if (mounted && _item.id == item.id) {
+        if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
           setState(() {
             _views = value.views;
             _likes = value.likes;
@@ -1255,14 +1298,14 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       // Kontè vues la an tan reyèl, apati vrè done sèvè a.
       _viewersSub =
           StatusService.instance.viewersStream(item).listen((viewers) {
-        if (mounted && _item.id == item.id) {
+        if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
           setState(() => _views = viewers.length);
         }
       }, onError: (_) {});
       // Kontè J'aime la an tan reyèl tou, apati vrè done sèvè a.
       _likersSub =
           StatusService.instance.likersStream(item).listen((likers) {
-        if (mounted && _item.id == item.id) {
+        if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
           setState(() => _likes = likers.length);
         }
       }, onError: (_) {});
@@ -1274,22 +1317,33 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       _video = controller;
       try {
         await controller.initialize();
+        if (!mounted || itemSeq != _itemSeq) {
+          await controller.dispose();
+          return;
+        }
         await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
         await controller.play();
       } catch (_) {
         // Si videyo a pa chaje, ba a kontinye epi li pase apre 15 s.
       }
-      if (mounted) setState(() {});
+      if (!mounted || itemSeq != _itemSeq) return;
+      setState(() {});
     } else if (item.kind == 'voice' && item.mediaUrl != null) {
-      _audio = AudioPlayer();
+      final audio = AudioPlayer();
+      _audio = audio;
       try {
-        await _audio!.play(UrlSource(item.mediaUrl!));
+        await audio.play(UrlSource(item.mediaUrl!));
       } catch (_) {}
+      if (!mounted || itemSeq != _itemSeq) {
+        await audio.dispose();
+        return;
+      }
     }
 
+    if (!mounted || itemSeq != _itemSeq) return;
     final totalMs = item.durationMs.clamp(1000, 30000);
     _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-      if (_paused || !mounted) return;
+      if (_paused || !mounted || itemSeq != _itemSeq) return;
       final video = _video;
       if (item.kind == 'video' && video != null && video.value.isInitialized) {
         final posMs = video.value.position.inMilliseconds;

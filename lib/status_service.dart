@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -202,28 +203,100 @@ class StatusService {
     }
   }
 
+  String? _cacheOwnerId;
+  List<StatusItem>? _cachedItems;
+  Set<String> _cachedSeenIds = {};
+  final Set<void Function()> _seenUpdatedCallbacks = {};
+
+  void _ensureCacheOwner(String? uid) {
+    if (_cacheOwnerId == uid) return;
+    _cacheOwnerId = uid;
+    _cachedItems = null;
+    _cachedSeenIds = {};
+  }
+
   /// Statut yo an tan reyèl, gwoupe pa moun, ak bag ble pou nouvo yo.
   Stream<List<StatusGroup>> groupsStream() {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
-    return _client
-        .from('statuses')
-        .stream(primaryKey: ['id'])
-        .order('created_at', ascending: false)
-        .asyncMap((rows) async {
-          final items = rows.map(StatusItem.fromRow).toList();
-          var seen = <String>{};
-          try {
-            final views = await _client
-                .from('status_views')
-                .select('status_id')
-                .eq('viewer_id', uid);
-            seen = views.map((v) => v['status_id'] as String).toSet();
-          } catch (_) {
-            // Bag la pa bloke lis la.
-          }
-          return groupStatuses(items, seen, uid);
-        });
+    _ensureCacheOwner(uid);
+
+    late StreamController<List<StatusGroup>> controller;
+    StreamSubscription<List<Map<String, dynamic>>>? statusSub;
+    RealtimeChannel? viewsChannel;
+    var closed = false;
+
+    void emitCurrent() {
+      if (closed || _cachedItems == null) return;
+      controller.add(groupStatuses(_cachedItems!, _cachedSeenIds, uid));
+    }
+
+    controller = StreamController<List<StatusGroup>>(
+      onListen: () {
+        if (_cachedItems != null) {
+          emitCurrent();
+        }
+        _seenUpdatedCallbacks.add(emitCurrent);
+
+        statusSub = _client
+            .from('statuses')
+            .stream(primaryKey: ['id'])
+            .order('created_at', ascending: false)
+            .listen(
+          (rows) async {
+            if (closed) return;
+            final items = rows.map(StatusItem.fromRow).toList();
+            _cachedItems = items;
+            try {
+              final views = await _client
+                  .from('status_views')
+                  .select('status_id')
+                  .eq('viewer_id', uid);
+              if (closed) return;
+              _cachedSeenIds =
+                  views.map((v) => v['status_id'].toString()).toSet();
+            } catch (_) {
+              // Bag la pa bloke lis la.
+            }
+            emitCurrent();
+          },
+          onError: (Object error) {
+            if (!closed && _cachedItems == null) {
+              controller.addError(error);
+            }
+          },
+        );
+
+        viewsChannel = _client.channel(
+          'ken-status-views-$uid-${DateTime.now().microsecondsSinceEpoch}',
+        );
+        viewsChannel!.onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'status_views',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'viewer_id',
+            value: uid,
+          ),
+          callback: (payload) {
+            final statusId = payload.newRecord['status_id']?.toString();
+            if (statusId != null && _cachedSeenIds.add(statusId)) {
+              emitCurrent();
+            }
+          },
+        );
+        viewsChannel!.subscribe();
+      },
+      onCancel: () {
+        closed = true;
+        _seenUpdatedCallbacks.remove(emitCurrent);
+        unawaited(statusSub?.cancel() ?? Future<void>.value());
+        final ch = viewsChannel;
+        if (ch != null) unawaited(_client.removeChannel(ch));
+      },
+    );
+    return controller.stream;
   }
 
   Future<Map<String, dynamic>> _myProfile() async {
@@ -335,6 +408,12 @@ class StatusService {
   Future<void> markSeen(String statusId) async {
     final uid = myId;
     if (uid == null) return;
+    _ensureCacheOwner(uid);
+    if (_cachedSeenIds.add(statusId)) {
+      for (final cb in List<void Function()>.from(_seenUpdatedCallbacks)) {
+        cb();
+      }
+    }
     try {
       await _client.from('status_views').upsert(
         {'status_id': statusId, 'viewer_id': uid},

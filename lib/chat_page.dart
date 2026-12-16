@@ -62,6 +62,7 @@ class _ChatPageState extends State<ChatPage> {
   final _composer = TextEditingController();
   final _scroll = ScrollController();
   String? _conversationId;
+  Stream<List<ChatMessage>>? _messagesStream;
   ChatPresence? _presence;
   Timer? _typingTimer;
   ChatMessage? _replyTo;
@@ -72,7 +73,9 @@ class _ChatPageState extends State<ChatPage> {
   bool _blockedByMe = false;
   bool _hasLock = false;
   bool _unlocked = true;
-  int _lastMessageCount = 0;
+  String? _lastBottomMessageId;
+  bool _didInitialScroll = false;
+  bool _markingRead = false;
 
   String get _myId => ChatService.instance.myId ?? '';
 
@@ -80,32 +83,58 @@ class _ChatPageState extends State<ChatPage> {
   void initState() {
     super.initState();
     _composer.addListener(_onComposerChanged);
+    // Si la discussion est déjà en cache et connue comme non verrouillée,
+    // on affiche immédiatement les messages existants (0 flash, 0 écran vide).
+    final cachedConvId =
+        ChatService.instance.cachedConversationId(widget.otherId);
+    if (cachedConvId != null) {
+      final cachedLock = ChatService.instance.cachedHasLock(cachedConvId);
+      final cachedMsgs = ChatService.instance.cachedMessages(cachedConvId);
+      if (cachedLock == false && cachedMsgs != null) {
+        _conversationId = cachedConvId;
+        _messagesStream = ChatService.instance.messagesStream(cachedConvId);
+        _wallpaper = ChatService.instance.cachedWallpaper(cachedConvId) ?? 'default';
+        _blockedByMe = ChatService.instance.cachedBlocked(widget.otherId) ?? false;
+        _hasLock = false;
+        _unlocked = true;
+        _loading = false;
+      }
+    }
     _open();
   }
 
   Future<void> _open() async {
     try {
-      final convId =
+      final convId = _conversationId ??
           await ChatService.instance.conversationWith(widget.otherId);
       if (!mounted) return;
+      _messagesStream ??= ChatService.instance.messagesStream(convId);
+
+      final results = await Future.wait<dynamic>([
+        ChatService.instance.wallpaper(convId),
+        ChatService.instance.isBlockedByMe(widget.otherId),
+        ChatService.instance.hasLock(convId),
+      ]);
+      if (!mounted) return;
+
+      final wallpaper = results[0] as String;
+      final blocked = results[1] as bool;
+      final hasLock = results[2] as bool;
+
       setState(() {
         _conversationId = convId;
-        _loading = false;
-      });
-      final wallpaper = await ChatService.instance.wallpaper(convId);
-      final blocked = await ChatService.instance.isBlockedByMe(widget.otherId);
-      final hasLock = await ChatService.instance.hasLock(convId);
-      if (!mounted) return;
-      setState(() {
         _wallpaper = wallpaper;
         _blockedByMe = blocked;
         _hasLock = hasLock;
         _unlocked = !hasLock;
+        _loading = false;
       });
-      _presence = ChatPresence(convId)..start(_myId);
-      if (!hasLock) ChatService.instance.markRead(convId);
+      _presence ??= ChatPresence(convId)..start(_myId);
+      if (!hasLock) {
+        unawaited(ChatService.instance.markRead(convId));
+      }
     } catch (_) {
-      if (mounted) {
+      if (mounted && _conversationId == null) {
         setState(() {
           _loading = false;
           _failed = true;
@@ -153,10 +182,17 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
-  void _showError() {
+  void _showError([Object? error]) {
     if (!mounted) return;
+    final t = AppSettings.instance.t;
+    final raw = error?.toString().toLowerCase() ?? '';
+    final blocked = raw.contains('42501') ||
+        raw.contains('row-level security') ||
+        raw.contains('policy');
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(AppSettings.instance.t('error'))),
+      SnackBar(
+        content: Text(blocked ? t('cannotMessageBlocked') : t('error')),
+      ),
     );
   }
 
@@ -171,8 +207,15 @@ class _ChatPageState extends State<ChatPage> {
     try {
       await ChatService.instance.sendText(convId, body, replyToId: replyTo?.id);
       _scrollToBottom();
-    } catch (_) {
-      _showError();
+    } catch (e) {
+      if (mounted && _composer.text.isEmpty) {
+        _composer.text = body;
+        _composer.selection = TextSelection.fromPosition(
+          TextPosition(offset: _composer.text.length),
+        );
+        if (replyTo != null) setState(() => _replyTo = replyTo);
+      }
+      _showError(e);
     }
   }
 
@@ -734,6 +777,13 @@ class _ChatPageState extends State<ChatPage> {
                 );
                 return;
               }
+              if (password.text.trim().length < 4 ||
+                  keyword.text.trim().length < 3) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(t('lockTooShort'))),
+                );
+                return;
+              }
               final convId = _conversationId;
               if (convId == null) return;
               try {
@@ -744,19 +794,25 @@ class _ChatPageState extends State<ChatPage> {
                 );
                 if (!mounted) return;
                 setState(() => _hasLock = true);
-                Navigator.of(dialogContext).pop();
+                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(t('lockSaved'))),
                 );
-              } catch (_) {
-                _showError();
+              } catch (e) {
+                _showError(e);
               }
             },
             child: Text(t('save')),
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        password.dispose();
+        confirm.dispose();
+        keyword.dispose();
+      });
+    });
   }
 
   void _showRemoveLockDialog() {
@@ -785,7 +841,7 @@ class _ChatPageState extends State<ChatPage> {
               if (!mounted) return;
               if (ok) {
                 setState(() => _hasLock = false);
-                Navigator.of(dialogContext).pop();
+                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(t('lockRemoved'))),
                 );
@@ -799,7 +855,11 @@ class _ChatPageState extends State<ChatPage> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        secret.dispose();
+      });
+    });
   }
 
   @override
@@ -877,8 +937,8 @@ class _ChatPageState extends State<ChatPage> {
                           replyToId: replyTo?.id,
                         );
                         _scrollToBottom();
-                      } catch (_) {
-                        _showError();
+                      } catch (e) {
+                        _showError(e);
                       }
                     },
                   ),
@@ -1124,18 +1184,29 @@ class _ChatPageState extends State<ChatPage> {
     _Palette p,
   ) {
     return StreamBuilder<List<ChatMessage>>(
-      stream: ChatService.instance.messagesStream(convId),
+      stream: _messagesStream ??= ChatService.instance.messagesStream(convId),
       builder: (context, snapshot) {
+        // Pandan mesaj yo ap chaje, pa montre splash vid la (flash):
+        // splash la sèlman lè chajman fini epi vrèman pa gen mesaj.
+        if (!snapshot.hasData) return const SizedBox.shrink();
         final messages = snapshot.data ?? const <ChatMessage>[];
-        if (messages.length != _lastMessageCount) {
-          final firstLoad = _lastMessageCount == 0;
-          _lastMessageCount = messages.length;
-          _scrollToBottom(animate: !firstLoad);
-          // Diskisyon an louvri: mesaj lòt moun lan li vre (✓✓ ble).
-          if (_unlocked &&
-              messages.any((m) => m.senderId != _myId && m.readAt == null)) {
-            ChatService.instance.markRead(convId);
-          }
+        final bottomId = messages.isEmpty ? null : messages.last.id;
+        if (!_didInitialScroll || bottomId != _lastBottomMessageId) {
+          final animate = _didInitialScroll;
+          _didInitialScroll = true;
+          _lastBottomMessageId = bottomId;
+          _scrollToBottom(animate: animate);
+        }
+        // Diskisyon an louvri epi debloke: mesaj lòt moun lan li vre (✓✓ ble).
+        if (_unlocked &&
+            !_markingRead &&
+            messages.any((m) => m.senderId != _myId && m.readAt == null)) {
+          _markingRead = true;
+          unawaited(
+            ChatService.instance
+                .markRead(convId)
+                .whenComplete(() => _markingRead = false),
+          );
         }
         if (messages.isEmpty) {
           return Center(
@@ -1636,52 +1707,75 @@ class _ComposerBarState extends State<_ComposerBar> {
   bool _recording = false;
   bool _sendingVoice = false;
   int _seconds = 0;
+  DateTime? _recordStartedAt;
   String? _recordPath;
 
   @override
   void dispose() {
     _timer?.cancel();
+    final leftover = _recordPath;
+    _recordPath = null;
+    if (leftover != null) {
+      unawaited(File(leftover).delete().catchError((_) => File(leftover)));
+    }
     _recorder?.dispose();
     super.dispose();
   }
 
   Future<void> _startRecording() async {
-    _recorder ??= AudioRecorder();
-    final allowed = await _recorder!.hasPermission();
-    if (!allowed) {
+    try {
+      _recorder ??= AudioRecorder();
+      final allowed = await _recorder!.hasPermission();
+      if (!allowed) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(AppSettings.instance.t('callPermissionDenied'))),
+          );
+        }
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      _recordPath =
+          '${dir.path}/chat_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder!.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc),
+        path: _recordPath!,
+      );
+      if (!mounted) return;
+      _recordStartedAt = DateTime.now();
+      setState(() {
+        _recording = true;
+        _seconds = 0;
+      });
+      widget.onRecordingChanged(true);
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _seconds++);
+        if (_seconds >= 120) _stopAndSend();
+      });
+    } catch (_) {
+      widget.onRecordingChanged(false);
       if (mounted) {
+        setState(() => _recording = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(AppSettings.instance.t('callPermissionDenied'))),
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
         );
       }
-      return;
     }
-    final dir = await getTemporaryDirectory();
-    _recordPath =
-        '${dir.path}/chat_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _recorder!.start(
-      const RecordConfig(encoder: AudioEncoder.aacLc),
-      path: _recordPath!,
-    );
-    if (!mounted) return;
-    setState(() {
-      _recording = true;
-      _seconds = 0;
-    });
-    widget.onRecordingChanged(true);
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() => _seconds++);
-      if (_seconds >= 120) _stopAndSend();
-    });
   }
 
   Future<void> _cancelRecording() async {
     _timer?.cancel();
+    _recordStartedAt = null;
     try {
       await _recorder?.cancel();
     } catch (_) {}
+    final path = _recordPath;
+    _recordPath = null;
+    if (path != null) {
+      unawaited(File(path).delete().catchError((_) => File(path)));
+    }
     if (!mounted) return;
     setState(() => _recording = false);
     widget.onRecordingChanged(false);
@@ -1689,20 +1783,38 @@ class _ComposerBarState extends State<_ComposerBar> {
 
   Future<void> _stopAndSend() async {
     _timer?.cancel();
-    final path = await _recorder?.stop();
+    final startedAt = _recordStartedAt;
+    _recordStartedAt = null;
+    String? path;
+    try {
+      path = await _recorder?.stop();
+    } catch (_) {}
     widget.onRecordingChanged(false);
     if (!mounted) return;
     setState(() {
       _recording = false;
       _sendingVoice = true;
     });
+    final filePath = path ?? _recordPath;
+    _recordPath = null;
     try {
-      final filePath = path ?? _recordPath;
-      if (filePath != null && _seconds >= 1) {
+      final elapsedMs = startedAt != null
+          ? DateTime.now().difference(startedAt).inMilliseconds
+          : _seconds * 1000;
+      if (filePath != null && elapsedMs >= 500) {
         final bytes = await File(filePath).readAsBytes();
-        await widget.onVoiceSend(bytes, _seconds * 1000);
+        await widget.onVoiceSend(bytes, elapsedMs.clamp(1000, 120000));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
       }
     } finally {
+      if (filePath != null) {
+        unawaited(File(filePath).delete().catchError((_) => File(filePath)));
+      }
       if (mounted) setState(() => _sendingVoice = false);
     }
   }
@@ -1919,6 +2031,8 @@ class _VoiceBubble extends StatefulWidget {
 }
 
 class _VoiceBubbleState extends State<_VoiceBubble> {
+  static _VoiceBubbleState? _activeBubble;
+
   final _player = AudioPlayer();
   bool _playing = false;
   double _progress = 0;
@@ -1927,20 +2041,36 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
 
   @override
   void dispose() {
+    if (identical(_activeBubble, this)) {
+      _activeBubble = null;
+    }
     _positionSub?.cancel();
     _completeSub?.cancel();
     _player.dispose();
     super.dispose();
   }
 
+  Future<void> _pauseFromOutside() async {
+    try {
+      await _player.pause();
+    } catch (_) {}
+    if (mounted) setState(() => _playing = false);
+  }
+
   Future<void> _toggle() async {
     final url = widget.message.mediaUrl;
     if (url == null) return;
     if (_playing) {
-      await _player.pause();
-      if (mounted) setState(() => _playing = false);
+      await _pauseFromOutside();
+      if (identical(_activeBubble, this)) _activeBubble = null;
       return;
     }
+    final previous = _activeBubble;
+    if (previous != null && !identical(previous, this)) {
+      unawaited(previous._pauseFromOutside());
+    }
+    _activeBubble = this;
+
     _positionSub ??= _player.onPositionChanged.listen((position) {
       final total = widget.message.durationMs;
       if (mounted && total > 0) {
@@ -1951,6 +2081,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
       }
     });
     _completeSub ??= _player.onPlayerComplete.listen((_) {
+      if (identical(_activeBubble, this)) _activeBubble = null;
       if (mounted) {
         setState(() {
           _playing = false;
@@ -1958,8 +2089,13 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
         });
       }
     });
-    await _player.play(UrlSource(url));
-    if (mounted) setState(() => _playing = true);
+    try {
+      await _player.play(UrlSource(url));
+      if (mounted) setState(() => _playing = true);
+    } catch (_) {
+      if (identical(_activeBubble, this)) _activeBubble = null;
+      if (mounted) setState(() => _playing = false);
+    }
   }
 
   String get _durationLabel {
@@ -2039,6 +2175,7 @@ class _VideoBubbleState extends State<_VideoBubble> {
   VideoPlayerController? _controller;
   bool _playing = false;
   bool _ready = false;
+  bool _initializing = false;
 
   @override
   void dispose() {
@@ -2049,9 +2186,13 @@ class _VideoBubbleState extends State<_VideoBubble> {
 
   void _onTick() {
     final controller = _controller;
-    if (controller == null || !mounted) return;
+    if (controller == null || !mounted || !_playing) return;
+    final posMs = controller.value.position.inMilliseconds;
+    final totalMs = controller.value.duration.inMilliseconds;
     final endMs = widget.message.mediaStartMs + 15000;
-    if (_playing && controller.value.position.inMilliseconds >= endMs) {
+    final endedShortVideo =
+        totalMs > 0 && !controller.value.isPlaying && posMs >= totalMs - 120;
+    if (posMs >= endMs || endedShortVideo) {
       controller.pause();
       controller.seekTo(Duration(milliseconds: widget.message.mediaStartMs));
       setState(() => _playing = false);
@@ -2059,25 +2200,32 @@ class _VideoBubbleState extends State<_VideoBubble> {
   }
 
   Future<void> _toggle() async {
-    if (_controller == null) {
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse(widget.message.mediaUrl!),
-      );
-      _controller = controller;
-      await controller.initialize();
-      await controller
-          .seekTo(Duration(milliseconds: widget.message.mediaStartMs));
-      controller.addListener(_onTick);
-      if (!mounted) return;
-      setState(() => _ready = true);
-    }
-    final controller = _controller!;
-    if (_playing) {
-      await controller.pause();
+    final url = widget.message.mediaUrl;
+    if (url == null || _initializing) return;
+    try {
+      if (_controller == null) {
+        _initializing = true;
+        final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+        _controller = controller;
+        await controller.initialize();
+        await controller
+            .seekTo(Duration(milliseconds: widget.message.mediaStartMs));
+        controller.addListener(_onTick);
+        if (!mounted) return;
+        setState(() => _ready = true);
+      }
+      final controller = _controller!;
+      if (_playing) {
+        await controller.pause();
+        if (mounted) setState(() => _playing = false);
+      } else {
+        await controller.play();
+        if (mounted) setState(() => _playing = true);
+      }
+    } catch (_) {
       if (mounted) setState(() => _playing = false);
-    } else {
-      await controller.play();
-      if (mounted) setState(() => _playing = true);
+    } finally {
+      _initializing = false;
     }
   }
 
@@ -2318,21 +2466,36 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
   }
 
   Future<void> _init() async {
-    final controller = VideoPlayerController.file(File(widget.file.path));
-    _controller = controller;
-    await controller.initialize();
-    await controller.setLooping(false);
-    controller.addListener(_onTick);
-    if (!mounted) return;
-    setState(() => _durationMs = controller.value.duration.inMilliseconds);
-    await controller.play();
+    try {
+      final controller = VideoPlayerController.file(File(widget.file.path));
+      _controller = controller;
+      await controller.initialize();
+      await controller.setLooping(false);
+      controller.addListener(_onTick);
+      if (!mounted) return;
+      setState(() => _durationMs = controller.value.duration.inMilliseconds);
+      await controller.play();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
+        Navigator.of(context).pop(false);
+      }
+    }
   }
 
   void _onTick() {
     final controller = _controller;
-    if (controller == null) return;
-    if (controller.value.position.inMilliseconds >= _startMs + 15000) {
+    if (controller == null || !controller.value.isInitialized) return;
+    final posMs = controller.value.position.inMilliseconds;
+    final totalMs = controller.value.duration.inMilliseconds;
+    final reachedTrimEnd = posMs >= _startMs + 15000;
+    final reachedVideoEnd =
+        totalMs > 0 && !controller.value.isPlaying && posMs >= totalMs - 120;
+    if (reachedTrimEnd || reachedVideoEnd) {
       controller.seekTo(Duration(milliseconds: _startMs));
+      controller.play();
     }
   }
 

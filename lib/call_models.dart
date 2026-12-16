@@ -125,7 +125,45 @@ class CallLogic {
   CallLogic._();
 
   static const Duration ringTimeout = Duration(seconds: 45);
+  static const Duration connectingTimeout = Duration(seconds: 22);
   static const Duration reconnectGrace = Duration(seconds: 8);
+
+  static const List<Map<String, dynamic>> defaultStunServers = [
+    {'urls': 'stun:stun.l.google.com:19302'},
+    {'urls': 'stun:stun1.l.google.com:19302'},
+    {'urls': 'stun:stun2.l.google.com:19302'},
+    {'urls': 'stun:stun.cloudflare.com:3478'},
+  ];
+
+  static Map<String, dynamic> buildRtcConfiguration({
+    List<Map<String, dynamic>> extraIceServers = const [],
+  }) {
+    return {
+      'iceServers': [
+        ...defaultStunServers,
+        ...extraIceServers,
+      ],
+      'sdpSemantics': 'unified-plan',
+      'iceCandidatePoolSize': 4,
+    };
+  }
+
+  /// Convertit de façon sûre un JSONB Realtime (`Map<dynamic, dynamic>`)
+  /// vers `Map<String, dynamic>` sans lever de TypeError.
+  static Map<String, dynamic>? asStringMap(dynamic raw) {
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    }
+    return null;
+  }
+
+  static int? parseInt(dynamic raw) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim());
+    return null;
+  }
 
   static String formatDuration(Duration d) {
     final totalSeconds = d.inSeconds < 0 ? 0 : d.inSeconds;
