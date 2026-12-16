@@ -786,14 +786,29 @@ class _ArchivedPageState extends State<_ArchivedPage> {
   }
 }
 
-/// Ti chan flou trè modèn lè w kenbe yon diskisyon: Archiver/Désarchiver,
-/// Épingler/Désépingler, Supprimer la discussion. Tout sou sèvè a.
+/// Ti chan flou trè modèn lè w kenbe yon diskisyon: Enregistrer ce
+/// contact (oswa Modifier le nom si l deja anrejistre) anlè, apre
+/// Archiver/Désarchiver, Épingler/Désépingler, Supprimer la discussion.
+/// Tout sou sèvè a, okenn demo, okenn local.
 void showDiscussionOptions(
   BuildContext context, {
   required bool dark,
   required ConversationSummary summary,
 }) {
   final t = AppSettings.instance.t;
+  // otherName soti sou sèvè a: non anrejistre a si kontak la sove,
+  // sinon nimewo a sèlman. Sa di nou si opsyon an se anrejistre
+  // oswa modifye non an, san nou pa janm montre non piblik la.
+  final savedName = AuthService.instance.savedContactNameFor(
+    phone: summary.otherPhone,
+    profileId: summary.otherId,
+  );
+  final hasSaved = (savedName != null && savedName.trim().isNotEmpty) ||
+      (summary.otherName.trim().isNotEmpty &&
+          summary.otherName.trim() != summary.otherPhone.trim());
+  final savedDisplayName = (savedName != null && savedName.trim().isNotEmpty)
+      ? savedName.trim()
+      : summary.otherName.trim();
   showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -839,6 +854,31 @@ void showDiscussionOptions(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            _SheetOption(
+                              dark: dark,
+                              icon: hasSaved
+                                  ? Icons.edit_outlined
+                                  : Icons.person_add_alt_1_outlined,
+                              title: hasSaved
+                                  ? t('editContactAction')
+                                  : t('saveContactAction'),
+                              subtitle: summary.otherName,
+                              onTap: () {
+                                final navigator = Navigator.of(context);
+                                navigator.pop();
+                                navigator.push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => NewContactPage(
+                                      dark: dark,
+                                      initialPhone: summary.otherPhone,
+                                      initialName:
+                                          hasSaved ? savedDisplayName : null,
+                                      popOnSave: true,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                             _SheetOption(
                               dark: dark,
                               icon: summary.archived

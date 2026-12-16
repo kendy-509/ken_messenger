@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -12,8 +12,9 @@ import 'call_page.dart';
 import 'call_tone_player.dart';
 
 /// Service temps réel des appels vocaux et vidéo Ken Messenger.
-/// Signalisation double voie : Supabase Realtime (Postgres + Broadcast rapide)
-/// + réconciliation active anti-perte + ICE Restart automatique + WebRTC Unified Plan.
+/// Signalisation des états : Supabase Realtime (Postgres + Broadcast rapide)
+/// + réconciliation active anti-perte.
+/// Média & relais (Wi-Fi + 4G/CGNAT) : LiveKit (`livekit_client`), room = `calls.id`.
 class CallService {
   CallService._();
   static final CallService instance = CallService._();
@@ -31,17 +32,15 @@ class CallService {
 
   RealtimeChannel? _incomingChannel;
   RealtimeChannel? _callUpdateChannel;
-  RealtimeChannel? _iceChannel;
   RealtimeChannel? _signalChannel;
   String? _signalChannelCallId;
   int? _signalChannelSeq;
   String? _listeningUserId;
 
-  RTCPeerConnection? _peerConnection;
-  MediaStream? _localStream;
-  MediaStream? _remoteStream;
-  RTCVideoRenderer? _localRenderer;
-  RTCVideoRenderer? _remoteRenderer;
+  lk.Room? _room;
+  lk.EventsListener<lk.RoomEvent>? _roomListener;
+  lk.LocalVideoTrack? _localVideoTrack;
+  lk.RemoteVideoTrack? _remoteVideoTrack;
 
   Route<void>? _callRoute;
   String? _activeCallId;
@@ -49,34 +48,28 @@ class CallService {
   bool _busyStarting = false;
   bool _busyAnswering = false;
   bool _callPageOpen = false;
-  bool _remoteDescriptionSet = false;
-  bool _iceRestartTried = false;
-  bool _iceRestartInFlight = false;
-  String? _lastRemoteOfferSdp;
-  String? _lastRemoteAnswerSdp;
+  int? _joiningRoomSeq;
   int _sessionSeq = 0;
   DateTime? _connectedAt;
 
+  String? _prefetchCallId;
+  int? _prefetchSeq;
+  Future<LiveKitCredentials?>? _prefetchFuture;
+
   Timer? _ringTimeoutTimer;
-  Timer? _iceRestartTimer;
   Timer? _connectingTimer;
   Timer? _pollTimer;
   Timer? _durationTimer;
-  Timer? _disconnectGraceTimer;
+  Timer? _reconnectGraceTimer;
   Timer? _autoCloseTimer;
 
-  final List<RTCIceCandidate> _pendingLocalIce = [];
-  final List<RTCIceCandidate> _pendingRemoteIce = [];
-  final Set<String> _seenIceKeys = {};
   final Set<String> _handledIncomingIds = {};
 
   String? _cachedProfileUserId;
   Map<String, dynamic>? _cachedMyProfile;
-  List<Map<String, dynamic>> _cachedTurnServers = const [];
-  DateTime? _turnCacheExpiresAt;
 
-  RTCVideoRenderer? get localRenderer => _localRenderer;
-  RTCVideoRenderer? get remoteRenderer => _remoteRenderer;
+  lk.LocalVideoTrack? get localVideoTrack => _localVideoTrack;
+  lk.RemoteVideoTrack? get remoteVideoTrack => _remoteVideoTrack;
 
   /// Démarre l'écoute des appels entrants pour l'utilisateur connecté.
   Future<void> startListening() async {
@@ -115,10 +108,9 @@ class CallService {
     _incomingChannel = channel;
     unawaited(_subscribeAndWait(channel));
 
-    // Préchauffe profil, contacts et éventuels identifiants TURN éphémères.
+    // Préchauffe profil et annuaire contacts en arrière-plan.
     unawaited(_loadMyProfile(user));
     unawaited(AuthService.instance.loadContactNamesByPhone());
-    unawaited(_refreshTurnCredentialsIfNeeded());
     unawaited(_checkPendingIncomingCalls(user.id));
   }
 
@@ -210,15 +202,6 @@ class CallService {
     final seq = ++_sessionSeq;
     _activeCallId = callId;
     _activeCallRow = row;
-    _remoteDescriptionSet = false;
-    _iceRestartTried = false;
-    _iceRestartInFlight = false;
-    final initialOffer = CallLogic.asStringMap(row['offer']);
-    _lastRemoteOfferSdp = initialOffer?['sdp']?.toString();
-    _lastRemoteAnswerSdp = null;
-    _pendingLocalIce.clear();
-    _pendingRemoteIce.clear();
-    _seenIceKeys.clear();
 
     final type =
         row['call_type'] == 'video' ? CallType.video : CallType.audio;
@@ -246,7 +229,6 @@ class CallService {
     );
 
     unawaited(_refreshIncomingCallerName(seq, callerId, callerPhone, peer));
-    unawaited(_refreshTurnCredentialsIfNeeded());
     await Future.wait([
       _subscribeToCallUpdates(callId, seq),
       _subscribeToSignalChannel(callId, user.id, seq),
@@ -336,15 +318,6 @@ class CallService {
       );
 
       final seq = ++_sessionSeq;
-      _remoteDescriptionSet = false;
-      _iceRestartTried = false;
-      _iceRestartInFlight = false;
-      _lastRemoteOfferSdp = null;
-      _lastRemoteAnswerSdp = null;
-      _pendingLocalIce.clear();
-      _pendingRemoteIce.clear();
-      _seenIceKeys.clear();
-
       final peer = CallPeerInfo(
         id: targetId,
         name: targetName.isEmpty ? targetPhone : targetName,
@@ -363,7 +336,6 @@ class CallService {
       _openCallPage();
 
       final busyFuture = _checkUserBusy(targetId);
-      final rtcConfigFuture = _loadRtcConfig();
       final profileFuture = _loadMyProfile(user);
 
       final isBusy = await busyFuture;
@@ -378,29 +350,6 @@ class CallService {
       }
 
       state.value = state.value.copyWith(phase: CallPhase.calling);
-
-      final rtcConfig = await rtcConfigFuture;
-      if (seq != _sessionSeq) return;
-
-      await _initMediaAndPeerConnection(
-        seq: seq,
-        isVideo: callType == CallType.video,
-        rtcConfig: rtcConfig,
-      );
-      if (seq != _sessionSeq) return;
-
-      final pc = _peerConnection;
-      if (pc == null) {
-        await _finishLocally(seq, reason: CallEndReason.failed);
-        return;
-      }
-
-      final offer = await pc.createOffer({
-        'offerToReceiveAudio': true,
-        'offerToReceiveVideo': callType == CallType.video,
-      });
-      await pc.setLocalDescription(offer);
-      if (seq != _sessionSeq) return;
 
       final myProfile = await profileFuture;
       if (seq != _sessionSeq) return;
@@ -418,7 +367,6 @@ class CallService {
             'callee_photo_url': peer.photoUrl,
             'call_type': callType == CallType.video ? 'video' : 'audio',
             'status': 'ringing',
-            'offer': {'sdp': offer.sdp, 'type': offer.type},
           })
           .select()
           .single();
@@ -442,20 +390,17 @@ class CallService {
 
       await Future.wait([
         _subscribeToCallUpdates(callId, seq),
-        _subscribeToIceCandidates(callId, user.id, seq),
         _subscribeToSignalChannel(callId, user.id, seq),
       ]);
       if (seq != _sessionSeq) return;
 
-      unawaited(_flushLocalIceCandidates(callId, user.id));
+      // Précharge le token LiveKit pendant la sonnerie pour connecter immédiatement au décrochage.
+      _startLiveKitTokenPrefetch(callId, seq);
       _startActiveCallPolling(seq, callId, user.id);
       unawaited(_reconcileActiveCall(callId, user.id, seq));
 
       final speakerOn = callType == CallType.video;
       unawaited(_tones.startDialtone(speakerOn: speakerOn));
-      try {
-        await Helper.setSpeakerphoneOn(speakerOn);
-      } catch (_) {}
 
       _startOutgoingRingTimeout(seq, callId, user.id);
     } catch (_) {
@@ -492,69 +437,29 @@ class CallService {
 
       state.value = state.value.copyWith(phase: CallPhase.connecting);
 
-      final rtcConfigFuture = _loadRtcConfig();
-      // Conserve _signalChannel déjà abonné pour (callId, seq) : aucune coupure Broadcast.
-      await Future.wait([
-        _subscribeToIceCandidates(callId, user.id, seq),
-        _subscribeToSignalChannel(callId, user.id, seq),
-      ]);
-      if (seq != _sessionSeq) return;
-
-      final rtcConfig = await rtcConfigFuture;
-      if (seq != _sessionSeq) return;
-
-      await _initMediaAndPeerConnection(
-        seq: seq,
-        isVideo: isVideo,
-        rtcConfig: rtcConfig,
-      );
-      if (seq != _sessionSeq) return;
-
-      final pc = _peerConnection;
-      final offerMap = CallLogic.asStringMap(row['offer']);
-      final offerSdp = offerMap?['sdp']?.toString();
-      final offerType = offerMap?['type']?.toString();
-      if (pc == null || offerSdp == null || offerType == null) {
-        await _updateCallStatus(callId, 'failed', endedBy: user.id);
-        await _finishLocally(seq, reason: CallEndReason.failed);
-        return;
-      }
-
-      _lastRemoteOfferSdp = offerSdp;
-      await pc.setRemoteDescription(
-        RTCSessionDescription(offerSdp, offerType),
-      );
-      _remoteDescriptionSet = true;
-      await _drainPendingRemoteIce();
-      // Récupère sans attendre les candidats ICE déjà envoyés par l'appelant.
-      unawaited(_fetchExistingRemoteIce(callId, user.id, seq));
-
-      if (seq != _sessionSeq) return;
-      final answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      if (seq != _sessionSeq) return;
-
       final nowIso = DateTime.now().toUtc().toIso8601String();
-      final answerPayload = {'sdp': answer.sdp, 'type': answer.type};
-
-      unawaited(_broadcastSignal('call-answer', {
-        'sender_id': user.id,
-        'answer': answerPayload,
-        'answered_at': nowIso,
-      }));
-
-      final updatedRows = await _client
+      final signalFuture = _subscribeToSignalChannel(callId, user.id, seq);
+      final tokenFuture = _fetchLiveKitCredentials(callId, seq);
+      final updateFuture = _client
           .from('calls')
           .update({
             'status': 'accepted',
-            'answer': answerPayload,
             'answered_at': nowIso,
           })
           .eq('id', callId)
           .eq('status', 'ringing')
           .select();
 
+      final results = await Future.wait<dynamic>([
+        signalFuture,
+        tokenFuture,
+        updateFuture,
+      ]);
       if (seq != _sessionSeq) return;
+
+      final creds = results[1] as LiveKitCredentials?;
+      final updatedRows = results[2] as List<dynamic>;
+
       if (updatedRows.isEmpty) {
         await _reconcileActiveCall(callId, user.id, seq);
         if (seq != _sessionSeq) return;
@@ -571,18 +476,26 @@ class CallService {
           return;
         }
       } else {
-        _activeCallRow = CallLogic.asStringMap(updatedRows.first) ?? row;
+        final first = CallLogic.asStringMap(updatedRows.first);
+        if (first != null) {
+          _activeCallRow = first;
+        }
       }
 
-      // Démarre le chrono de négociation ICE une fois l'échange SDP publié.
+      unawaited(_broadcastSignal('call-accept', {
+        'sender_id': user.id,
+        'answered_at': nowIso,
+      }));
+
       _startConnectingTimeout(seq, callId, user.id);
       _startActiveCallPolling(seq, callId, user.id);
-      await _fetchExistingRemoteIce(callId, user.id, seq);
-      await _flushLocalIceCandidates(callId, user.id);
 
-      try {
-        await Helper.setSpeakerphoneOn(state.value.speakerOn);
-      } catch (_) {}
+      await _connectLiveKitRoom(
+        seq: seq,
+        callId: callId,
+        myId: user.id,
+        prefetched: creds,
+      );
     } catch (_) {
       await _updateCallStatus(callId, 'failed', endedBy: user.id);
       await _finishLocally(seq, reason: CallEndReason.failed);
@@ -598,39 +511,39 @@ class CallService {
     final callId = _activeCallId;
     final user = AuthService.instance.currentUser;
     final seq = _sessionSeq;
+    final status =
+        reason == CallEndReason.permissionDenied ? 'failed' : 'declined';
 
-    await _tones.stop();
     if (callId != null && user != null) {
       unawaited(_broadcastSignal('call-end', {
         'sender_id': user.id,
-        'status': 'declined',
+        'status': status,
       }));
-      unawaited(_updateCallStatus(callId, 'declined', endedBy: user.id));
+      unawaited(_updateCallStatus(callId, status, endedBy: user.id));
     }
+
     await _finishLocally(
       seq,
       reason: reason,
       autoCloseDelay: reason == CallEndReason.permissionDenied
-          ? const Duration(milliseconds: 1400)
+          ? const Duration(milliseconds: 1600)
           : Duration.zero,
     );
   }
 
-  /// Raccroche ou annule un appel en cours.
+  /// Raccroche ou annule l'appel en cours.
   Future<void> hangup() async {
     final callId = _activeCallId;
     final user = AuthService.instance.currentUser;
     final seq = _sessionSeq;
     final currentPhase = state.value.phase;
-
-    await _tones.stop();
+    final wasOutgoingUnanswered = !state.value.isIncoming &&
+        (currentPhase == CallPhase.preparing ||
+            currentPhase == CallPhase.calling ||
+            currentPhase == CallPhase.ringingOutgoing);
 
     if (callId != null && user != null) {
-      final status = (currentPhase == CallPhase.preparing ||
-              currentPhase == CallPhase.calling ||
-              currentPhase == CallPhase.ringingOutgoing)
-          ? 'missed'
-          : 'ended';
+      final status = wasOutgoingUnanswered ? 'missed' : 'ended';
       unawaited(_broadcastSignal('call-end', {
         'sender_id': user.id,
         'status': status,
@@ -645,42 +558,69 @@ class CallService {
     );
   }
 
-  void toggleMic() {
-    final stream = _localStream;
-    if (stream == null) return;
+  Future<void> toggleMic() async {
+    final lp = _room?.localParticipant;
+    if (lp == null) return;
     final nextMuted = !state.value.micMuted;
-    for (final track in stream.getAudioTracks()) {
-      track.enabled = !nextMuted;
-    }
     state.value = state.value.copyWith(micMuted: nextMuted);
+    try {
+      await lp.setMicrophoneEnabled(!nextMuted);
+    } catch (_) {
+      state.value = state.value.copyWith(micMuted: !nextMuted);
+    }
   }
 
   Future<void> toggleSpeaker() async {
     final nextSpeaker = !state.value.speakerOn;
-    try {
-      await Helper.setSpeakerphoneOn(nextSpeaker);
-    } catch (_) {}
     state.value = state.value.copyWith(speakerOn: nextSpeaker);
+    try {
+      await lk.AudioManager.instance.setSpeakerOutputPreferred(nextSpeaker);
+    } catch (_) {}
   }
 
-  void toggleCamera() {
-    final stream = _localStream;
-    if (stream == null || state.value.callType != CallType.video) return;
+  Future<void> toggleCamera() async {
+    final lp = _room?.localParticipant;
+    if (lp == null || state.value.callType != CallType.video) return;
     final nextOff = !state.value.cameraOff;
-    for (final track in stream.getVideoTracks()) {
-      track.enabled = !nextOff;
-    }
     state.value = state.value.copyWith(cameraOff: nextOff);
+    try {
+      await lp.setCameraEnabled(
+        !nextOff,
+        cameraCaptureOptions: lk.CameraCaptureOptions(
+          cameraPosition: state.value.frontCamera
+              ? lk.CameraPosition.front
+              : lk.CameraPosition.back,
+          params: lk.VideoParametersPresets.h720_169,
+        ),
+      );
+      _syncRoomMediaTracks(_sessionSeq);
+    } catch (_) {
+      state.value = state.value.copyWith(cameraOff: !nextOff);
+    }
   }
 
   Future<void> switchCamera() async {
-    final stream = _localStream;
-    if (stream == null || state.value.callType != CallType.video) return;
-    final tracks = stream.getVideoTracks();
-    if (tracks.isEmpty) return;
+    if (state.value.callType != CallType.video) return;
+    lk.LocalVideoTrack? track = _localVideoTrack;
+    if (track == null) {
+      final pubs = _room?.localParticipant?.videoTrackPublications;
+      if (pubs != null) {
+        for (final pub in pubs) {
+          if (pub.track is lk.LocalVideoTrack) {
+            track = pub.track as lk.LocalVideoTrack;
+            break;
+          }
+        }
+      }
+    }
+    if (track == null) return;
+
+    final nextFront = !state.value.frontCamera;
     try {
-      await Helper.switchCamera(tracks.first);
-      state.value = state.value.copyWith(frontCamera: !state.value.frontCamera);
+      await lk.LocalVideoTrackExt(track).setCameraPosition(
+        nextFront ? lk.CameraPosition.front : lk.CameraPosition.back,
+      );
+      state.value = state.value.copyWith(frontCamera: nextFront);
     } catch (_) {}
   }
 
@@ -696,276 +636,357 @@ class CallService {
     }
   }
 
-  Future<Map<String, dynamic>> _loadRtcConfig() async {
-    await _refreshTurnCredentialsIfNeeded();
-    return CallLogic.buildRtcConfiguration(
-      extraIceServers: _cachedTurnServers,
-    );
+  void _startLiveKitTokenPrefetch(String callId, int seq) {
+    _prefetchCallId = callId;
+    _prefetchSeq = seq;
+    _prefetchFuture = _fetchLiveKitCredentials(callId, seq);
   }
 
-  /// Récupère des credentials TURN éphémères depuis l'Edge Function `turn-credentials`
-  /// si déployée sur Supabase (aucun secret TURN stocké dans l'APK).
-  /// Ne met pas en cache un échec/liste vide pour permettre une reprise au prochain appel.
-  Future<void> _refreshTurnCredentialsIfNeeded() async {
-    final expiresAt = _turnCacheExpiresAt;
-    if (expiresAt != null &&
-        _cachedTurnServers.isNotEmpty &&
-        DateTime.now().isBefore(expiresAt)) {
-      return;
-    }
+  Future<LiveKitCredentials?> _fetchLiveKitCredentials(
+    String callId,
+    int seq,
+  ) async {
     try {
       final res = await _client.functions
-          .invoke('turn-credentials')
-          .timeout(const Duration(milliseconds: 3000));
-      final parsed = CallLogic.parseIceServersPayload(res.data);
-      if (parsed.isNotEmpty) {
-        _cachedTurnServers = parsed;
-        _turnCacheExpiresAt = DateTime.now().add(const Duration(minutes: 10));
-      }
+          .invoke('livekit-token', body: {'call_id': callId})
+          .timeout(const Duration(seconds: 8));
+      if (seq != _sessionSeq) return null;
+      return CallLogic.parseLiveKitTokenResponse(res.data);
     } catch (_) {
-      // Repli transparent sur STUN sans bloquer la prochaine tentative TURN.
+      return null;
     }
   }
 
-  Future<void> _initMediaAndPeerConnection({
+  Future<LiveKitCredentials?> _resolveLiveKitCredentials(
+    String callId,
+    int seq,
+    LiveKitCredentials? prefetched,
+  ) async {
+    if (prefetched != null) return prefetched;
+    if (_prefetchCallId == callId &&
+        _prefetchSeq == seq &&
+        _prefetchFuture != null) {
+      final cached = await _prefetchFuture;
+      if (seq != _sessionSeq) return null;
+      if (cached != null) return cached;
+    }
+    return _fetchLiveKitCredentials(callId, seq);
+  }
+
+  Future<void> _connectLiveKitRoom({
     required int seq,
-    required bool isVideo,
-    required Map<String, dynamic> rtcConfig,
+    required String callId,
+    required String myId,
+    LiveKitCredentials? prefetched,
   }) async {
-    RTCVideoRenderer? local;
-    RTCVideoRenderer? remote;
+    if (seq != _sessionSeq || _room != null || _joiningRoomSeq == seq) return;
+    _joiningRoomSeq = seq;
 
-    if (isVideo) {
-      local = RTCVideoRenderer();
-      remote = RTCVideoRenderer();
-      await Future.wait([local.initialize(), remote.initialize()]);
+    lk.Room? room;
+    lk.EventsListener<lk.RoomEvent>? listener;
+    try {
+      final creds = await _resolveLiveKitCredentials(callId, seq, prefetched);
+      if (seq != _sessionSeq) return;
+      if (creds == null) {
+        await _updateCallStatus(callId, 'failed', endedBy: myId);
+        await _finishLocally(
+          seq,
+          reason: CallEndReason.connectionLost,
+          autoCloseDelay: const Duration(milliseconds: 2000),
+        );
+        return;
+      }
+
+      await _tones.stop();
+      if (seq != _sessionSeq) return;
+
+      final isVideo = state.value.callType == CallType.video;
+      room = lk.Room(
+        roomOptions: lk.RoomOptions(
+          adaptiveStream: true,
+          dynacast: true,
+          defaultCameraCaptureOptions: lk.CameraCaptureOptions(
+            cameraPosition: state.value.frontCamera
+                ? lk.CameraPosition.front
+                : lk.CameraPosition.back,
+            params: lk.VideoParametersPresets.h720_169,
+          ),
+          defaultAudioCaptureOptions: lk.AudioCaptureOptions(
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          ),
+        ),
+      );
+
+      listener = room.createListener();
+      _attachRoomListeners(listener, seq, callId);
+
+      await room
+          .connect(
+            creds.url,
+            creds.token,
+            connectOptions: const lk.ConnectOptions(autoSubscribe: true),
+          )
+          .timeout(const Duration(seconds: 15));
+
       if (seq != _sessionSeq) {
-        await local.dispose();
-        await remote.dispose();
+        await _disposeDetachedRoom(room, listener);
         return;
       }
-      _localRenderer = local;
-      _remoteRenderer = remote;
-    }
 
-    final stream = await navigator.mediaDevices.getUserMedia({
-      'audio': {
-        'echoCancellation': true,
-        'noiseSuppression': true,
-        'autoGainControl': true,
-      },
-      'video': isVideo
-          ? {
-              'facingMode': 'user',
-              'width': {'ideal': 720},
-              'height': {'ideal': 1280},
+      _room = room;
+      _roomListener = listener;
+
+      final lp = room.localParticipant;
+      if (lp != null) {
+        await lp.setMicrophoneEnabled(!state.value.micMuted);
+        if (seq != _sessionSeq) return;
+        if (isVideo && !state.value.cameraOff) {
+          try {
+            await lp.setCameraEnabled(
+              true,
+              cameraCaptureOptions: lk.CameraCaptureOptions(
+                cameraPosition: state.value.frontCamera
+                    ? lk.CameraPosition.front
+                    : lk.CameraPosition.back,
+                params: lk.VideoParametersPresets.h720_169,
+              ),
+            );
+          } catch (_) {
+            if (seq == _sessionSeq) {
+              state.value = state.value.copyWith(cameraOff: true);
             }
-          : false,
-    }).timeout(const Duration(seconds: 10));
-    if (seq != _sessionSeq) {
-      await _disposeStream(stream);
-      return;
-    }
-    _localStream = stream;
-    if (isVideo && local != null) {
-      local.srcObject = stream;
-    }
-    mediaVersion.value++;
-
-    final pc = await createPeerConnection(rtcConfig);
-    if (seq != _sessionSeq) {
-      await pc.close();
-      return;
-    }
-    _peerConnection = pc;
-
-    for (final track in stream.getTracks()) {
-      await pc.addTrack(track, stream);
-    }
-
-    pc.onIceCandidate = (RTCIceCandidate candidate) {
-      if (seq != _sessionSeq) return;
-      final candidateStr = candidate.candidate;
-      if (candidateStr == null || candidateStr.isEmpty) return;
-      final callId = _activeCallId;
-      final user = AuthService.instance.currentUser;
-      if (callId == null || user == null) {
-        _pendingLocalIce.add(candidate);
-      } else {
-        unawaited(_sendIceCandidate(callId, user.id, candidate));
-      }
-    };
-
-    pc.onTrack = (RTCTrackEvent event) async {
-      if (seq != _sessionSeq) return;
-      if (event.streams.isNotEmpty) {
-        _remoteStream = event.streams.first;
-      } else {
-        _remoteStream ??= await createLocalMediaStream('remote-$seq');
-        await _remoteStream!.addTrack(event.track);
+          }
+        }
       }
       if (seq != _sessionSeq) return;
-      if (_remoteRenderer != null) {
-        _remoteRenderer!.srcObject = _remoteStream;
+
+      await _applySpeakerRouting(seq);
+      _syncRoomMediaTracks(seq);
+      _evaluateLiveKitConnection(seq);
+    } catch (_) {
+      await _disposeDetachedRoom(room, listener);
+      if (seq == _sessionSeq &&
+          state.value.phase != CallPhase.ended &&
+          state.value.phase != CallPhase.idle) {
+        unawaited(_broadcastSignal('call-end', {
+          'sender_id': myId,
+          'status': 'failed',
+        }));
+        unawaited(_updateCallStatus(callId, 'failed', endedBy: myId));
+        await _finishLocally(
+          seq,
+          reason: CallEndReason.connectionLost,
+          autoCloseDelay: const Duration(milliseconds: 2000),
+        );
       }
-      if (event.track.kind == 'video' && !state.value.hasRemoteVideo) {
-        state.value = state.value.copyWith(hasRemoteVideo: true);
+    } finally {
+      if (_joiningRoomSeq == seq) {
+        _joiningRoomSeq = null;
       }
+    }
+  }
+
+  void _attachRoomListeners(
+    lk.EventsListener<lk.RoomEvent> listener,
+    int seq,
+    String callId,
+  ) {
+    listener
+      ..on<lk.ParticipantConnectedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _reconnectGraceTimer?.cancel();
+        _reconnectGraceTimer = null;
+        _syncRoomMediaTracks(seq);
+        _evaluateLiveKitConnection(seq);
+      })
+      ..on<lk.TrackSubscribedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+        unawaited(_applySpeakerRouting(seq));
+        _evaluateLiveKitConnection(seq);
+      })
+      ..on<lk.TrackUnsubscribedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+      })
+      ..on<lk.TrackMutedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+      })
+      ..on<lk.TrackUnmutedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+      })
+      ..on<lk.LocalTrackPublishedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+      })
+      ..on<lk.LocalTrackUnpublishedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+      })
+      ..on<lk.ParticipantDisconnectedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _syncRoomMediaTracks(seq);
+        final room = _room;
+        if (room != null && room.remoteParticipants.isEmpty) {
+          unawaited(_handleRemoteParticipantLeft(seq, callId));
+        }
+      })
+      ..on<lk.RoomReconnectingEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _scheduleReconnectGrace(seq);
+      })
+      ..on<lk.RoomReconnectedEvent>((_) {
+        if (seq != _sessionSeq) return;
+        _reconnectGraceTimer?.cancel();
+        _reconnectGraceTimer = null;
+        _syncRoomMediaTracks(seq);
+        unawaited(_applySpeakerRouting(seq));
+        _evaluateLiveKitConnection(seq);
+      })
+      ..on<lk.RoomDisconnectedEvent>((event) {
+        if (seq != _sessionSeq) return;
+        if (event.reason == lk.DisconnectReason.clientInitiated) return;
+        if (state.value.phase == CallPhase.ended ||
+            state.value.phase == CallPhase.idle) {
+          return;
+        }
+        _onLiveKitFailed(seq);
+      });
+  }
+
+  Future<void> _applySpeakerRouting(int seq) async {
+    if (seq != _sessionSeq) return;
+    try {
+      await lk.AudioManager.instance.setSpeakerOutputPreferred(
+        state.value.speakerOn,
+      );
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (seq != _sessionSeq) return;
+    try {
+      await lk.AudioManager.instance.setSpeakerOutputPreferred(
+        state.value.speakerOn,
+      );
+    } catch (_) {}
+  }
+
+  void _syncRoomMediaTracks(int seq) {
+    final room = _room;
+    if (room == null || seq != _sessionSeq) return;
+
+    lk.LocalVideoTrack? nextLocal;
+    final lp = room.localParticipant;
+    if (lp != null && !state.value.cameraOff) {
+      for (final pub in lp.videoTrackPublications) {
+        final track = pub.track;
+        if (!pub.muted && track is lk.LocalVideoTrack) {
+          nextLocal = track;
+          break;
+        }
+      }
+    }
+
+    lk.RemoteVideoTrack? nextRemote;
+    for (final participant in room.remoteParticipants.values) {
+      for (final pub in participant.videoTrackPublications) {
+        final track = pub.track;
+        if (pub.subscribed && !pub.muted && track is lk.RemoteVideoTrack) {
+          nextRemote = track;
+          break;
+        }
+      }
+      if (nextRemote != null) break;
+    }
+
+    final hasRemoteVideo = nextRemote != null;
+    final changed = !identical(_localVideoTrack, nextLocal) ||
+        !identical(_remoteVideoTrack, nextRemote) ||
+        state.value.hasRemoteVideo != hasRemoteVideo;
+
+    _localVideoTrack = nextLocal;
+    _remoteVideoTrack = nextRemote;
+    if (state.value.hasRemoteVideo != hasRemoteVideo) {
+      state.value = state.value.copyWith(hasRemoteVideo: hasRemoteVideo);
+    }
+    if (changed) {
       mediaVersion.value++;
-    };
-
-    pc.onConnectionState = (RTCPeerConnectionState connState) {
-      if (seq != _sessionSeq) return;
-      _handlePeerConnectionState(seq, connState);
-    };
-
-    pc.onIceConnectionState = (RTCIceConnectionState iceState) {
-      if (seq != _sessionSeq) return;
-      if (iceState == RTCIceConnectionState.RTCIceConnectionStateConnected ||
-          iceState == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
-        _disconnectGraceTimer?.cancel();
-        _disconnectGraceTimer = null;
-        _onWebRtcConnected(seq);
-      } else if (iceState ==
-          RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
-        _scheduleDisconnectGrace(seq);
-      } else if (iceState == RTCIceConnectionState.RTCIceConnectionStateFailed) {
-        _handleIceFailureOrRestart(seq);
-      }
-    };
-  }
-
-  void _handlePeerConnectionState(int seq, RTCPeerConnectionState connState) {
-    if (connState == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
-      _disconnectGraceTimer?.cancel();
-      _disconnectGraceTimer = null;
-      _onWebRtcConnected(seq);
-    } else if (connState ==
-        RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-      _scheduleDisconnectGrace(seq);
-    } else if (connState == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-      _handleIceFailureOrRestart(seq);
     }
   }
 
-  void _scheduleDisconnectGrace(int seq) {
-    _disconnectGraceTimer?.cancel();
-    _disconnectGraceTimer = Timer(CallLogic.reconnectGrace, () {
-      if (seq == _sessionSeq && state.value.phase == CallPhase.connected) {
-        _onWebRtcFailed(seq);
-      }
-    });
+  void _evaluateLiveKitConnection(int seq) {
+    final room = _room;
+    if (room == null || seq != _sessionSeq) return;
+    final ready = CallLogic.isLiveKitCallConnected(
+      roomConnected: room.connectionState == lk.ConnectionState.connected,
+      hasRemoteParticipant: room.remoteParticipants.isNotEmpty,
+    );
+    if (ready) {
+      _onLiveKitConnected(seq);
+    }
   }
 
-  void _handleIceFailureOrRestart(int seq) {
-    if (seq != _sessionSeq || state.value.phase == CallPhase.ended) return;
-    if (!state.value.isIncoming &&
-        !_iceRestartTried &&
-        state.value.phase == CallPhase.connecting) {
-      unawaited(_triggerIceRestart(seq));
-      return;
-    }
-    if (state.value.phase == CallPhase.connected && !_iceRestartTried) {
-      // Laisse le délai de grâce ou tente un restart ICE si appelant.
-      if (!state.value.isIncoming) {
-        unawaited(_triggerIceRestart(seq));
-        return;
-      }
-    }
-    _onWebRtcFailed(seq);
-  }
-
-  Future<void> _triggerIceRestart(int seq) async {
-    if (seq != _sessionSeq || _iceRestartTried || _iceRestartInFlight) return;
-    final pc = _peerConnection;
-    final callId = _activeCallId;
-    final user = AuthService.instance.currentUser;
-    if (pc == null || callId == null || user == null) return;
-    if (state.value.phase == CallPhase.connected ||
+  Future<void> _handleRemoteParticipantLeft(int seq, String callId) async {
+    if (seq != _sessionSeq ||
         state.value.phase == CallPhase.ended ||
         state.value.phase == CallPhase.idle) {
       return;
     }
 
-    _iceRestartTried = true;
-    _iceRestartInFlight = true;
-    try {
-      final isVideo = state.value.callType == CallType.video;
-      final reoffer = await pc.createOffer({
-        'iceRestart': true,
-        'offerToReceiveAudio': true,
-        'offerToReceiveVideo': isVideo,
-      });
-      if (seq != _sessionSeq) return;
-      await pc.setLocalDescription(reoffer);
-      if (seq != _sessionSeq) return;
+    final myId = AuthService.instance.currentUser?.id;
+    final wasConnected = _connectedAt != null;
 
-      final offerPayload = {'sdp': reoffer.sdp, 'type': reoffer.type};
-      unawaited(_broadcastSignal('call-reoffer', {
-        'sender_id': user.id,
-        'offer': offerPayload,
-      }));
-      await _client
-          .from('calls')
-          .update({'offer': offerPayload})
-          .eq('id', callId);
-      if (seq == _sessionSeq) {
-        await _flushLocalIceCandidates(callId, user.id);
-      }
-    } catch (_) {
-      // Si l'ICE restart échoue, le timeout connexion gère proprement la fin.
-    } finally {
-      _iceRestartInFlight = false;
-    }
-  }
-
-  Future<void> _handleIncomingReoffer(
-    int seq,
-    Map<String, dynamic> offerMap,
-  ) async {
-    if (seq != _sessionSeq || !state.value.isIncoming) return;
-    final pc = _peerConnection;
-    final callId = _activeCallId;
-    final user = AuthService.instance.currentUser;
-    final sdp = offerMap['sdp']?.toString();
-    final type = offerMap['type']?.toString();
-    if (pc == null ||
-        callId == null ||
-        user == null ||
-        sdp == null ||
-        type == null ||
-        sdp == _lastRemoteOfferSdp) {
+    // Laisse une courte fenêtre aux signaux Broadcast/DB déjà en transit pour conserver la raison exacte.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (seq != _sessionSeq ||
+        state.value.phase == CallPhase.ended ||
+        state.value.phase == CallPhase.idle) {
       return;
     }
 
-    _lastRemoteOfferSdp = sdp;
     try {
-      await pc.setRemoteDescription(RTCSessionDescription(sdp, type));
-      _remoteDescriptionSet = true;
-      await _drainPendingRemoteIce();
-      final answer = await pc.createAnswer();
-      if (seq != _sessionSeq) return;
-      await pc.setLocalDescription(answer);
-      if (seq != _sessionSeq) return;
-
-      final answerPayload = {'sdp': answer.sdp, 'type': answer.type};
-      unawaited(_broadcastSignal('call-answer', {
-        'sender_id': user.id,
-        'answer': answerPayload,
-        'renegotiate': true,
-      }));
-      await _client
+      final rows = await _client
           .from('calls')
-          .update({'answer': answerPayload})
-          .eq('id', callId);
-      if (seq == _sessionSeq) {
-        await _fetchExistingRemoteIce(callId, user.id, seq);
-        await _flushLocalIceCandidates(callId, user.id);
+          .select()
+          .eq('id', callId)
+          .limit(1);
+      if (seq != _sessionSeq) return;
+      if (rows.isNotEmpty) {
+        final row = CallLogic.asStringMap(rows.first);
+        final status = row?['status']?.toString();
+        if (CallLogic.isTerminalStatus(status)) {
+          await _onRemoteCallUpdated(seq, row!);
+          return;
+        }
       }
     } catch (_) {}
+
+    if (seq != _sessionSeq) return;
+    if (myId != null) {
+      unawaited(_updateCallStatus(callId, 'ended', endedBy: myId));
+    }
+    await _finishLocally(
+      seq,
+      reason: wasConnected ? CallEndReason.hangup : CallEndReason.connectionLost,
+      autoCloseDelay: const Duration(milliseconds: 1600),
+    );
   }
 
-  void _onWebRtcConnected(int seq) {
+  void _scheduleReconnectGrace(int seq) {
+    _reconnectGraceTimer?.cancel();
+    _reconnectGraceTimer = Timer(CallLogic.reconnectGrace, () {
+      if (seq == _sessionSeq &&
+          (state.value.phase == CallPhase.connected ||
+              state.value.phase == CallPhase.connecting)) {
+        _onLiveKitFailed(seq);
+      }
+    });
+  }
+
+  void _onLiveKitConnected(int seq) {
     if (seq != _sessionSeq) return;
     if (state.value.phase == CallPhase.connected ||
         state.value.phase == CallPhase.ended) {
@@ -974,12 +995,10 @@ class CallService {
     unawaited(_tones.stop());
     _ringTimeoutTimer?.cancel();
     _ringTimeoutTimer = null;
-    _iceRestartTimer?.cancel();
-    _iceRestartTimer = null;
     _connectingTimer?.cancel();
     _connectingTimer = null;
-    _pollTimer?.cancel();
-    _pollTimer = null;
+    _reconnectGraceTimer?.cancel();
+    _reconnectGraceTimer = null;
     _connectedAt = DateTime.now();
 
     state.value = state.value.copyWith(
@@ -987,18 +1006,7 @@ class CallService {
       duration: Duration.zero,
     );
 
-    // Réapplique le routage audio immédiatement et après stabilisation Android.
-    unawaited(() async {
-      try {
-        await Helper.setSpeakerphoneOn(state.value.speakerOn);
-      } catch (_) {}
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-      if (seq == _sessionSeq && state.value.phase == CallPhase.connected) {
-        try {
-          await Helper.setSpeakerphoneOn(state.value.speakerOn);
-        } catch (_) {}
-      }
-    }());
+    unawaited(_applySpeakerRouting(seq));
 
     _durationTimer?.cancel();
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -1009,7 +1017,7 @@ class CallService {
     });
   }
 
-  void _onWebRtcFailed(int seq) {
+  void _onLiveKitFailed(int seq) {
     if (seq != _sessionSeq || state.value.phase == CallPhase.ended) return;
     final callId = _activeCallId;
     final user = AuthService.instance.currentUser;
@@ -1073,43 +1081,18 @@ class CallService {
 
     final channel = _client.channel('km-call-sig-$callId');
     channel.onBroadcast(
-      event: 'call-answer',
+      event: 'call-accept',
       callback: (raw) {
         if (seq != _sessionSeq) return;
         final data = CallLogic.asStringMap(raw['payload']) ??
             CallLogic.asStringMap(raw);
         if (data == null || data['sender_id'] == myId) return;
-        final answerMap = CallLogic.asStringMap(data['answer']);
-        if (answerMap == null) return;
         unawaited(_onRemoteCallUpdated(seq, {
           ...(_activeCallRow ?? const <String, dynamic>{}),
           'id': callId,
           'status': 'accepted',
-          'answer': answerMap,
           if (data['answered_at'] != null) 'answered_at': data['answered_at'],
         }));
-      },
-    );
-    channel.onBroadcast(
-      event: 'call-reoffer',
-      callback: (raw) {
-        if (seq != _sessionSeq) return;
-        final data = CallLogic.asStringMap(raw['payload']) ??
-            CallLogic.asStringMap(raw);
-        if (data == null || data['sender_id'] == myId) return;
-        final offerMap = CallLogic.asStringMap(data['offer']);
-        if (offerMap == null) return;
-        unawaited(_handleIncomingReoffer(seq, offerMap));
-      },
-    );
-    channel.onBroadcast(
-      event: 'call-ice',
-      callback: (raw) {
-        if (seq != _sessionSeq) return;
-        final data = CallLogic.asStringMap(raw['payload']) ??
-            CallLogic.asStringMap(raw);
-        if (data == null || data['sender_id'] == myId) return;
-        unawaited(_handleRemoteIceRow(data));
       },
     );
     channel.onBroadcast(
@@ -1185,55 +1168,20 @@ class CallService {
     final myId = AuthService.instance.currentUser?.id;
     final callId = row['id']?.toString() ?? _activeCallId;
 
-    if (status == 'accepted' && state.value.isIncoming) {
-      final offerMap = CallLogic.asStringMap(row['offer']);
-      if (offerMap != null) {
-        await _handleIncomingReoffer(seq, offerMap);
-      }
-      return;
-    }
-
     if (status == 'accepted' && !state.value.isIncoming) {
       await _tones.stop();
       _ringTimeoutTimer?.cancel();
       _ringTimeoutTimer = null;
       if (seq != _sessionSeq) return;
 
-      if (callId != null && myId != null && _connectingTimer == null) {
-        _startConnectingTimeout(seq, callId, myId);
-        _scheduleIceRestart(seq);
+      if (state.value.phase != CallPhase.connected &&
+          state.value.phase != CallPhase.ended) {
+        state.value = state.value.copyWith(phase: CallPhase.connecting);
       }
 
-      final answerMap = CallLogic.asStringMap(row['answer']);
-      final sdp = answerMap?['sdp']?.toString();
-      final type = answerMap?['type']?.toString();
-      final pc = _peerConnection;
-
-      if (sdp != null &&
-          type != null &&
-          pc != null &&
-          sdp != _lastRemoteAnswerSdp) {
-        try {
-          _lastRemoteAnswerSdp = sdp;
-          if (state.value.phase != CallPhase.connected) {
-            state.value = state.value.copyWith(phase: CallPhase.connecting);
-          }
-          await pc.setRemoteDescription(RTCSessionDescription(sdp, type));
-          _remoteDescriptionSet = true;
-          try {
-            await Helper.setSpeakerphoneOn(state.value.speakerOn);
-          } catch (_) {}
-          await _drainPendingRemoteIce();
-          if (myId != null && callId != null) {
-            await _fetchExistingRemoteIce(callId, myId, seq);
-            await _flushLocalIceCandidates(callId, myId);
-          }
-        } catch (_) {
-          if (callId != null && myId != null) {
-            unawaited(_updateCallStatus(callId, 'failed', endedBy: myId));
-          }
-          await _finishLocally(seq, reason: CallEndReason.failed);
-        }
+      if (callId != null && myId != null) {
+        _connectingTimer ??= _buildConnectingTimer(seq, callId, myId);
+        unawaited(_connectLiveKitRoom(seq: seq, callId: callId, myId: myId));
       }
       return;
     }
@@ -1256,41 +1204,6 @@ class CallService {
 
       await _finishLocally(seq, reason: reason, autoCloseDelay: closeDelay);
     }
-  }
-
-  Future<void> _subscribeToIceCandidates(
-    String callId,
-    String myId,
-    int seq,
-  ) async {
-    final prev = _iceChannel;
-    _iceChannel = null;
-    if (prev != null) {
-      try {
-        await _client.removeChannel(prev);
-      } catch (_) {}
-    }
-    if (seq != _sessionSeq) return;
-
-    final channel = _client.channel('km-call-ice-$callId-$seq');
-    channel.onPostgresChanges(
-      event: PostgresChangeEvent.insert,
-      schema: 'public',
-      table: 'call_ice_candidates',
-      filter: PostgresChangeFilter(
-        type: PostgresChangeFilterType.eq,
-        column: 'call_id',
-        value: callId,
-      ),
-      callback: (payload) {
-        if (seq != _sessionSeq) return;
-        final row = CallLogic.asStringMap(payload.newRecord);
-        if (row == null || row['sender_id'] == myId) return;
-        unawaited(_handleRemoteIceRow(row));
-      },
-    );
-    _iceChannel = channel;
-    await _subscribeAndWait(channel);
   }
 
   void _startActiveCallPolling(int seq, String callId, String myId) {
@@ -1332,93 +1245,6 @@ class CallService {
       if (CallLogic.isTerminalStatus(status) || status == 'accepted') {
         await _onRemoteCallUpdated(seq, row);
       }
-      if (seq == _sessionSeq && _remoteDescriptionSet) {
-        await _fetchExistingRemoteIce(callId, myId, seq);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _fetchExistingRemoteIce(
-    String callId,
-    String myId,
-    int seq,
-  ) async {
-    try {
-      final rows = await _client
-          .from('call_ice_candidates')
-          .select()
-          .eq('call_id', callId)
-          .neq('sender_id', myId)
-          .order('created_at');
-      if (seq != _sessionSeq) return;
-      for (final raw in rows) {
-        final row = CallLogic.asStringMap(raw);
-        if (row != null) {
-          await _handleRemoteIceRow(row);
-        }
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _handleRemoteIceRow(Map<String, dynamic> row) async {
-    final candidateStr = row['candidate']?.toString();
-    if (candidateStr == null || candidateStr.isEmpty) return;
-
-    final sdpMid = row['sdp_mid']?.toString();
-    final sdpMLineIndex = CallLogic.parseInt(row['sdp_mline_index']);
-    final key = '$candidateStr|${sdpMid ?? ''}|${sdpMLineIndex ?? ''}';
-    if (!_seenIceKeys.add(key)) return;
-
-    final candidate = RTCIceCandidate(
-      candidateStr,
-      sdpMid,
-      sdpMLineIndex,
-    );
-
-    if (_remoteDescriptionSet && _peerConnection != null) {
-      try {
-        await _peerConnection!.addCandidate(candidate);
-      } catch (_) {}
-    } else {
-      _pendingRemoteIce.add(candidate);
-    }
-  }
-
-  Future<void> _drainPendingRemoteIce() async {
-    final pc = _peerConnection;
-    if (pc == null || !_remoteDescriptionSet) return;
-    final list = List<RTCIceCandidate>.from(_pendingRemoteIce);
-    _pendingRemoteIce.clear();
-    for (final c in list) {
-      try {
-        await pc.addCandidate(c);
-      } catch (_) {}
-    }
-  }
-
-  Future<void> _flushLocalIceCandidates(String callId, String myId) async {
-    final list = List<RTCIceCandidate>.from(_pendingLocalIce);
-    _pendingLocalIce.clear();
-    for (final c in list) {
-      await _sendIceCandidate(callId, myId, c);
-    }
-  }
-
-  Future<void> _sendIceCandidate(
-    String callId,
-    String myId,
-    RTCIceCandidate candidate,
-  ) async {
-    final row = CallLogic.buildIceRow(
-      callId: callId,
-      senderId: myId,
-      candidate: candidate.candidate ?? '',
-      sdpMid: candidate.sdpMid,
-      sdpMLineIndex: candidate.sdpMLineIndex,
-    );
-    unawaited(_broadcastSignal('call-ice', row));
-    try {
-      await _client.from('call_ice_candidates').insert(row);
     } catch (_) {}
   }
 
@@ -1444,21 +1270,8 @@ class CallService {
     });
   }
 
-  void _scheduleIceRestart(int seq) {
-    _iceRestartTimer?.cancel();
-    _iceRestartTimer = Timer(CallLogic.iceRestartDelay, () {
-      if (seq != _sessionSeq) return;
-      if (state.value.phase == CallPhase.connecting &&
-          !state.value.isIncoming &&
-          !_iceRestartTried) {
-        unawaited(_triggerIceRestart(seq));
-      }
-    });
-  }
-
-  void _startConnectingTimeout(int seq, String callId, String myId) {
-    _connectingTimer?.cancel();
-    _connectingTimer = Timer(CallLogic.connectingTimeout, () {
+  Timer _buildConnectingTimer(int seq, String callId, String myId) {
+    return Timer(CallLogic.connectingTimeout, () {
       if (seq != _sessionSeq) return;
       if (state.value.phase == CallPhase.connecting) {
         unawaited(_broadcastSignal('call-end', {
@@ -1475,6 +1288,11 @@ class CallService {
         );
       }
     });
+  }
+
+  void _startConnectingTimeout(int seq, String callId, String myId) {
+    _connectingTimer?.cancel();
+    _connectingTimer = _buildConnectingTimer(seq, callId, myId);
   }
 
   void _startSafetyRingTimeout(int seq) {
@@ -1518,41 +1336,30 @@ class CallService {
     await _tones.stop();
     _ringTimeoutTimer?.cancel();
     _ringTimeoutTimer = null;
-    _iceRestartTimer?.cancel();
-    _iceRestartTimer = null;
     _connectingTimer?.cancel();
     _connectingTimer = null;
     _pollTimer?.cancel();
     _pollTimer = null;
     _durationTimer?.cancel();
     _durationTimer = null;
-    _disconnectGraceTimer?.cancel();
-    _disconnectGraceTimer = null;
+    _reconnectGraceTimer?.cancel();
+    _reconnectGraceTimer = null;
     _autoCloseTimer?.cancel();
     _autoCloseTimer = null;
 
     _busyAnswering = false;
+    _joiningRoomSeq = null;
     _activeCallId = null;
     _activeCallRow = null;
     _connectedAt = null;
-    _remoteDescriptionSet = false;
-    _iceRestartTried = false;
-    _iceRestartInFlight = false;
-    _lastRemoteOfferSdp = null;
-    _lastRemoteAnswerSdp = null;
-    _pendingLocalIce.clear();
-    _pendingRemoteIce.clear();
-    _seenIceKeys.clear();
+    _prefetchCallId = null;
+    _prefetchSeq = null;
+    _prefetchFuture = null;
 
     final updateCh = _callUpdateChannel;
     _callUpdateChannel = null;
     if (updateCh != null) {
       unawaited(_client.removeChannel(updateCh).catchError((_) => ''));
-    }
-    final iceCh = _iceChannel;
-    _iceChannel = null;
-    if (iceCh != null) {
-      unawaited(_client.removeChannel(iceCh).catchError((_) => ''));
     }
     final sigCh = _signalChannel;
     _signalChannel = null;
@@ -1562,7 +1369,7 @@ class CallService {
       unawaited(_client.removeChannel(sigCh).catchError((_) => ''));
     }
 
-    await _disposeWebRtcResources();
+    await _disposeLiveKitResources();
 
     if (autoCloseDelay <= Duration.zero) {
       _closeCallPage();
@@ -1579,51 +1386,50 @@ class CallService {
     }
   }
 
-  Future<void> _disposeWebRtcResources() async {
-    try {
-      await Helper.setSpeakerphoneOn(false);
-    } catch (_) {}
-
-    final pc = _peerConnection;
-    _peerConnection = null;
-    if (pc != null) {
+  Future<void> _disposeDetachedRoom(
+    lk.Room? room,
+    lk.EventsListener<lk.RoomEvent>? listener,
+  ) async {
+    if (listener != null) {
       try {
-        await pc.close();
+        await listener.dispose();
       } catch (_) {}
     }
-
-    await _disposeStream(_localStream);
-    _localStream = null;
-    await _disposeStream(_remoteStream);
-    _remoteStream = null;
-
-    final localR = _localRenderer;
-    _localRenderer = null;
-    if (localR != null) {
+    if (room != null) {
       try {
-        localR.srcObject = null;
-        await localR.dispose();
+        await room.disconnect();
+      } catch (_) {}
+      try {
+        await room.dispose();
       } catch (_) {}
     }
-
-    final remoteR = _remoteRenderer;
-    _remoteRenderer = null;
-    if (remoteR != null) {
-      try {
-        remoteR.srcObject = null;
-        await remoteR.dispose();
-      } catch (_) {}
-    }
-    mediaVersion.value++;
   }
 
-  Future<void> _disposeStream(MediaStream? stream) async {
-    if (stream == null) return;
+  Future<void> _disposeLiveKitResources() async {
+    _localVideoTrack = null;
+    _remoteVideoTrack = null;
+    mediaVersion.value++;
+
+    final listener = _roomListener;
+    _roomListener = null;
+    final room = _room;
+    _room = null;
+
+    if (listener != null) {
+      try {
+        await listener.dispose();
+      } catch (_) {}
+    }
+    if (room != null) {
+      try {
+        await room.disconnect();
+      } catch (_) {}
+      try {
+        await room.dispose();
+      } catch (_) {}
+    }
     try {
-      for (final track in stream.getTracks()) {
-        await track.stop();
-      }
-      await stream.dispose();
+      await lk.AudioManager.instance.setSpeakerOutputPreferred(false);
     } catch (_) {}
   }
 

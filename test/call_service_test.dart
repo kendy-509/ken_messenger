@@ -110,89 +110,103 @@ void main() {
       );
     });
 
-    test('buildIceRow serializes Supabase ICE payload', () {
-      final row = CallLogic.buildIceRow(
-        callId: 'call-1',
-        senderId: 'user-1',
-        candidate: 'candidate:1 1 UDP 123 1.2.3.4 5000 typ host',
-        sdpMid: '0',
-        sdpMLineIndex: 0,
-      );
-      expect(row['call_id'], 'call-1');
-      expect(row['sender_id'], 'user-1');
-      expect(row['sdp_mid'], '0');
-      expect(row['sdp_mline_index'], 0);
-    });
-
     test('asStringMap safely converts nested dynamic maps from Realtime', () {
-      final raw = <dynamic, dynamic>{'sdp': 'v=0...', 'type': 'answer'};
+      final raw = <dynamic, dynamic>{'status': 'accepted', 'ended_by': 'u-1'};
       final converted = CallLogic.asStringMap(raw);
       expect(converted, isNotNull);
-      expect(converted!['sdp'], 'v=0...');
-      expect(converted['type'], 'answer');
+      expect(converted!['status'], 'accepted');
+      expect(converted['ended_by'], 'u-1');
       expect(CallLogic.asStringMap(null), isNull);
       expect(CallLogic.asStringMap('invalid'), isNull);
     });
 
-    test('parseInt handles int, num, String and null safely', () {
-      expect(CallLogic.parseInt(0), 0);
-      expect(CallLogic.parseInt(1.0), 1);
-      expect(CallLogic.parseInt(' 2 '), 2);
-      expect(CallLogic.parseInt(null), isNull);
-      expect(CallLogic.parseInt('abc'), isNull);
+    test('liveKitRoomName uses call id directly', () {
+      expect(CallLogic.liveKitRoomName(' call-uuid-123 '), 'call-uuid-123');
     });
 
-    test('parseIceServersPayload supports Map, List, JSON string and empty', () {
-      expect(CallLogic.parseIceServersPayload(null), isEmpty);
-      expect(CallLogic.parseIceServersPayload(''), isEmpty);
-      expect(CallLogic.parseIceServersPayload('invalid-json'), isEmpty);
+    test('normalizeLiveKitUrl converts https/http/bare host to wss/ws', () {
+      expect(
+        CallLogic.normalizeLiveKitUrl('https://demo.livekit.cloud/'),
+        'wss://demo.livekit.cloud',
+      );
+      expect(
+        CallLogic.normalizeLiveKitUrl('http://localhost:7880/'),
+        'ws://localhost:7880',
+      );
+      expect(
+        CallLogic.normalizeLiveKitUrl('wss://demo.livekit.cloud/'),
+        'wss://demo.livekit.cloud',
+      );
+      expect(
+        CallLogic.normalizeLiveKitUrl('demo.livekit.cloud'),
+        'wss://demo.livekit.cloud',
+      );
+      expect(CallLogic.normalizeLiveKitUrl('   '), '');
+    });
 
-      final fromMap = CallLogic.parseIceServersPayload({
-        'iceServers': [
-          {'urls': 'turn:turn.example.com:3478', 'username': 'u', 'credential': 'p'},
-          {'invalid': true},
-        ],
+    test('parseLiveKitTokenResponse parses Map, JSON string and rejects invalid', () {
+      expect(CallLogic.parseLiveKitTokenResponse(null), isNull);
+      expect(CallLogic.parseLiveKitTokenResponse(''), isNull);
+      expect(CallLogic.parseLiveKitTokenResponse('invalid-json'), isNull);
+      expect(
+        CallLogic.parseLiveKitTokenResponse({'url': 'wss://a.livekit.cloud'}),
+        isNull,
+      );
+      expect(
+        CallLogic.parseLiveKitTokenResponse({'token': 'jwt-only'}),
+        isNull,
+      );
+
+      final fromMap = CallLogic.parseLiveKitTokenResponse({
+        'url': 'https://ken.livekit.cloud/',
+        'token': 'eyJhbGciOiJIUzI1NiJ9.test.sig',
+        'room': 'call-1',
       });
-      expect(fromMap.length, 1);
-      expect(fromMap.first['urls'], 'turn:turn.example.com:3478');
+      expect(fromMap, isNotNull);
+      expect(fromMap!.url, 'wss://ken.livekit.cloud');
+      expect(fromMap.token, 'eyJhbGciOiJIUzI1NiJ9.test.sig');
+      expect(fromMap.room, 'call-1');
 
-      final fromJson = CallLogic.parseIceServersPayload(
-        '{"iceServers":[{"urls":["stun:a:3478","turn:a:3478"]}]}',
+      final fromJson = CallLogic.parseLiveKitTokenResponse(
+        '{"url":"wss://ken.livekit.cloud","token":"tok-2"}',
       );
-      expect(fromJson.length, 1);
-      expect(fromJson.first['urls'], ['stun:a:3478', 'turn:a:3478']);
+      expect(fromJson, isNotNull);
+      expect(fromJson!.url, 'wss://ken.livekit.cloud');
+      expect(fromJson.token, 'tok-2');
+      expect(fromJson.room, isNull);
     });
 
-    test('buildRtcConfiguration configures bundle/mux and merges TURN servers', () {
-      final cfg = CallLogic.buildRtcConfiguration();
-      expect(cfg['bundlePolicy'], 'max-bundle');
-      expect(cfg['rtcpMuxPolicy'], 'require');
-      expect(CallLogic.iceRestartDelay.inSeconds, greaterThanOrEqualTo(5));
+    test('isLiveKitCallConnected starts timer only when remote participant is present', () {
+      expect(
+        CallLogic.isLiveKitCallConnected(
+          roomConnected: false,
+          hasRemoteParticipant: false,
+        ),
+        isFalse,
+      );
+      expect(
+        CallLogic.isLiveKitCallConnected(
+          roomConnected: true,
+          hasRemoteParticipant: false,
+        ),
+        isFalse,
+      );
+      expect(
+        CallLogic.isLiveKitCallConnected(
+          roomConnected: false,
+          hasRemoteParticipant: true,
+        ),
+        isFalse,
+      );
+      expect(
+        CallLogic.isLiveKitCallConnected(
+          roomConnected: true,
+          hasRemoteParticipant: true,
+        ),
+        isTrue,
+      );
       expect(CallLogic.connectingTimeout.inSeconds, greaterThan(15));
-    });
-
-    test('buildRtcConfiguration merges extra TURN servers cleanly', () {
-      final base = CallLogic.buildRtcConfiguration();
-      expect(
-        (base['iceServers'] as List).length,
-        CallLogic.defaultStunServers.length,
-      );
-      expect(base['sdpSemantics'], 'unified-plan');
-      expect(base['iceCandidatePoolSize'], 4);
-
-      final withTurn = CallLogic.buildRtcConfiguration(
-        extraIceServers: const [
-          {
-            'urls': 'turn:turn.example.com:3478',
-            'username': 'u',
-            'credential': 'p',
-          },
-        ],
-      );
-      expect(
-        (withTurn['iceServers'] as List).length,
-        CallLogic.defaultStunServers.length + 1,
-      );
+      expect(CallLogic.reconnectGrace.inSeconds, greaterThanOrEqualTo(10));
     });
   });
 
@@ -200,14 +214,12 @@ void main() {
     test('builds valid RIFF/WAVE PCM16 ringtone and dialtone buffers', () {
       final ringtone = CallToneSynthesizer.buildRingtoneWav();
       final dialtone = CallToneSynthesizer.buildDialtoneWav();
-
       expect(ringtone.length, greaterThan(44));
       expect(dialtone.length, greaterThan(44));
       expect(String.fromCharCodes(ringtone.sublist(0, 4)), 'RIFF');
       expect(String.fromCharCodes(ringtone.sublist(8, 12)), 'WAVE');
       expect(String.fromCharCodes(dialtone.sublist(0, 4)), 'RIFF');
       expect(String.fromCharCodes(dialtone.sublist(8, 12)), 'WAVE');
-
       final ringHeader = ByteData.sublistView(ringtone, 0, 44);
       expect(ringHeader.getUint16(20, Endian.little), 1); // PCM
       expect(ringHeader.getUint16(22, Endian.little), 1); // Mono

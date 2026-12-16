@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ken_messenger/chat_service.dart';
 import 'package:ken_messenger/shell_page.dart';
 
 void main() {
@@ -41,5 +42,106 @@ void main() {
     expect(find.text('Kreyòl'), findsOneWidget);
     expect(find.text('English'), findsOneWidget);
     expect(find.text('Español'), findsOneWidget);
+  });
+
+  testWidgets(
+      'bul long-press: Enregistrer ce contact anlè, nimewo a deja ranpli',
+      (tester) async {
+    final summary = ConversationSummary(
+      conversationId: 'c1',
+      otherId: 'u2',
+      otherName: '+50937000000',
+      otherPhone: '+50937000000',
+      otherPhotoUrl: null,
+      lastMessage: null,
+      unreadCount: 0,
+      lastMessageAt: DateTime(2026, 12, 16),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showDiscussionOptions(
+                  context,
+                  dark: false,
+                  summary: summary,
+                ),
+                child: const Text('Kenbe'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Kenbe'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enregistrer ce contact'), findsOneWidget);
+    expect(find.byIcon(Icons.person_add_alt_1_outlined), findsOneWidget);
+    expect(find.text('Archiver'), findsOneWidget);
+    expect(find.text('Épingler'), findsOneWidget);
+    expect(find.text('Supprimer la discussion'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    // Opsyon anrejistre a anlè Archiver.
+    expect(
+      tester.getTopLeft(find.text('Enregistrer ce contact')).dy,
+      lessThan(tester.getTopLeft(find.text('Archiver')).dy),
+    );
+
+    await tester.tap(find.text('Enregistrer ce contact'));
+    await tester.pumpAndSettle();
+    // Paj anrejistreman an louvri ak nimewo a deja ranpli (san +509 an doub).
+    expect(find.text('New Contact'), findsOneWidget);
+    expect(find.text('37000000'), findsOneWidget);
+    expect(find.text('Enregistrer'), findsOneWidget);
+  });
+
+  testWidgets('bul long-press: kontak deja anrejistre = Modifier le nom',
+      (tester) async {
+    final summary = ConversationSummary(
+      conversationId: 'c1',
+      otherId: 'u2',
+      otherName: 'Bon Bagay',
+      otherPhone: '+50937000000',
+      otherPhotoUrl: null,
+      lastMessage: null,
+      unreadCount: 0,
+      lastMessageAt: DateTime(2026, 12, 16),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => showDiscussionOptions(
+                  context,
+                  dark: false,
+                  summary: summary,
+                ),
+                child: const Text('Kenbe'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Kenbe'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Modifier le nom'), findsOneWidget);
+    expect(find.text('Enregistrer ce contact'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Modifier le nom')).dy,
+      lessThan(tester.getTopLeft(find.text('Archiver')).dy),
+    );
+
+    await tester.tap(find.text('Modifier le nom'));
+    await tester.pumpAndSettle();
+    expect(find.text('New Contact'), findsOneWidget);
+    expect(find.text('Bon Bagay'), findsOneWidget);
+    expect(find.text('37000000'), findsOneWidget);
   });
 }

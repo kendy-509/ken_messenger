@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 /// Modèles, états et utilitaires purs pour les appels vocaux et vidéo
-/// Ken Messenger. Sans dépendance native, 100 % testable unitairement.
+/// Ken Messenger (LiveKit). Sans dépendance native, 100 % testable unitairement.
 
 enum CallType { audio, video }
 
@@ -40,6 +40,18 @@ class CallPeerInfo {
   final String name;
   final String phone;
   final String? photoUrl;
+}
+
+class LiveKitCredentials {
+  const LiveKitCredentials({
+    required this.url,
+    required this.token,
+    this.room,
+  });
+
+  final String url;
+  final String token;
+  final String? room;
 }
 
 class CallStateSnapshot {
@@ -127,63 +139,66 @@ class CallLogic {
   CallLogic._();
 
   static const Duration ringTimeout = Duration(seconds: 45);
-  static const Duration iceRestartDelay = Duration(seconds: 7);
   static const Duration connectingTimeout = Duration(seconds: 25);
-  static const Duration reconnectGrace = Duration(seconds: 8);
+  static const Duration reconnectGrace = Duration(seconds: 15);
 
-  static const List<Map<String, dynamic>> defaultStunServers = [
-    {'urls': 'stun:stun.l.google.com:19302'},
-    {'urls': 'stun:stun1.l.google.com:19302'},
-    {'urls': 'stun:stun2.l.google.com:19302'},
-    {'urls': 'stun:stun3.l.google.com:19302'},
-    {'urls': 'stun:stun.cloudflare.com:3478'},
-  ];
+  /// Nom de room LiveKit unique par appel : directement l'id de la ligne `calls`.
+  static String liveKitRoomName(String callId) => callId.trim();
 
-  static Map<String, dynamic> buildRtcConfiguration({
-    List<Map<String, dynamic>> extraIceServers = const [],
-  }) {
-    return {
-      'iceServers': [
-        ...defaultStunServers,
-        ...extraIceServers,
-      ],
-      'sdpSemantics': 'unified-plan',
-      'bundlePolicy': 'max-bundle',
-      'rtcpMuxPolicy': 'require',
-      'iceCandidatePoolSize': 4,
-    };
+  /// Normalise l'URL LiveKit en WebSocket (`wss://` ou `ws://`).
+  static String normalizeLiveKitUrl(String raw) {
+    var value = raw.trim();
+    while (value.endsWith('/')) {
+      value = value.substring(0, value.length - 1);
+    }
+    if (value.isEmpty) return '';
+    if (value.startsWith('https://')) {
+      return 'wss://${value.substring('https://'.length)}';
+    }
+    if (value.startsWith('http://')) {
+      return 'ws://${value.substring('http://'.length)}';
+    }
+    if (value.startsWith('wss://') || value.startsWith('ws://')) {
+      return value;
+    }
+    return 'wss://$value';
   }
 
-  /// Extrait la liste de serveurs ICE (TURN/STUN) retournée par une Edge Function
-  /// Supabase, que la réponse soit déjà un Map, une List ou une chaîne JSON.
-  static List<Map<String, dynamic>> parseIceServersPayload(dynamic raw) {
+  /// Extrait `{url, token, room}` depuis la réponse de l'Edge Function `livekit-token`.
+  static LiveKitCredentials? parseLiveKitTokenResponse(dynamic raw) {
     dynamic data = raw;
     if (data is String) {
       final trimmed = data.trim();
-      if (trimmed.isEmpty) return const [];
+      if (trimmed.isEmpty) return null;
       try {
         data = jsonDecode(trimmed);
       } catch (_) {
-        return const [];
+        return null;
       }
     }
-    dynamic listCandidate;
-    if (data is List) {
-      listCandidate = data;
-    } else {
-      final map = asStringMap(data);
-      listCandidate = map?['iceServers'];
-    }
-    if (listCandidate is! List) return const [];
-    final parsed = <Map<String, dynamic>>[];
-    for (final item in listCandidate) {
-      final entry = asStringMap(item);
-      if (entry != null &&
-          (entry.containsKey('urls') || entry.containsKey('url'))) {
-        parsed.add(entry);
-      }
-    }
-    return parsed;
+    final map = asStringMap(data);
+    if (map == null) return null;
+
+    final rawUrl = map['url']?.toString() ?? '';
+    final url = normalizeLiveKitUrl(rawUrl);
+    final token = (map['token']?.toString() ?? '').trim();
+    if (url.isEmpty || token.isEmpty) return null;
+
+    final room = map['room']?.toString().trim();
+    return LiveKitCredentials(
+      url: url,
+      token: token,
+      room: (room == null || room.isEmpty) ? null : room,
+    );
+  }
+
+  /// Un appel n'est honnêtement connecté (et son chrono ne démarre)
+  /// que lorsque la room est connectée ET que le correspondant est présent.
+  static bool isLiveKitCallConnected({
+    required bool roomConnected,
+    required bool hasRemoteParticipant,
+  }) {
+    return roomConnected && hasRemoteParticipant;
   }
 
   /// Convertit de façon sûre un JSONB Realtime (`Map<dynamic, dynamic>`)
@@ -193,13 +208,6 @@ class CallLogic {
     if (raw is Map) {
       return raw.map((k, v) => MapEntry(k.toString(), v));
     }
-    return null;
-  }
-
-  static int? parseInt(dynamic raw) {
-    if (raw is int) return raw;
-    if (raw is num) return raw.toInt();
-    if (raw is String) return int.tryParse(raw.trim());
     return null;
   }
 
@@ -259,21 +267,5 @@ class CallLogic {
   }) {
     final reference = now ?? DateTime.now().toUtc();
     return reference.difference(createdAt.toUtc()) > maxAge;
-  }
-
-  static Map<String, dynamic> buildIceRow({
-    required String callId,
-    required String senderId,
-    required String candidate,
-    String? sdpMid,
-    int? sdpMLineIndex,
-  }) {
-    return {
-      'call_id': callId,
-      'sender_id': senderId,
-      'candidate': candidate,
-      'sdp_mid': sdpMid,
-      'sdp_mline_index': sdpMLineIndex,
-    };
   }
 }

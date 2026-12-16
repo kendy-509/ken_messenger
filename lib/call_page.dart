@@ -1,7 +1,7 @@
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:livekit_client/livekit_client.dart' as lk;
 
 import 'app_settings.dart';
 import 'call_models.dart';
@@ -72,12 +72,12 @@ class _CallScaffold extends StatelessWidget {
     final peerPhoto = snap.peer?.photoUrl;
     final statusText = _statusLabel(t, snap);
 
-    final remoteRenderer = service.remoteRenderer;
-    final localRenderer = service.localRenderer;
+    final remoteTrack = service.remoteVideoTrack;
+    final localTrack = service.localVideoTrack;
     final showRemoteVideo =
-        videoActive && snap.hasRemoteVideo && remoteRenderer != null;
+        videoActive && snap.hasRemoteVideo && remoteTrack != null;
     final showLocalPip =
-        videoActive && !snap.cameraOff && localRenderer != null;
+        videoActive && !snap.cameraOff && localTrack != null;
 
     return Scaffold(
       backgroundColor: bg,
@@ -85,9 +85,10 @@ class _CallScaffold extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (showRemoteVideo)
-            RTCVideoView(
-              remoteRenderer,
-              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            lk.VideoTrackRenderer(
+              remoteTrack,
+              fit: lk.VideoViewFit.cover,
+              mirrorMode: lk.VideoViewMirrorMode.off,
             ),
           if (videoActive && !showRemoteVideo)
             Container(
@@ -156,7 +157,7 @@ class _CallScaffold extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (showLocalPip) _LocalVideoPip(renderer: localRenderer, mirror: snap.frontCamera),
+                        if (showLocalPip) _LocalVideoPip(track: localTrack, mirror: snap.frontCamera),
                       ],
                     )
                   else ...[
@@ -164,7 +165,7 @@ class _CallScaffold extends StatelessWidget {
                       Align(
                         alignment: Alignment.topRight,
                         child: _LocalVideoPip(
-                          renderer: localRenderer,
+                          track: localTrack,
                           mirror: snap.frontCamera,
                         ),
                       )
@@ -268,11 +269,11 @@ class _CallScaffold extends StatelessWidget {
 
 class _LocalVideoPip extends StatelessWidget {
   const _LocalVideoPip({
-    required this.renderer,
+    required this.track,
     required this.mirror,
   });
 
-  final RTCVideoRenderer renderer;
+  final lk.VideoTrack track;
   final bool mirror;
 
   @override
@@ -296,10 +297,11 @@ class _LocalVideoPip extends StatelessWidget {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: RTCVideoView(
-        renderer,
-        mirror: mirror,
-        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+      child: lk.VideoTrackRenderer(
+        track,
+        fit: lk.VideoViewFit.cover,
+        mirrorMode:
+            mirror ? lk.VideoViewMirrorMode.mirror : lk.VideoViewMirrorMode.off,
       ),
     );
   }
