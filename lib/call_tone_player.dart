@@ -193,7 +193,8 @@ class CallTonePlayer {
             stayAwake: true,
             contentType: AndroidContentType.speech,
             usageType: AndroidUsageType.voiceCommunicationSignalling,
-            audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+            // Ne vole pas l'AudioFocus à la session WebRTC déjà ouverte.
+            audioFocus: AndroidAudioFocus.none,
           ),
         ),
       );

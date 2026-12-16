@@ -142,6 +142,35 @@ void main() {
       expect(CallLogic.parseInt('abc'), isNull);
     });
 
+    test('parseIceServersPayload supports Map, List, JSON string and empty', () {
+      expect(CallLogic.parseIceServersPayload(null), isEmpty);
+      expect(CallLogic.parseIceServersPayload(''), isEmpty);
+      expect(CallLogic.parseIceServersPayload('invalid-json'), isEmpty);
+
+      final fromMap = CallLogic.parseIceServersPayload({
+        'iceServers': [
+          {'urls': 'turn:turn.example.com:3478', 'username': 'u', 'credential': 'p'},
+          {'invalid': true},
+        ],
+      });
+      expect(fromMap.length, 1);
+      expect(fromMap.first['urls'], 'turn:turn.example.com:3478');
+
+      final fromJson = CallLogic.parseIceServersPayload(
+        '{"iceServers":[{"urls":["stun:a:3478","turn:a:3478"]}]}',
+      );
+      expect(fromJson.length, 1);
+      expect(fromJson.first['urls'], ['stun:a:3478', 'turn:a:3478']);
+    });
+
+    test('buildRtcConfiguration configures bundle/mux and merges TURN servers', () {
+      final cfg = CallLogic.buildRtcConfiguration();
+      expect(cfg['bundlePolicy'], 'max-bundle');
+      expect(cfg['rtcpMuxPolicy'], 'require');
+      expect(CallLogic.iceRestartDelay.inSeconds, greaterThanOrEqualTo(5));
+      expect(CallLogic.connectingTimeout.inSeconds, greaterThan(15));
+    });
+
     test('buildRtcConfiguration merges extra TURN servers cleanly', () {
       final base = CallLogic.buildRtcConfiguration();
       expect(

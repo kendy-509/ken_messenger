@@ -1,0 +1,72 @@
+/// Utilitaires purs pour l'affichage WhatsApp des contacts :
+/// - Un contact enregistré s'affiche avec le nom choisi par l'utilisateur.
+/// - Un contact NON enregistré s'affiche toujours avec son NUMÉRO, jamais
+///   avec le nom public du profil.
+String resolveContactDisplayName({
+  String? savedContactName,
+  required String phone,
+}) {
+  final saved = savedContactName?.trim() ?? '';
+  if (saved.isNotEmpty) return saved;
+  final cleanPhone = phone.trim();
+  return cleanPhone.isNotEmpty ? cleanPhone : '';
+}
+
+bool isSavedContactName(String? savedContactName) {
+  return savedContactName != null && savedContactName.trim().isNotEmpty;
+}
+
+/// Indexe les contacts enregistrés par numéro normalisé -> nom enregistré.
+Map<String, String> indexContactNamesByPhone(
+  Iterable<Map<String, dynamic>> contacts,
+) {
+  final map = <String, String>{};
+  for (final c in contacts) {
+    final phone = (c['contact_phone']?.toString() ?? '').trim();
+    final name = (c['contact_name']?.toString() ?? '').trim();
+    if (phone.isNotEmpty && name.isNotEmpty) {
+      map[phone] = name;
+    }
+  }
+  return map;
+}
+
+/// Indexe les contacts enregistrés par profile_id -> nom enregistré.
+Map<String, String> indexContactNamesByProfileId(
+  Iterable<Map<String, dynamic>> contacts,
+) {
+  final map = <String, String>{};
+  for (final c in contacts) {
+    final id = (c['profile_id']?.toString() ?? '').trim();
+    final name = (c['contact_name']?.toString() ?? '').trim();
+    if (id.isNotEmpty && name.isNotEmpty) {
+      map[id] = name;
+    }
+  }
+  return map;
+}
+
+/// Normalise un numéro saisi ou collé avec un indicatif pays sans jamais
+/// dupliquer l'indicatif si l'utilisateur a déjà tapé +509... ou 509...
+String smartContactPhone(String countryCode, String rawInput) {
+  final trimmed = rawInput.trim();
+  final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.isEmpty) return countryCode;
+  final codeDigits = countryCode.replaceAll(RegExp(r'[^0-9]'), '');
+
+  // Si l'utilisateur colle un numéro international complet (+33..., +1..., +509...)
+  if (trimmed.startsWith('+')) {
+    return '+$digits';
+  }
+  // Si les chiffres commencent déjà par l'indicatif sélectionné et ont une longueur complète
+  if (codeDigits.isNotEmpty &&
+      digits.startsWith(codeDigits) &&
+      digits.length >= codeDigits.length + 7) {
+    return '+$digits';
+  }
+  var local = digits;
+  if (local.startsWith('0')) {
+    local = local.substring(1);
+  }
+  return '$countryCode$local';
+}

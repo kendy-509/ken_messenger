@@ -3,6 +3,10 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_service.dart';
+import 'config.dart';
+import 'contact_display.dart';
+
 /// Statut Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 local, 0 demo. Yon statut dire 24 èdtan, apre sa li disparèt.
 class StatusItem {
@@ -91,6 +95,7 @@ List<StatusGroup> groupStatuses(
   Set<String> seenIds,
   String myId, {
   DateTime? now,
+  Map<String, String>? contactNamesByPhone,
 }) {
   final at = now ?? DateTime.now();
   final byOwner = <String, List<StatusItem>>{};
@@ -101,9 +106,20 @@ List<StatusGroup> groupStatuses(
   final groups = byOwner.entries.map((entry) {
     final list = entry.value
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final isMine = entry.key == myId;
+    final phone = list.first.ownerPhone;
+    final ownerName = isMine
+        ? list.first.ownerName
+        : (contactNamesByPhone != null
+            ? resolveContactDisplayName(
+                savedContactName: contactNamesByPhone[phone] ??
+                    contactNamesByPhone[KmConfig.normalizePhone(phone)],
+                phone: phone,
+              )
+            : list.first.ownerName);
     return StatusGroup(
       ownerId: entry.key,
-      ownerName: list.first.ownerName,
+      ownerName: ownerName,
       ownerPhotoUrl: list.first.ownerPhotoUrl,
       items: list,
       hasUnseen: list.any((i) => !seenIds.contains(i.id)),
@@ -148,16 +164,25 @@ class StatusViewer {
 List<StatusViewer> buildViewers(
   List<Map<String, dynamic>> viewRows,
   Map<String, Map<String, dynamic>> profilesById,
-  String ownerId,
-) {
+  String ownerId, {
+  Map<String, String>? contactNamesByPhone,
+}) {
   final viewers = <StatusViewer>[];
   for (final row in viewRows) {
     final viewerId = row['viewer_id'] as String?;
     if (viewerId == null || viewerId == ownerId) continue;
     final profile = profilesById[viewerId];
+    final phone = (profile?['phone'] as String?) ?? '';
+    final name = contactNamesByPhone != null
+        ? resolveContactDisplayName(
+            savedContactName: contactNamesByPhone[phone] ??
+                contactNamesByPhone[KmConfig.normalizePhone(phone)],
+            phone: phone,
+          )
+        : (profile?['display_name'] as String?) ?? '';
     viewers.add(StatusViewer(
       userId: viewerId,
-      name: (profile?['display_name'] as String?) ?? '',
+      name: name,
       photoUrl: profile?['photo_url'] as String?,
       viewedAt: DateTime.parse(row['viewed_at'] as String).toLocal(),
     ));
@@ -171,16 +196,25 @@ List<StatusViewer> buildViewers(
 List<StatusViewer> buildLikers(
   List<Map<String, dynamic>> likeRows,
   Map<String, Map<String, dynamic>> profilesById,
-  String ownerId,
-) {
+  String ownerId, {
+  Map<String, String>? contactNamesByPhone,
+}) {
   final likers = <StatusViewer>[];
   for (final row in likeRows) {
     final userId = row['user_id'] as String?;
     if (userId == null || userId == ownerId) continue;
     final profile = profilesById[userId];
+    final phone = (profile?['phone'] as String?) ?? '';
+    final name = contactNamesByPhone != null
+        ? resolveContactDisplayName(
+            savedContactName: contactNamesByPhone[phone] ??
+                contactNamesByPhone[KmConfig.normalizePhone(phone)],
+            phone: phone,
+          )
+        : (profile?['display_name'] as String?) ?? '';
     likers.add(StatusViewer(
       userId: userId,
-      name: (profile?['display_name'] as String?) ?? '',
+      name: name,
       photoUrl: profile?['photo_url'] as String?,
       viewedAt: DateTime.parse(row['created_at'] as String).toLocal(),
     ));
@@ -228,7 +262,12 @@ class StatusService {
 
     void emitCurrent() {
       if (closed || _cachedItems == null) return;
-      controller.add(groupStatuses(_cachedItems!, _cachedSeenIds, uid));
+      controller.add(groupStatuses(
+        _cachedItems!,
+        _cachedSeenIds,
+        uid,
+        contactNamesByPhone: AuthService.instance.contactNamesNotifier.value,
+      ));
     }
 
     controller = StreamController<List<StatusGroup>>(
@@ -237,6 +276,8 @@ class StatusService {
           emitCurrent();
         }
         _seenUpdatedCallbacks.add(emitCurrent);
+        AuthService.instance.contactNamesNotifier.addListener(emitCurrent);
+        unawaited(AuthService.instance.loadContactNamesByPhone());
 
         statusSub = _client
             .from('statuses')
@@ -291,6 +332,7 @@ class StatusService {
       onCancel: () {
         closed = true;
         _seenUpdatedCallbacks.remove(emitCurrent);
+        AuthService.instance.contactNamesNotifier.removeListener(emitCurrent);
         unawaited(statusSub?.cancel() ?? Future<void>.value());
         final ch = viewsChannel;
         if (ch != null) unawaited(_client.removeChannel(ch));
@@ -455,7 +497,7 @@ class StatusService {
             try {
               final profiles = await _client
                   .from('profiles')
-                  .select('id, display_name, photo_url')
+                  .select('id, phone, photo_url')
                   .inFilter('id', ids);
               profilesById = {
                 for (final p in profiles)
@@ -465,10 +507,12 @@ class StatusService {
               // Non yo pa bloke lis la.
             }
           }
+          final namesMap = await AuthService.instance.loadContactNamesByPhone();
           return buildViewers(
             rows.map(Map<String, dynamic>.from).toList(),
             profilesById,
             item.ownerId,
+            contactNamesByPhone: namesMap,
           );
         });
   }
@@ -491,7 +535,7 @@ class StatusService {
             try {
               final profiles = await _client
                   .from('profiles')
-                  .select('id, display_name, photo_url')
+                  .select('id, phone, photo_url')
                   .inFilter('id', ids);
               profilesById = {
                 for (final p in profiles)
@@ -501,10 +545,12 @@ class StatusService {
               // Non yo pa bloke lis la.
             }
           }
+          final namesMap = await AuthService.instance.loadContactNamesByPhone();
           return buildLikers(
             rows.map(Map<String, dynamic>.from).toList(),
             profilesById,
             item.ownerId,
+            contactNamesByPhone: namesMap,
           );
         });
   }
@@ -559,7 +605,43 @@ class StatusService {
         .select()
         .eq('status_id', statusId)
         .order('created_at');
-    return rows.map(Map<String, dynamic>.from).toList();
+    final replies = rows.map(Map<String, dynamic>.from).toList();
+    if (replies.isEmpty) return replies;
+    final senderIds = replies
+        .map((r) => r['sender_id']?.toString())
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    final phoneById = <String, String>{};
+    if (senderIds.isNotEmpty) {
+      try {
+        final profiles = await _client
+            .from('profiles')
+            .select('id, phone')
+            .inFilter('id', senderIds);
+        for (final p in profiles) {
+          final id = p['id']?.toString() ?? '';
+          final phone = p['phone']?.toString() ?? '';
+          if (id.isNotEmpty && phone.isNotEmpty) {
+            phoneById[id] = phone;
+          }
+        }
+      } catch (_) {}
+    }
+    final namesMap = await AuthService.instance.loadContactNamesByPhone();
+    for (final reply in replies) {
+      final senderId = reply['sender_id']?.toString() ?? '';
+      final phone = phoneById[senderId] ?? '';
+      if (phone.isNotEmpty) {
+        reply['sender_name'] = resolveContactDisplayName(
+          savedContactName: namesMap[phone] ??
+              namesMap[KmConfig.normalizePhone(phone)],
+          phone: phone,
+        );
+      }
+    }
+    return replies;
   }
 
   /// Moun mwen maske yo: yo pa wè statut mwen.

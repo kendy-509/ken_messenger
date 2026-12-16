@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config.dart';
+import 'contact_display.dart';
 
 /// Sèvis otantifikasyon reyèl Supabase: nimewo + modpas.
 /// Okenn OTP, okenn demo, okenn done lokal: tout pase pa sèvè a.
@@ -14,6 +17,125 @@ class AuthService {
 
   User? get currentUser => _client.auth.currentUser;
   Stream<AuthState> get authChanges => _client.auth.onAuthStateChange;
+
+  /// Notifier réactif des noms de contacts enregistrés (numéro normalisé -> nom).
+  final ValueNotifier<Map<String, String>> contactNamesNotifier =
+      ValueNotifier<Map<String, String>>(const {});
+
+  String? _tryUserId() {
+    try {
+      return _client.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _cachedProfileUserId;
+  Map<String, dynamic>? _cachedProfile;
+  String? _cachedContactsUserId;
+  bool _contactsLoaded = false;
+  List<Map<String, dynamic>>? _cachedContacts;
+  final Map<String, String> _cachedNamesByPhone = {};
+  final Map<String, String> _cachedNamesByProfileId = {};
+
+  void _updateContactNameIndexes(
+    String uid,
+    List<Map<String, dynamic>> contacts,
+  ) {
+    _cachedContactsUserId = uid;
+    _contactsLoaded = true;
+    _cachedContacts = contacts;
+    _cachedNamesByPhone
+      ..clear()
+      ..addAll(indexContactNamesByPhone(contacts));
+    _cachedNamesByProfileId
+      ..clear()
+      ..addAll(indexContactNamesByProfileId(contacts));
+    contactNamesNotifier.value = Map<String, String>.unmodifiable(
+      _cachedNamesByPhone,
+    );
+  }
+
+  String? savedContactNameFor({
+    required String phone,
+    String? profileId,
+  }) {
+    final uid = _tryUserId();
+    if (uid == null || _cachedContactsUserId != uid) return null;
+    final cleanPhone = phone.trim();
+    final byPhone =
+        cleanPhone.isEmpty ? null : _cachedNamesByPhone[cleanPhone];
+    if (byPhone != null && byPhone.isNotEmpty) return byPhone;
+    if (cleanPhone.isNotEmpty) {
+      final norm = KmConfig.normalizePhone(cleanPhone);
+      final byNorm = _cachedNamesByPhone[norm];
+      if (byNorm != null && byNorm.isNotEmpty) return byNorm;
+    }
+    final id = profileId?.trim() ?? '';
+    if (id.isNotEmpty) {
+      final byId = _cachedNamesByProfileId[id];
+      if (byId != null && byId.isNotEmpty) return byId;
+    }
+    return null;
+  }
+
+  /// Résout le nom à afficher depuis le cache des contacts enregistrés :
+  /// - Contact enregistré : son nom enregistré.
+  /// - Non enregistré : toujours son numéro (jamais son display_name public).
+  String resolveCachedDisplayName({
+    required String phone,
+    String? profileId,
+  }) {
+    return resolveContactDisplayName(
+      savedContactName: savedContactNameFor(phone: phone, profileId: profileId),
+      phone: phone,
+    );
+  }
+
+  /// Résout le nom d'affichage depuis la base (charge `contacts` si le cache
+  /// n'est pas encore prêt). Retourne toujours le numéro pour un non-enregistré.
+  Future<String> resolveContactNameAsync({
+    required String phone,
+    String? profileId,
+  }) async {
+    final uid = _tryUserId();
+    if (uid == null) return resolveContactDisplayName(phone: phone);
+    if (_cachedContactsUserId != uid || !_contactsLoaded) {
+      await loadContactNamesByPhone();
+    }
+    return resolveCachedDisplayName(phone: phone, profileId: profileId);
+  }
+
+  /// Charge la table `contacts` (numéro normalisé -> nom enregistré) depuis Supabase.
+  Future<Map<String, String>> loadContactNamesByPhone() async {
+    User? user;
+    try {
+      user = currentUser;
+    } catch (_) {
+      return const {};
+    }
+    if (user == null) return const {};
+    try {
+      final rows = await _client
+          .from('contacts')
+          .select('contact_name, contact_phone')
+          .eq('owner_id', user.id);
+      final map = indexContactNamesByPhone(
+        rows.map((e) => Map<String, dynamic>.from(e as Map)),
+      );
+      _cachedContactsUserId = user.id;
+      _contactsLoaded = true;
+      _cachedNamesByPhone
+        ..clear()
+        ..addAll(map);
+      contactNamesNotifier.value = Map<String, String>.unmodifiable(map);
+      return map;
+    } catch (_) {
+      return _cachedContactsUserId == user.id
+          ? Map<String, String>.unmodifiable(_cachedNamesByPhone)
+          : const {};
+    }
+  }
 
   Future<void> signIn({required String phone, required String password}) async {
     await _client.auth.signInWithPassword(
@@ -49,16 +171,13 @@ class AuthService {
     _cachedProfileUserId = null;
     _cachedProfile = null;
     _cachedContactsUserId = null;
+    _contactsLoaded = false;
     _cachedContacts = null;
+    _cachedNamesByPhone.clear();
+    _cachedNamesByProfileId.clear();
+    contactNamesNotifier.value = const {};
     await _client.auth.signOut();
   }
-
-  /// Dènye pwofil sèvè a voye a, kenbe an memwa pa itilizatè pou foto a pa flache
-  /// lè moun lan chanje paj. Sèvè a rete sous verite a.
-  String? _cachedProfileUserId;
-  Map<String, dynamic>? _cachedProfile;
-  String? _cachedContactsUserId;
-  List<Map<String, dynamic>>? _cachedContacts;
 
   /// Pwofil an tan reyèl depi sèvè a (realtime, san reta).
   /// Kach la parèt anvan, apre kouran sèvè a mete l ajou.
@@ -173,8 +292,7 @@ class AuthService {
         .asyncMap((rows) async {
           final contacts = rows.map(Map<String, dynamic>.from).toList();
           if (contacts.isEmpty) {
-            _cachedContactsUserId = uid;
-            _cachedContacts = const [];
+            _updateContactNameIndexes(uid, const []);
             return contacts;
           }
           try {
@@ -182,7 +300,7 @@ class AuthService {
                 contacts.map((c) => c['contact_phone'] as String).toList();
             final profiles = await _client
                 .from('profiles')
-                .select()
+                .select('id, phone, photo_url')
                 .inFilter('phone', phones);
             final byPhone = {
               for (final p in profiles) p['phone'] as String: p,
@@ -192,32 +310,62 @@ class AuthService {
               if (p != null) {
                 c['profile_id'] = p['id'];
                 c['photo_url'] = p['photo_url'];
-                c['profile_name'] = p['display_name'];
               }
             }
           } catch (_) {
             // Foto a pa bloke lis la.
           }
-          _cachedContactsUserId = uid;
-          _cachedContacts = contacts;
+          _updateContactNameIndexes(uid, contacts);
           return contacts;
         });
   }
 
-  /// Sove yon kontak sou sèvè a (non + nimewo konplè).
+  /// Sove yon kontak sou sèvè a (non + nimewo konplè), san doublon.
   Future<void> saveContact({
     required String name,
     required String phone,
   }) async {
     final user = currentUser;
     if (user == null) throw const AuthException('Non connecté.');
+    final cleanName = name.trim();
+    final normalizedPhone = KmConfig.normalizePhone(phone);
     await _client.from('contacts').upsert(
       {
         'owner_id': user.id,
-        'contact_name': name.trim(),
-        'contact_phone': KmConfig.normalizePhone(phone),
+        'contact_name': cleanName,
+        'contact_phone': normalizedPhone,
       },
       onConflict: 'owner_id,contact_phone',
+    );
+    // Met à jour immédiatement les index en mémoire pour répercussion instantanée.
+    _cachedContactsUserId = user.id;
+    _contactsLoaded = true;
+    _cachedNamesByPhone[normalizedPhone] = cleanName;
+    if (_cachedContacts != null) {
+      final updated = List<Map<String, dynamic>>.from(_cachedContacts!);
+      final idx = updated.indexWhere(
+        (c) => c['contact_phone']?.toString() == normalizedPhone,
+      );
+      if (idx >= 0) {
+        updated[idx] = {...updated[idx], 'contact_name': cleanName};
+        final pid = updated[idx]['profile_id']?.toString();
+        if (pid != null && pid.isNotEmpty) {
+          _cachedNamesByProfileId[pid] = cleanName;
+        }
+      } else {
+        updated.add({
+          'owner_id': user.id,
+          'contact_name': cleanName,
+          'contact_phone': normalizedPhone,
+        });
+      }
+      updated.sort((a, b) => ((a['contact_name'] as String?) ?? '')
+          .toLowerCase()
+          .compareTo(((b['contact_name'] as String?) ?? '').toLowerCase()));
+      _cachedContacts = updated;
+    }
+    contactNamesNotifier.value = Map<String, String>.unmodifiable(
+      _cachedNamesByPhone,
     );
   }
 
@@ -234,9 +382,9 @@ class AuthService {
     for (final pattern in patterns) {
       final rows = await _client
           .from('profiles')
-          .select()
+          .select('id, phone, photo_url')
           .ilike('phone', pattern)
-          .order('display_name')
+          .order('phone')
           .limit(20);
       for (final row in rows) {
         final profile = Map<String, dynamic>.from(row);
@@ -246,8 +394,8 @@ class AuthService {
     final myPhone = settings['phone'] as String?;
     found.remove(myPhone);
     final list = found.values.toList()
-      ..sort((a, b) => ((a['display_name'] as String?) ?? '')
-          .compareTo((b['display_name'] as String?) ?? ''));
+      ..sort((a, b) => ((a['phone'] as String?) ?? '')
+          .compareTo((b['phone'] as String?) ?? ''));
     return list;
   }
 

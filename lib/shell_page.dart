@@ -138,9 +138,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                             children: [
                               _SheetOption(
                                 dark: dark,
-                                icon: Icons.chat_bubble_outline_rounded,
-                                title: t('newChat'),
-                                subtitle: t('newChatSub'),
+                                icon: Icons.contacts_outlined,
+                                title: t('contacts'),
+                                subtitle: t('contactsSub'),
                                 onTap: () {
                                   Navigator.of(context).pop();
                                   Navigator.of(context).push(

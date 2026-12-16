@@ -17,6 +17,8 @@ void main() {
     // New Chat: kat sou fon flou + Cancel
     await tester.tap(find.text('+  New Chat'));
     await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.contacts_outlined), findsOneWidget);
+    expect(find.text('Contacts'), findsOneWidget);
     expect(find.text('New Contact'), findsOneWidget);
     expect(find.text('Composer un numéro'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);

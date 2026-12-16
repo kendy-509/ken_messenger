@@ -13,7 +13,7 @@ import 'call_tone_player.dart';
 
 /// Service temps réel des appels vocaux et vidéo Ken Messenger.
 /// Signalisation double voie : Supabase Realtime (Postgres + Broadcast rapide)
-/// + réconciliation active anti-perte + WebRTC Unified Plan.
+/// + réconciliation active anti-perte + ICE Restart automatique + WebRTC Unified Plan.
 class CallService {
   CallService._();
   static final CallService instance = CallService._();
@@ -33,6 +33,8 @@ class CallService {
   RealtimeChannel? _callUpdateChannel;
   RealtimeChannel? _iceChannel;
   RealtimeChannel? _signalChannel;
+  String? _signalChannelCallId;
+  int? _signalChannelSeq;
   String? _listeningUserId;
 
   RTCPeerConnection? _peerConnection;
@@ -48,10 +50,15 @@ class CallService {
   bool _busyAnswering = false;
   bool _callPageOpen = false;
   bool _remoteDescriptionSet = false;
+  bool _iceRestartTried = false;
+  bool _iceRestartInFlight = false;
+  String? _lastRemoteOfferSdp;
+  String? _lastRemoteAnswerSdp;
   int _sessionSeq = 0;
   DateTime? _connectedAt;
 
   Timer? _ringTimeoutTimer;
+  Timer? _iceRestartTimer;
   Timer? _connectingTimer;
   Timer? _pollTimer;
   Timer? _durationTimer;
@@ -108,10 +115,10 @@ class CallService {
     _incomingChannel = channel;
     unawaited(_subscribeAndWait(channel));
 
-    // Préchauffe le profil + éventuels identifiants TURN éphémères en tâche de fond.
+    // Préchauffe profil, contacts et éventuels identifiants TURN éphémères.
     unawaited(_loadMyProfile(user));
+    unawaited(AuthService.instance.loadContactNamesByPhone());
     unawaited(_refreshTurnCredentialsIfNeeded());
-    // Vérifie s'il existe déjà un appel en train de sonner (ex. reprise app).
     unawaited(_checkPendingIncomingCalls(user.id));
   }
 
@@ -204,17 +211,27 @@ class CallService {
     _activeCallId = callId;
     _activeCallRow = row;
     _remoteDescriptionSet = false;
+    _iceRestartTried = false;
+    _iceRestartInFlight = false;
+    final initialOffer = CallLogic.asStringMap(row['offer']);
+    _lastRemoteOfferSdp = initialOffer?['sdp']?.toString();
+    _lastRemoteAnswerSdp = null;
     _pendingLocalIce.clear();
     _pendingRemoteIce.clear();
     _seenIceKeys.clear();
 
     final type =
         row['call_type'] == 'video' ? CallType.video : CallType.audio;
-    final callerName = row['caller_name']?.toString() ?? '';
+    final callerId = row['caller_id']?.toString() ?? '';
     final callerPhone = row['caller_phone']?.toString() ?? '';
+    // Jamais row['caller_name'] si non enregistré : nom enregistré ou numéro uniquement.
+    final resolvedCallerName = AuthService.instance.resolveCachedDisplayName(
+      phone: callerPhone,
+      profileId: callerId,
+    );
     final peer = CallPeerInfo(
-      id: row['caller_id']?.toString() ?? '',
-      name: callerName.isEmpty ? callerPhone : callerName,
+      id: callerId,
+      name: resolvedCallerName.isEmpty ? callerPhone : resolvedCallerName,
       phone: callerPhone,
       photoUrl: row['caller_photo_url']?.toString(),
     );
@@ -228,14 +245,40 @@ class CallService {
       speakerOn: type == CallType.video,
     );
 
+    unawaited(_refreshIncomingCallerName(seq, callerId, callerPhone, peer));
     unawaited(_refreshTurnCredentialsIfNeeded());
-    await _subscribeToCallUpdates(callId, seq);
-    await _subscribeToSignalChannel(callId, user.id, seq);
+    await Future.wait([
+      _subscribeToCallUpdates(callId, seq),
+      _subscribeToSignalChannel(callId, user.id, seq),
+    ]);
     if (seq != _sessionSeq) return;
 
     unawaited(_tones.startRingtone());
     _startSafetyRingTimeout(seq);
     _openCallPage();
+  }
+
+  Future<void> _refreshIncomingCallerName(
+    int seq,
+    String callerId,
+    String callerPhone,
+    CallPeerInfo peer,
+  ) async {
+    final resolved = await AuthService.instance.resolveContactNameAsync(
+      phone: callerPhone,
+      profileId: callerId,
+    );
+    if (seq != _sessionSeq) return;
+    if (resolved.isNotEmpty && resolved != state.value.peer?.name) {
+      state.value = state.value.copyWith(
+        peer: CallPeerInfo(
+          id: peer.id,
+          name: resolved,
+          phone: peer.phone,
+          photoUrl: peer.photoUrl,
+        ),
+      );
+    }
   }
 
   /// Lance un appel vocal ou vidéo vers un contact ou un numéro trouvé.
@@ -255,7 +298,6 @@ class CallService {
     _busyStarting = true;
     try {
       var targetId = calleeId;
-      var targetName = displayName?.trim() ?? '';
       var targetPhone = phone.trim();
       var targetPhoto = photoUrl;
 
@@ -267,9 +309,6 @@ class CallService {
           return;
         }
         targetId = profile['id']?.toString();
-        if (targetName.isEmpty) {
-          targetName = profile['display_name']?.toString() ?? '';
-        }
         targetPhone = profile['phone']?.toString() ?? targetPhone;
         targetPhoto ??= profile['photo_url']?.toString();
       }
@@ -290,8 +329,18 @@ class CallService {
       );
       if (!granted || !context.mounted) return;
 
+      // Nom affiché strictement selon les contacts enregistrés (sinon numéro uniquement).
+      final targetName = await AuthService.instance.resolveContactNameAsync(
+        phone: targetPhone,
+        profileId: targetId,
+      );
+
       final seq = ++_sessionSeq;
       _remoteDescriptionSet = false;
+      _iceRestartTried = false;
+      _iceRestartInFlight = false;
+      _lastRemoteOfferSdp = null;
+      _lastRemoteAnswerSdp = null;
       _pendingLocalIce.clear();
       _pendingRemoteIce.clear();
       _seenIceKeys.clear();
@@ -313,7 +362,6 @@ class CallService {
 
       _openCallPage();
 
-      // Vérifie côté serveur si le destinataire est déjà en appel (en parallèle avec TURN/profil).
       final busyFuture = _checkUserBusy(targetId);
       final rtcConfigFuture = _loadRtcConfig();
       final profileFuture = _loadMyProfile(user);
@@ -392,7 +440,6 @@ class CallService {
         phase: CallPhase.ringingOutgoing,
       );
 
-      // Abonnements attendus + voie Broadcast rapide avant de démarrer l'écoute de réponse.
       await Future.wait([
         _subscribeToCallUpdates(callId, seq),
         _subscribeToIceCandidates(callId, user.id, seq),
@@ -431,7 +478,6 @@ class CallService {
     final isVideo = state.value.callType == CallType.video;
 
     try {
-      // Coupe sonnerie/vibration et libère l'AudioFocus avant WebRTC.
       await _tones.stop();
       _ringTimeoutTimer?.cancel();
       _ringTimeoutTimer = null;
@@ -445,10 +491,9 @@ class CallService {
       if (seq != _sessionSeq) return;
 
       state.value = state.value.copyWith(phase: CallPhase.connecting);
-      _startConnectingTimeout(seq, callId, user.id);
 
-      // Prépare les abonnements ICE + Broadcast AVANT de publier 'accepted'.
       final rtcConfigFuture = _loadRtcConfig();
+      // Conserve _signalChannel déjà abonné pour (callId, seq) : aucune coupure Broadcast.
       await Future.wait([
         _subscribeToIceCandidates(callId, user.id, seq),
         _subscribeToSignalChannel(callId, user.id, seq),
@@ -475,11 +520,14 @@ class CallService {
         return;
       }
 
+      _lastRemoteOfferSdp = offerSdp;
       await pc.setRemoteDescription(
         RTCSessionDescription(offerSdp, offerType),
       );
       _remoteDescriptionSet = true;
       await _drainPendingRemoteIce();
+      // Récupère sans attendre les candidats ICE déjà envoyés par l'appelant.
+      unawaited(_fetchExistingRemoteIce(callId, user.id, seq));
 
       if (seq != _sessionSeq) return;
       final answer = await pc.createAnswer();
@@ -489,7 +537,6 @@ class CallService {
       final nowIso = DateTime.now().toUtc().toIso8601String();
       final answerPayload = {'sdp': answer.sdp, 'type': answer.type};
 
-      // Envoi immédiat via Broadcast (<30 ms) + persistance SQL atomique si toujours 'ringing'.
       unawaited(_broadcastSignal('call-answer', {
         'sender_id': user.id,
         'answer': answerPayload,
@@ -511,8 +558,24 @@ class CallService {
       if (updatedRows.isEmpty) {
         await _reconcileActiveCall(callId, user.id, seq);
         if (seq != _sessionSeq) return;
+        final currentStatus = _activeCallRow?['status']?.toString();
+        if (currentStatus != 'accepted') {
+          await _finishLocally(
+            seq,
+            reason: CallLogic.endReasonFromStatus(
+              currentStatus,
+              wasConnected: false,
+              isIncoming: true,
+            ),
+          );
+          return;
+        }
+      } else {
+        _activeCallRow = CallLogic.asStringMap(updatedRows.first) ?? row;
       }
 
+      // Démarre le chrono de négociation ICE une fois l'échange SDP publié.
+      _startConnectingTimeout(seq, callId, user.id);
       _startActiveCallPolling(seq, callId, user.id);
       await _fetchExistingRemoteIce(callId, user.id, seq);
       await _flushLocalIceCandidates(callId, user.id);
@@ -642,34 +705,25 @@ class CallService {
 
   /// Récupère des credentials TURN éphémères depuis l'Edge Function `turn-credentials`
   /// si déployée sur Supabase (aucun secret TURN stocké dans l'APK).
-  /// Repli transparent sur STUN en cas d'absence ou de délai > 1,2 s.
+  /// Ne met pas en cache un échec/liste vide pour permettre une reprise au prochain appel.
   Future<void> _refreshTurnCredentialsIfNeeded() async {
     final expiresAt = _turnCacheExpiresAt;
-    if (expiresAt != null && DateTime.now().isBefore(expiresAt)) {
+    if (expiresAt != null &&
+        _cachedTurnServers.isNotEmpty &&
+        DateTime.now().isBefore(expiresAt)) {
       return;
     }
     try {
       final res = await _client.functions
           .invoke('turn-credentials')
-          .timeout(const Duration(milliseconds: 1200));
-      final body = CallLogic.asStringMap(res.data);
-      final rawList = body?['iceServers'];
-      if (rawList is List) {
-        final parsed = <Map<String, dynamic>>[];
-        for (final item in rawList) {
-          final map = CallLogic.asStringMap(item);
-          if (map != null && map.containsKey('urls')) {
-            parsed.add(map);
-          }
-        }
-        if (parsed.isNotEmpty) {
-          _cachedTurnServers = parsed;
-        }
+          .timeout(const Duration(milliseconds: 3000));
+      final parsed = CallLogic.parseIceServersPayload(res.data);
+      if (parsed.isNotEmpty) {
+        _cachedTurnServers = parsed;
+        _turnCacheExpiresAt = DateTime.now().add(const Duration(minutes: 10));
       }
-      _turnCacheExpiresAt = DateTime.now().add(const Duration(minutes: 10));
     } catch (_) {
-      // Cache court sur échec pour ne pas retarder les appels suivants.
-      _turnCacheExpiresAt = DateTime.now().add(const Duration(minutes: 2));
+      // Repli transparent sur STUN sans bloquer la prochaine tentative TURN.
     }
   }
 
@@ -707,7 +761,7 @@ class CallService {
               'height': {'ideal': 1280},
             }
           : false,
-    });
+    }).timeout(const Duration(seconds: 10));
     if (seq != _sessionSeq) {
       await _disposeStream(stream);
       return;
@@ -769,9 +823,14 @@ class CallService {
       if (seq != _sessionSeq) return;
       if (iceState == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           iceState == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _disconnectGraceTimer?.cancel();
+        _disconnectGraceTimer = null;
         _onWebRtcConnected(seq);
+      } else if (iceState ==
+          RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
+        _scheduleDisconnectGrace(seq);
       } else if (iceState == RTCIceConnectionState.RTCIceConnectionStateFailed) {
-        _onWebRtcFailed(seq);
+        _handleIceFailureOrRestart(seq);
       }
     };
   }
@@ -783,15 +842,127 @@ class CallService {
       _onWebRtcConnected(seq);
     } else if (connState ==
         RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-      _disconnectGraceTimer?.cancel();
-      _disconnectGraceTimer = Timer(CallLogic.reconnectGrace, () {
-        if (seq == _sessionSeq && state.value.phase == CallPhase.connected) {
-          _onWebRtcFailed(seq);
-        }
-      });
+      _scheduleDisconnectGrace(seq);
     } else if (connState == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-      _onWebRtcFailed(seq);
+      _handleIceFailureOrRestart(seq);
     }
+  }
+
+  void _scheduleDisconnectGrace(int seq) {
+    _disconnectGraceTimer?.cancel();
+    _disconnectGraceTimer = Timer(CallLogic.reconnectGrace, () {
+      if (seq == _sessionSeq && state.value.phase == CallPhase.connected) {
+        _onWebRtcFailed(seq);
+      }
+    });
+  }
+
+  void _handleIceFailureOrRestart(int seq) {
+    if (seq != _sessionSeq || state.value.phase == CallPhase.ended) return;
+    if (!state.value.isIncoming &&
+        !_iceRestartTried &&
+        state.value.phase == CallPhase.connecting) {
+      unawaited(_triggerIceRestart(seq));
+      return;
+    }
+    if (state.value.phase == CallPhase.connected && !_iceRestartTried) {
+      // Laisse le délai de grâce ou tente un restart ICE si appelant.
+      if (!state.value.isIncoming) {
+        unawaited(_triggerIceRestart(seq));
+        return;
+      }
+    }
+    _onWebRtcFailed(seq);
+  }
+
+  Future<void> _triggerIceRestart(int seq) async {
+    if (seq != _sessionSeq || _iceRestartTried || _iceRestartInFlight) return;
+    final pc = _peerConnection;
+    final callId = _activeCallId;
+    final user = AuthService.instance.currentUser;
+    if (pc == null || callId == null || user == null) return;
+    if (state.value.phase == CallPhase.connected ||
+        state.value.phase == CallPhase.ended ||
+        state.value.phase == CallPhase.idle) {
+      return;
+    }
+
+    _iceRestartTried = true;
+    _iceRestartInFlight = true;
+    try {
+      final isVideo = state.value.callType == CallType.video;
+      final reoffer = await pc.createOffer({
+        'iceRestart': true,
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': isVideo,
+      });
+      if (seq != _sessionSeq) return;
+      await pc.setLocalDescription(reoffer);
+      if (seq != _sessionSeq) return;
+
+      final offerPayload = {'sdp': reoffer.sdp, 'type': reoffer.type};
+      unawaited(_broadcastSignal('call-reoffer', {
+        'sender_id': user.id,
+        'offer': offerPayload,
+      }));
+      await _client
+          .from('calls')
+          .update({'offer': offerPayload})
+          .eq('id', callId);
+      if (seq == _sessionSeq) {
+        await _flushLocalIceCandidates(callId, user.id);
+      }
+    } catch (_) {
+      // Si l'ICE restart échoue, le timeout connexion gère proprement la fin.
+    } finally {
+      _iceRestartInFlight = false;
+    }
+  }
+
+  Future<void> _handleIncomingReoffer(
+    int seq,
+    Map<String, dynamic> offerMap,
+  ) async {
+    if (seq != _sessionSeq || !state.value.isIncoming) return;
+    final pc = _peerConnection;
+    final callId = _activeCallId;
+    final user = AuthService.instance.currentUser;
+    final sdp = offerMap['sdp']?.toString();
+    final type = offerMap['type']?.toString();
+    if (pc == null ||
+        callId == null ||
+        user == null ||
+        sdp == null ||
+        type == null ||
+        sdp == _lastRemoteOfferSdp) {
+      return;
+    }
+
+    _lastRemoteOfferSdp = sdp;
+    try {
+      await pc.setRemoteDescription(RTCSessionDescription(sdp, type));
+      _remoteDescriptionSet = true;
+      await _drainPendingRemoteIce();
+      final answer = await pc.createAnswer();
+      if (seq != _sessionSeq) return;
+      await pc.setLocalDescription(answer);
+      if (seq != _sessionSeq) return;
+
+      final answerPayload = {'sdp': answer.sdp, 'type': answer.type};
+      unawaited(_broadcastSignal('call-answer', {
+        'sender_id': user.id,
+        'answer': answerPayload,
+        'renegotiate': true,
+      }));
+      await _client
+          .from('calls')
+          .update({'answer': answerPayload})
+          .eq('id', callId);
+      if (seq == _sessionSeq) {
+        await _fetchExistingRemoteIce(callId, user.id, seq);
+        await _flushLocalIceCandidates(callId, user.id);
+      }
+    } catch (_) {}
   }
 
   void _onWebRtcConnected(int seq) {
@@ -803,6 +974,8 @@ class CallService {
     unawaited(_tones.stop());
     _ringTimeoutTimer?.cancel();
     _ringTimeoutTimer = null;
+    _iceRestartTimer?.cancel();
+    _iceRestartTimer = null;
     _connectingTimer?.cancel();
     _connectingTimer = null;
     _pollTimer?.cancel();
@@ -814,11 +987,17 @@ class CallService {
       duration: Duration.zero,
     );
 
-    // Réapplique le routage audio souhaité une fois le mode VoIP actif.
+    // Réapplique le routage audio immédiatement et après stabilisation Android.
     unawaited(() async {
       try {
         await Helper.setSpeakerphoneOn(state.value.speakerOn);
       } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (seq == _sessionSeq && state.value.phase == CallPhase.connected) {
+        try {
+          await Helper.setSpeakerphoneOn(state.value.speakerOn);
+        } catch (_) {}
+      }
     }());
 
     _durationTimer?.cancel();
@@ -874,8 +1053,17 @@ class CallService {
     String myId,
     int seq,
   ) async {
+    // Évite de fermer/recréer un canal Broadcast déjà vivant sur la même session.
+    if (_signalChannel != null &&
+        _signalChannelCallId == callId &&
+        _signalChannelSeq == seq) {
+      return;
+    }
+
     final prev = _signalChannel;
     _signalChannel = null;
+    _signalChannelCallId = null;
+    _signalChannelSeq = null;
     if (prev != null) {
       try {
         await _client.removeChannel(prev);
@@ -900,6 +1088,18 @@ class CallService {
           'answer': answerMap,
           if (data['answered_at'] != null) 'answered_at': data['answered_at'],
         }));
+      },
+    );
+    channel.onBroadcast(
+      event: 'call-reoffer',
+      callback: (raw) {
+        if (seq != _sessionSeq) return;
+        final data = CallLogic.asStringMap(raw['payload']) ??
+            CallLogic.asStringMap(raw);
+        if (data == null || data['sender_id'] == myId) return;
+        final offerMap = CallLogic.asStringMap(data['offer']);
+        if (offerMap == null) return;
+        unawaited(_handleIncomingReoffer(seq, offerMap));
       },
     );
     channel.onBroadcast(
@@ -930,6 +1130,8 @@ class CallService {
       },
     );
     _signalChannel = channel;
+    _signalChannelCallId = callId;
+    _signalChannelSeq = seq;
     await _subscribeAndWait(channel);
   }
 
@@ -983,14 +1185,23 @@ class CallService {
     final myId = AuthService.instance.currentUser?.id;
     final callId = row['id']?.toString() ?? _activeCallId;
 
+    if (status == 'accepted' && state.value.isIncoming) {
+      final offerMap = CallLogic.asStringMap(row['offer']);
+      if (offerMap != null) {
+        await _handleIncomingReoffer(seq, offerMap);
+      }
+      return;
+    }
+
     if (status == 'accepted' && !state.value.isIncoming) {
       await _tones.stop();
       _ringTimeoutTimer?.cancel();
       _ringTimeoutTimer = null;
       if (seq != _sessionSeq) return;
 
-      if (callId != null && myId != null) {
+      if (callId != null && myId != null && _connectingTimer == null) {
         _startConnectingTimeout(seq, callId, myId);
+        _scheduleIceRestart(seq);
       }
 
       final answerMap = CallLogic.asStringMap(row['answer']);
@@ -998,8 +1209,12 @@ class CallService {
       final type = answerMap?['type']?.toString();
       final pc = _peerConnection;
 
-      if (sdp != null && type != null && pc != null && !_remoteDescriptionSet) {
+      if (sdp != null &&
+          type != null &&
+          pc != null &&
+          sdp != _lastRemoteAnswerSdp) {
         try {
+          _lastRemoteAnswerSdp = sdp;
           if (state.value.phase != CallPhase.connected) {
             state.value = state.value.copyWith(phase: CallPhase.connecting);
           }
@@ -1114,8 +1329,7 @@ class CallService {
       final row = CallLogic.asStringMap(rows.first);
       if (row == null) return;
       final status = row['status']?.toString();
-      if (CallLogic.isTerminalStatus(status) ||
-          (status == 'accepted' && !state.value.isIncoming)) {
+      if (CallLogic.isTerminalStatus(status) || status == 'accepted') {
         await _onRemoteCallUpdated(seq, row);
       }
       if (seq == _sessionSeq && _remoteDescriptionSet) {
@@ -1230,6 +1444,18 @@ class CallService {
     });
   }
 
+  void _scheduleIceRestart(int seq) {
+    _iceRestartTimer?.cancel();
+    _iceRestartTimer = Timer(CallLogic.iceRestartDelay, () {
+      if (seq != _sessionSeq) return;
+      if (state.value.phase == CallPhase.connecting &&
+          !state.value.isIncoming &&
+          !_iceRestartTried) {
+        unawaited(_triggerIceRestart(seq));
+      }
+    });
+  }
+
   void _startConnectingTimeout(int seq, String callId, String myId) {
     _connectingTimer?.cancel();
     _connectingTimer = Timer(CallLogic.connectingTimeout, () {
@@ -1292,6 +1518,8 @@ class CallService {
     await _tones.stop();
     _ringTimeoutTimer?.cancel();
     _ringTimeoutTimer = null;
+    _iceRestartTimer?.cancel();
+    _iceRestartTimer = null;
     _connectingTimer?.cancel();
     _connectingTimer = null;
     _pollTimer?.cancel();
@@ -1308,6 +1536,10 @@ class CallService {
     _activeCallRow = null;
     _connectedAt = null;
     _remoteDescriptionSet = false;
+    _iceRestartTried = false;
+    _iceRestartInFlight = false;
+    _lastRemoteOfferSdp = null;
+    _lastRemoteAnswerSdp = null;
     _pendingLocalIce.clear();
     _pendingRemoteIce.clear();
     _seenIceKeys.clear();
@@ -1324,6 +1556,8 @@ class CallService {
     }
     final sigCh = _signalChannel;
     _signalChannel = null;
+    _signalChannelCallId = null;
+    _signalChannelSeq = null;
     if (sigCh != null) {
       unawaited(_client.removeChannel(sigCh).catchError((_) => ''));
     }

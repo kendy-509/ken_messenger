@@ -7,6 +7,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
 import 'chat_page.dart';
+import 'contact_display.dart';
 import 'country_picker.dart';
 
 /// New Chat + New Contact: lis zanmi pwofesyonèl, rechèch, konpoze nimewo.
@@ -40,7 +41,6 @@ Future<void> openChat(
   _openingChat = true;
   try {
     var id = otherId;
-    var displayName = name;
     var displayPhone = phone;
     var displayPhoto = photoUrl;
     if (id == null || id.isEmpty) {
@@ -53,19 +53,21 @@ Future<void> openChat(
         return;
       }
       id = profile['id'] as String?;
-      if (displayName.trim().isEmpty) {
-        displayName = (profile['display_name'] as String?) ?? '';
-      }
       displayPhone = (profile['phone'] as String?) ?? phone;
       displayPhoto ??= profile['photo_url'] as String?;
     }
     if (id == null || id.isEmpty || !context.mounted) return;
+    final resolvedName = await AuthService.instance.resolveContactNameAsync(
+      phone: displayPhone,
+      profileId: id,
+    );
+    if (!context.mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ChatPage(
           dark: dark,
           otherId: id!,
-          name: displayName,
+          name: resolvedName,
           phone: displayPhone,
           photoUrl: displayPhoto,
         ),
@@ -146,6 +148,7 @@ class PersonTile extends StatelessWidget {
     this.onTileTap,
     this.onTileLongPress,
     this.pinned = false,
+    this.onQuickSave,
   });
 
   final bool dark;
@@ -161,11 +164,17 @@ class PersonTile extends StatelessWidget {
   final VoidCallback? onTileTap;
   final VoidCallback? onTileLongPress;
   final bool pinned;
+  final VoidCallback? onQuickSave;
 
   @override
   Widget build(BuildContext context) {
     final p = _Palette(dark);
     final t = AppSettings.instance.t;
+    final cleanName = name.trim().isEmpty ? phone : name.trim();
+    final isSameAsPhone = cleanName == phone.trim();
+    final effectiveSubtitle = (subtitle != null && subtitle!.isNotEmpty)
+        ? subtitle!
+        : (isSameAsPhone ? t('unsavedContact') : phone);
     return GestureDetector(
       onLongPress: onTileLongPress,
       onTap: onTileTap ??
@@ -173,7 +182,7 @@ class PersonTile extends StatelessWidget {
                 MaterialPageRoute<void>(
                   builder: (_) => PersonProfilePage(
                     dark: dark,
-                    name: name,
+                    name: cleanName,
                     phone: phone,
                     photoUrl: photoUrl,
                     calleeId: calleeId,
@@ -186,17 +195,31 @@ class PersonTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: p.card,
           borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.05)
+                : Colors.black.withValues(alpha: 0.045),
+          ),
+          boxShadow: dark
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
         ),
         child: Row(
           children: [
-            PersonAvatar(name: name, radius: 27, photoUrl: photoUrl),
+            PersonAvatar(name: cleanName, radius: 27, photoUrl: photoUrl),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    name,
+                    cleanName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -207,11 +230,11 @@ class PersonTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    (subtitle == null || subtitle!.isEmpty) ? phone : subtitle!,
+                    effectiveSubtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 13.5,
                       fontWeight:
                           badgeCount > 0 ? FontWeight.w700 : FontWeight.normal,
                       color: badgeCount > 0 ? p.fg : p.sub,
@@ -276,6 +299,15 @@ class PersonTile extends StatelessWidget {
               ),
               const SizedBox(width: 10),
             ],
+            if (onQuickSave != null) ...[
+              _RoundIcon(
+                dark: dark,
+                icon: Icons.person_add_alt_1_outlined,
+                tooltip: t('newContact'),
+                onTap: onQuickSave!,
+              ),
+              const SizedBox(width: 8),
+            ],
             _RoundIcon(
               dark: dark,
               icon: Icons.chat_bubble_rounded,
@@ -283,7 +315,7 @@ class PersonTile extends StatelessWidget {
               onTap: () => openChat(
                 context,
                 dark: dark,
-                name: name,
+                name: cleanName,
                 phone: phone,
                 photoUrl: photoUrl,
                 otherId: calleeId,
@@ -299,7 +331,7 @@ class PersonTile extends StatelessWidget {
                 callType: CallType.audio,
                 phone: phone,
                 calleeId: calleeId,
-                displayName: name,
+                displayName: cleanName,
                 photoUrl: photoUrl,
               ),
             ),
@@ -421,7 +453,7 @@ class _NewChatPageState extends State<NewChatPage> {
         elevation: 0,
         foregroundColor: p.fg,
         title: Text(
-          t('newChat'),
+          t('contacts'),
           style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
         ),
         actions: [
@@ -490,10 +522,13 @@ class _NewChatPageState extends State<NewChatPage> {
                 final serverOnly = _serverResults
                     .where((r) => !contactPhones.contains(r['phone']))
                     .toList();
+                final sectionLabel = filtered.isEmpty
+                    ? t('myContacts')
+                    : '${t('myContacts')} (${filtered.length})';
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
                   children: [
-                    _SectionTitle(dark: widget.dark, text: t('myContacts')),
+                    _SectionTitle(dark: widget.dark, text: sectionLabel),
                     if (snapshot.connectionState == ConnectionState.waiting &&
                         contacts.isEmpty)
                       const Padding(
@@ -501,12 +536,47 @@ class _NewChatPageState extends State<NewChatPage> {
                         child: Center(child: CircularProgressIndicator()),
                       )
                     else if (filtered.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Text(
-                          q.isEmpty ? t('noContacts') : t('noResults'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 15, color: p.sub),
+                      Container(
+                        margin: const EdgeInsets.only(top: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 24),
+                        decoration: BoxDecoration(
+                          color: p.card,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: Column(
+                          children: [
+                            Icon(Icons.contacts_outlined,
+                                size: 38, color: p.sub),
+                            const SizedBox(height: 10),
+                            Text(
+                              q.isEmpty ? t('noContacts') : t('noResults'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 15, color: p.sub),
+                            ),
+                            if (q.isEmpty) ...[
+                              const SizedBox(height: 14),
+                              FilledButton.icon(
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        NewContactPage(dark: widget.dark),
+                                  ),
+                                ),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.black,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                  ),
+                                ),
+                                icon: const Icon(
+                                    Icons.person_add_alt_1_rounded,
+                                    size: 18),
+                                label: Text(t('newContact')),
+                              ),
+                            ],
+                          ],
                         ),
                       )
                     else
@@ -523,10 +593,20 @@ class _NewChatPageState extends State<NewChatPage> {
                       for (final r in serverOnly)
                         PersonTile(
                           dark: widget.dark,
-                          name: (r['display_name'] as String?) ?? '',
+                          // Règle WhatsApp : un utilisateur non enregistré
+                          // s'affiche par son numéro, jamais son display_name public.
+                          name: (r['phone'] as String?) ?? '',
                           phone: (r['phone'] as String?) ?? '',
                           photoUrl: r['photo_url'] as String?,
                           calleeId: r['id'] as String?,
+                          onQuickSave: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => NewContactPage(
+                                dark: widget.dark,
+                                initialPhone: (r['phone'] as String?) ?? '',
+                              ),
+                            ),
+                          ),
                         ),
                     ],
                   ],
@@ -542,8 +622,17 @@ class _NewChatPageState extends State<NewChatPage> {
 
 /// New Contact: ekri non + nimewo, sove sou sèvè a, apre ikon mesaj + apèl.
 class NewContactPage extends StatefulWidget {
-  const NewContactPage({super.key, required this.dark});
+  const NewContactPage({
+    super.key,
+    required this.dark,
+    this.initialPhone,
+    this.initialName,
+    this.popOnSave = false,
+  });
   final bool dark;
+  final String? initialPhone;
+  final String? initialName;
+  final bool popOnSave;
 
   @override
   State<NewContactPage> createState() => _NewContactPageState();
@@ -555,6 +644,33 @@ class _NewContactPageState extends State<NewContactPage> {
   Country _country = kCountries.first;
   bool _saving = false;
   Map<String, dynamic>? _saved;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialName = widget.initialName?.trim() ?? '';
+    if (initialName.isNotEmpty) {
+      _name.text = initialName;
+    }
+    final rawPhone = widget.initialPhone?.trim() ?? '';
+    if (rawPhone.isNotEmpty) {
+      final sortedCodes = List<Country>.from(kCountries)
+        ..sort((a, b) => b.code.length.compareTo(a.code.length));
+      Country? matched;
+      for (final c in sortedCodes) {
+        if (rawPhone.startsWith(c.code)) {
+          matched = c;
+          break;
+        }
+      }
+      if (matched != null) {
+        _country = matched;
+        _phone.text = rawPhone.substring(matched.code.length);
+      } else {
+        _phone.text = rawPhone;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -573,7 +689,7 @@ class _NewContactPageState extends State<NewContactPage> {
     }
     setState(() => _saving = true);
     try {
-      final full = fullPhoneNumber(_country, _phone.text);
+      final full = smartContactPhone(_country.code, _phone.text);
       await AuthService.instance.saveContact(name: _name.text, phone: full);
       String? photo;
       String? profileId;
@@ -583,6 +699,12 @@ class _NewContactPageState extends State<NewContactPage> {
         profileId = profile?['id'] as String?;
       } catch (_) {}
       if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(t('contactSaved'))));
+      if (widget.popOnSave) {
+        Navigator.of(context).pop(true);
+        return;
+      }
       setState(() {
         _saved = {
           'name': _name.text.trim(),
@@ -591,8 +713,6 @@ class _NewContactPageState extends State<NewContactPage> {
           'profile_id': profileId,
         };
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(t('contactSaved'))));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -634,23 +754,13 @@ class _NewContactPageState extends State<NewContactPage> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(22, 10, 22, 28),
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
         children: [
-          Center(
-            child: Container(
-              width: 96,
-              height: 96,
-              decoration: BoxDecoration(
-                color: p.field,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.person_rounded, size: 48, color: p.sub),
-            ),
-          ),
-          const SizedBox(height: 26),
           TextField(
             controller: _name,
+            autofocus: true,
             textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.next,
             style: TextStyle(color: p.fg, fontSize: 16.5),
             decoration: _decoration(p, t('name'), Icons.person_outline),
           ),
@@ -741,91 +851,149 @@ class PersonProfilePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final p = _Palette(dark);
-    return Scaffold(
-      backgroundColor: p.bg,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: p.fg,
-        leading: IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: Icon(Icons.arrow_back_rounded, color: p.fg, size: 26),
-        ),
-        title: Text(
-          t('profile'),
-          style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
-        ),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-        child: Column(
-          children: [
-            PersonAvatar(name: name, radius: 72, photoUrl: photoUrl),
-            const SizedBox(height: 20),
-            Text(
-              name,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: p.fg,
-              ),
+    return ValueListenableBuilder<Map<String, String>>(
+      valueListenable: AuthService.instance.contactNamesNotifier,
+      builder: (context, _, __) {
+        final savedName = AuthService.instance.savedContactNameFor(
+          phone: phone,
+          profileId: calleeId,
+        );
+        final bool hasSaved = isSavedContactName(savedName);
+        final String displayName;
+        if (hasSaved) {
+          displayName = savedName!.trim();
+        } else if (calleeId == null && name.trim().isNotEmpty) {
+          displayName = name.trim();
+        } else {
+          displayName = AuthService.instance.resolveCachedDisplayName(
+            phone: phone,
+            profileId: calleeId,
+          );
+        }
+        final subtitle = displayName == phone.trim() ? t('unsavedContact') : phone;
+        return Scaffold(
+          backgroundColor: p.bg,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            foregroundColor: p.fg,
+            leading: IconButton(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: Icon(Icons.arrow_back_rounded, color: p.fg, size: 26),
             ),
-            const SizedBox(height: 6),
-            Text(phone, style: TextStyle(fontSize: 17, color: p.sub)),
-            const SizedBox(height: 34),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            title: Text(
+              t('profile'),
+              style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+            ),
+          ),
+          body: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+            child: Column(
               children: [
-                _ProfileAction(
-                  dark: dark,
-                  icon: Icons.chat_bubble_rounded,
-                  label: t('message'),
-                  color: const Color(0xFF8B7CF0),
-                  onTap: () => openChat(
-                    context,
-                    dark: dark,
-                    name: name,
-                    phone: phone,
-                    photoUrl: photoUrl,
-                    otherId: calleeId,
+                PersonAvatar(name: displayName, radius: 72, photoUrl: photoUrl),
+                const SizedBox(height: 20),
+                Text(
+                  displayName,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
                   ),
                 ),
-                const SizedBox(width: 22),
-                _ProfileAction(
-                  dark: dark,
-                  icon: Icons.call_rounded,
-                  label: t('call'),
-                  color: const Color(0xFF22C55E),
-                  onTap: () => CallService.instance.startCall(
-                    context: context,
-                    callType: CallType.audio,
-                    phone: phone,
-                    calleeId: calleeId,
-                    displayName: name,
-                    photoUrl: photoUrl,
+                const SizedBox(height: 6),
+                Text(subtitle, style: TextStyle(fontSize: 17, color: p.sub)),
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => NewContactPage(
+                        dark: dark,
+                        initialPhone: phone,
+                        initialName: hasSaved ? displayName : null,
+                        popOnSave: true,
+                      ),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.fg,
+                    side: BorderSide(
+                      color: dark
+                          ? Colors.white.withValues(alpha: 0.16)
+                          : Colors.black.withValues(alpha: 0.12),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 10),
+                  ),
+                  icon: Icon(
+                    hasSaved
+                        ? Icons.edit_outlined
+                        : Icons.person_add_alt_1_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    hasSaved ? t('editContactAction') : t('saveContactAction'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                const SizedBox(width: 22),
-                _ProfileAction(
-                  dark: dark,
-                  icon: Icons.videocam_rounded,
-                  label: t('video'),
-                  color: const Color(0xFF2F7CF6),
-                  onTap: () => CallService.instance.startCall(
-                    context: context,
-                    callType: CallType.video,
-                    phone: phone,
-                    calleeId: calleeId,
-                    displayName: name,
-                    photoUrl: photoUrl,
-                  ),
+                const SizedBox(height: 28),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _ProfileAction(
+                      dark: dark,
+                      icon: Icons.chat_bubble_rounded,
+                      label: t('message'),
+                      color: const Color(0xFF8B7CF0),
+                      onTap: () => openChat(
+                        context,
+                        dark: dark,
+                        name: displayName,
+                        phone: phone,
+                        photoUrl: photoUrl,
+                        otherId: calleeId,
+                      ),
+                    ),
+                    const SizedBox(width: 22),
+                    _ProfileAction(
+                      dark: dark,
+                      icon: Icons.call_rounded,
+                      label: t('call'),
+                      color: const Color(0xFF22C55E),
+                      onTap: () => CallService.instance.startCall(
+                        context: context,
+                        callType: CallType.audio,
+                        phone: phone,
+                        calleeId: calleeId,
+                        displayName: displayName,
+                        photoUrl: photoUrl,
+                      ),
+                    ),
+                    const SizedBox(width: 22),
+                    _ProfileAction(
+                      dark: dark,
+                      icon: Icons.videocam_rounded,
+                      label: t('video'),
+                      color: const Color(0xFF2F7CF6),
+                      onTap: () => CallService.instance.startCall(
+                        context: context,
+                        callType: CallType.video,
+                        phone: phone,
+                        calleeId: calleeId,
+                        displayName: displayName,
+                        photoUrl: photoUrl,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -944,7 +1112,11 @@ class _DialerPageState extends State<DialerPage> {
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       setState(() => _searching = true);
       try {
-        final profile = await AuthService.instance.findProfileByPhone(_number);
+        final results = await Future.wait<dynamic>([
+          AuthService.instance.findProfileByPhone(_number),
+          AuthService.instance.loadContactNamesByPhone(),
+        ]);
+        final profile = results[0] as Map<String, dynamic>?;
         if (mounted) setState(() => _found = profile);
       } catch (_) {
         if (mounted) setState(() => _found = null);
@@ -952,6 +1124,15 @@ class _DialerPageState extends State<DialerPage> {
         if (mounted) setState(() => _searching = false);
       }
     });
+  }
+
+  String _resolvedFoundName() {
+    final phone = (_found?['phone'] as String?) ?? _number;
+    final id = _found?['id'] as String?;
+    return AuthService.instance.resolveCachedDisplayName(
+      phone: phone,
+      profileId: id,
+    );
   }
 
   void _action() {
@@ -964,7 +1145,7 @@ class _DialerPageState extends State<DialerPage> {
     openChat(
       context,
       dark: widget.dark,
-      name: (_found!['display_name'] as String?) ?? '',
+      name: _resolvedFoundName(),
       phone: (_found!['phone'] as String?) ?? _number,
       photoUrl: _found!['photo_url'] as String?,
       otherId: _found!['id'] as String?,
@@ -983,7 +1164,7 @@ class _DialerPageState extends State<DialerPage> {
       callType: callType,
       phone: (_found!['phone'] as String?) ?? _number,
       calleeId: _found!['id'] as String?,
-      displayName: _found!['display_name'] as String?,
+      displayName: _resolvedFoundName(),
       photoUrl: _found!['photo_url'] as String?,
     );
   }
@@ -1081,7 +1262,7 @@ class _DialerPageState extends State<DialerPage> {
                               )
                             : _found != null
                                 ? Text(
-                                    '${t('found')} : ${_found!['display_name'] ?? ''}',
+                                    '${t('found')} : ${_resolvedFoundName()}',
                                     style: const TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,

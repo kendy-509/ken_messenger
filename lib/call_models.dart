@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Modèles, états et utilitaires purs pour les appels vocaux et vidéo
 /// Ken Messenger. Sans dépendance native, 100 % testable unitairement.
 
@@ -125,13 +127,15 @@ class CallLogic {
   CallLogic._();
 
   static const Duration ringTimeout = Duration(seconds: 45);
-  static const Duration connectingTimeout = Duration(seconds: 22);
+  static const Duration iceRestartDelay = Duration(seconds: 7);
+  static const Duration connectingTimeout = Duration(seconds: 25);
   static const Duration reconnectGrace = Duration(seconds: 8);
 
   static const List<Map<String, dynamic>> defaultStunServers = [
     {'urls': 'stun:stun.l.google.com:19302'},
     {'urls': 'stun:stun1.l.google.com:19302'},
     {'urls': 'stun:stun2.l.google.com:19302'},
+    {'urls': 'stun:stun3.l.google.com:19302'},
     {'urls': 'stun:stun.cloudflare.com:3478'},
   ];
 
@@ -144,8 +148,42 @@ class CallLogic {
         ...extraIceServers,
       ],
       'sdpSemantics': 'unified-plan',
+      'bundlePolicy': 'max-bundle',
+      'rtcpMuxPolicy': 'require',
       'iceCandidatePoolSize': 4,
     };
+  }
+
+  /// Extrait la liste de serveurs ICE (TURN/STUN) retournée par une Edge Function
+  /// Supabase, que la réponse soit déjà un Map, une List ou une chaîne JSON.
+  static List<Map<String, dynamic>> parseIceServersPayload(dynamic raw) {
+    dynamic data = raw;
+    if (data is String) {
+      final trimmed = data.trim();
+      if (trimmed.isEmpty) return const [];
+      try {
+        data = jsonDecode(trimmed);
+      } catch (_) {
+        return const [];
+      }
+    }
+    dynamic listCandidate;
+    if (data is List) {
+      listCandidate = data;
+    } else {
+      final map = asStringMap(data);
+      listCandidate = map?['iceServers'];
+    }
+    if (listCandidate is! List) return const [];
+    final parsed = <Map<String, dynamic>>[];
+    for (final item in listCandidate) {
+      final entry = asStringMap(item);
+      if (entry != null &&
+          (entry.containsKey('urls') || entry.containsKey('url'))) {
+        parsed.add(entry);
+      }
+    }
+    return parsed;
   }
 
   /// Convertit de façon sûre un JSONB Realtime (`Map<dynamic, dynamic>`)

@@ -3,6 +3,10 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_service.dart';
+import 'config.dart';
+import 'contact_display.dart';
+
 /// Diskisyon Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 local, 0 demo. Sèlman 2 patisipan yo ka li mesaj yo (RLS).
 /// Tik yo onèt: ✓ voye, ✓✓ resevwa/online, ✓✓ ble li.
@@ -149,6 +153,7 @@ List<ConversationSummary> buildSummaries({
   required Map<String, Map<String, dynamic>> profilesById,
   required String myId,
   Map<String, Map<String, dynamic>> settingsByConversation = const {},
+  Map<String, String>? contactNamesByPhone,
 }) {
   final byConversation = <String, List<ChatMessage>>{};
   for (final row in messageRows) {
@@ -174,11 +179,19 @@ List<ConversationSummary> buildSummaries({
     final lastAt = messages.isEmpty
         ? DateTime.parse(row['last_message_at'].toString()).toLocal()
         : messages.last.createdAt;
+    final otherPhone = (profile?['phone']?.toString()) ?? '';
+    final resolvedOtherName = contactNamesByPhone != null
+        ? resolveContactDisplayName(
+            savedContactName: contactNamesByPhone[otherPhone] ??
+                contactNamesByPhone[KmConfig.normalizePhone(otherPhone)],
+            phone: otherPhone,
+          )
+        : (profile?['display_name']?.toString()) ?? '';
     summaries.add(ConversationSummary(
       conversationId: id,
       otherId: otherId,
-      otherName: (profile?['display_name']?.toString()) ?? '',
-      otherPhone: (profile?['phone']?.toString()) ?? '',
+      otherName: resolvedOtherName,
+      otherPhone: otherPhone,
       otherPhotoUrl: profile?['photo_url']?.toString(),
       lastMessage: messages.isEmpty ? null : messages.last,
       unreadCount: unread,
@@ -430,6 +443,10 @@ class ChatService {
               .from('chat_settings')
               .select('conversation_id, archived, pinned, deleted_at')
               .eq('user_id', uid),
+          _client
+              .from('contacts')
+              .select('contact_name, contact_phone')
+              .eq('owner_id', uid),
         ]);
         if (closed) return;
 
@@ -444,6 +461,9 @@ class ChatService {
             initial[1].map((e) => Map<String, dynamic>.from(e as Map)).toList();
         final settingRows =
             initial[2].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final contactRows =
+            initial[3].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final namesByPhone = indexContactNamesByPhone(contactRows);
 
         final convIds = conversations.map((c) => c['id'].toString()).toList();
         final otherIds = conversations
@@ -462,7 +482,7 @@ class ChatService {
               .limit(400),
           _client
               .from('profiles')
-              .select('id, display_name, phone, photo_url')
+              .select('id, phone, photo_url')
               .inFilter('id', otherIds),
         ]);
         if (closed) return;
@@ -484,6 +504,7 @@ class ChatService {
           settingsByConversation: {
             for (final s in settingRows) s['conversation_id'].toString(): s,
           },
+          contactNamesByPhone: namesByPhone,
         );
 
         for (final s in summaries) {
@@ -516,6 +537,7 @@ class ChatService {
           controller.add(_cachedSummaries!);
         }
         _summaryRefreshCallbacks.add(scheduleRefresh);
+        AuthService.instance.contactNamesNotifier.addListener(scheduleRefresh);
         unawaited(refresh());
         channel = _client.channel(
           'ken-summaries-$uid-${DateTime.now().microsecondsSinceEpoch}',
@@ -525,6 +547,7 @@ class ChatService {
           'messages',
           'message_deletions',
           'chat_settings',
+          'contacts',
         ]) {
           channel!.onPostgresChanges(
             event: PostgresChangeEvent.all,
@@ -539,6 +562,8 @@ class ChatService {
         closed = true;
         debounce?.cancel();
         _summaryRefreshCallbacks.remove(scheduleRefresh);
+        AuthService.instance.contactNamesNotifier
+            .removeListener(scheduleRefresh);
         final ch = channel;
         if (ch != null) unawaited(_client.removeChannel(ch));
       },

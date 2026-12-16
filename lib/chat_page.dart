@@ -9,6 +9,7 @@ import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 
 import 'app_settings.dart';
+import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
@@ -79,9 +80,25 @@ class _ChatPageState extends State<ChatPage> {
 
   String get _myId => ChatService.instance.myId ?? '';
 
+  void _onContactsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  String get _displayName {
+    final saved = AuthService.instance.savedContactNameFor(
+      phone: widget.phone,
+      profileId: widget.otherId,
+    );
+    if (saved != null && saved.trim().isNotEmpty) return saved.trim();
+    if (widget.phone.trim().isNotEmpty) return widget.phone.trim();
+    return widget.name;
+  }
+
   @override
   void initState() {
     super.initState();
+    AuthService.instance.contactNamesNotifier.addListener(_onContactsChanged);
+    unawaited(AuthService.instance.loadContactNamesByPhone());
     _composer.addListener(_onComposerChanged);
     // Si la discussion est déjà en cache et connue comme non verrouillée,
     // on affiche immédiatement les messages existants (0 flash, 0 écran vide).
@@ -145,6 +162,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    AuthService.instance.contactNamesNotifier.removeListener(_onContactsChanged);
     _typingTimer?.cancel();
     _presence?.setTyping(_myId, false);
     _presence?.setRecording(_myId, false);
@@ -874,7 +892,7 @@ class _ChatPageState extends State<ChatPage> {
       body: !_unlocked && _conversationId != null
           ? _LockScreen(
               dark: widget.dark,
-              name: widget.name,
+              name: _displayName,
               photoUrl: widget.photoUrl,
               onUnlock: (secret) async {
                 final ok = await ChatService.instance
@@ -968,7 +986,7 @@ class _ChatPageState extends State<ChatPage> {
           MaterialPageRoute<void>(
             builder: (_) => PersonProfilePage(
               dark: widget.dark,
-              name: widget.name,
+              name: _displayName,
               phone: widget.phone,
               photoUrl: widget.photoUrl,
               calleeId: widget.otherId,
@@ -978,7 +996,7 @@ class _ChatPageState extends State<ChatPage> {
         child: Row(
           children: [
             PersonAvatar(
-              name: widget.name,
+              name: _displayName,
               radius: 21,
               photoUrl: widget.photoUrl,
             ),
@@ -989,7 +1007,7 @@ class _ChatPageState extends State<ChatPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    widget.name,
+                    _displayName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1022,24 +1040,31 @@ class _ChatPageState extends State<ChatPage> {
                             status = '';
                             statusColor = p.sub;
                           }
+                          final sameAsPhone =
+                              _displayName.trim() == widget.phone.trim();
+                          final secondaryLabel = sameAsPhone
+                              ? (status.isEmpty ? t('unsavedContact') : '')
+                              : widget.phone;
                           return Row(
                             children: [
-                              Flexible(
-                                child: Text(
-                                  widget.phone,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: _blue,
+                              if (secondaryLabel.isNotEmpty)
+                                Flexible(
+                                  child: Text(
+                                    secondaryLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: sameAsPhone ? p.sub : _blue,
+                                    ),
                                   ),
                                 ),
-                              ),
                               if (status.isNotEmpty) ...[
-                                Text(' · ',
-                                    style:
-                                        TextStyle(fontSize: 13, color: p.sub)),
+                                if (secondaryLabel.isNotEmpty)
+                                  Text(' · ',
+                                      style: TextStyle(
+                                          fontSize: 13, color: p.sub)),
                                 if (online &&
                                     presence?.typing != true &&
                                     presence?.recording != true)
@@ -1102,7 +1127,7 @@ class _ChatPageState extends State<ChatPage> {
             callType: CallType.audio,
             phone: widget.phone,
             calleeId: widget.otherId,
-            displayName: widget.name,
+            displayName: _displayName,
             photoUrl: widget.photoUrl,
           ),
           tooltip: t('call'),
@@ -1114,7 +1139,7 @@ class _ChatPageState extends State<ChatPage> {
             callType: CallType.video,
             phone: widget.phone,
             calleeId: widget.otherId,
-            displayName: widget.name,
+            displayName: _displayName,
             photoUrl: widget.photoUrl,
           ),
           tooltip: t('video'),
@@ -1152,7 +1177,7 @@ class _ChatPageState extends State<ChatPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    replyTo.isMine(_myId) ? t('you') : widget.name,
+                    replyTo.isMine(_myId) ? t('you') : _displayName,
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -1273,7 +1298,7 @@ class _ChatPageState extends State<ChatPage> {
                       mine: mine,
                       otherOnline: otherOnline,
                       showAvatar: !mine && lastOfGroup,
-                      otherName: widget.name,
+                      otherName: _displayName,
                       otherPhotoUrl: widget.photoUrl,
                       replyPreview: _replyPreview(message, messages),
                       onTap: () => _showMessageActions(message),
