@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 
+import 'admin_service.dart';
+import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'contacts_page.dart';
@@ -82,6 +84,7 @@ class _StatusRowState extends State<StatusRow> {
                     name: group.ownerName,
                     photoUrl: group.ownerPhotoUrl,
                     unseen: group.hasUnseen,
+                    ownerIsAdmin: group.ownerIsAdmin,
                     fg: fg,
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -150,7 +153,9 @@ class _OwnCircle extends StatelessWidget {
                             ? (dark
                                 ? const Color(0xFF3A3A42)
                                 : const Color(0xFFD8D8DE))
-                            : _blue,
+                            : (AdminService.instance.iAmAdmin
+                                ? adminGold
+                                : _blue),
                         width: 2.6,
                       ),
                     ),
@@ -210,11 +215,15 @@ class _StatusCircle extends StatelessWidget {
     required this.unseen,
     required this.fg,
     required this.onTap,
+    this.ownerIsAdmin = false,
   });
 
   final String name;
   final String? photoUrl;
   final bool unseen;
+
+  /// Statut admin lan: sèk lò, lòt moun sèk ble.
+  final bool ownerIsAdmin;
   final Color fg;
   final VoidCallback onTap;
 
@@ -230,7 +239,9 @@ class _StatusCircle extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
-                color: unseen ? _blue : const Color(0xFFC9C9D1),
+                color: ownerIsAdmin
+                    ? (unseen ? adminGold : const Color(0xFFE8CF8A))
+                    : (unseen ? _blue : const Color(0xFFC9C9D1)),
                 width: 2.6,
               ),
             ),

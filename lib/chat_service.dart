@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_service.dart';
 import 'auth_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
@@ -194,6 +195,7 @@ class ConversationSummary {
     this.archived = false,
     this.pinned = false,
     this.deleted = false,
+    this.otherIsAdmin = false,
   });
 
   final String conversationId;
@@ -211,6 +213,9 @@ class ConversationSummary {
   final bool pinned;
   final bool deleted;
 
+  /// Lòt moun lan se admin vre sou sèvè a (badj + tit Admin).
+  final bool otherIsAdmin;
+
   ConversationSummary withLastMessage(ChatMessage message) {
     return ConversationSummary(
       conversationId: conversationId,
@@ -224,6 +229,7 @@ class ConversationSummary {
       archived: archived,
       pinned: pinned,
       deleted: false,
+      otherIsAdmin: otherIsAdmin,
     );
   }
 
@@ -239,6 +245,7 @@ class ConversationSummary {
         'archived': archived,
         'pinned': pinned,
         'deleted': deleted,
+        'other_is_admin': otherIsAdmin,
       };
 
   factory ConversationSummary.fromJson(Map<String, dynamic> json) {
@@ -258,6 +265,7 @@ class ConversationSummary {
       archived: json['archived'] == true,
       pinned: json['pinned'] == true,
       deleted: json['deleted'] == true,
+      otherIsAdmin: json['other_is_admin'] == true,
     );
   }
 }
@@ -272,6 +280,7 @@ List<ConversationSummary> buildSummaries({
   required String myId,
   Map<String, Map<String, dynamic>> settingsByConversation = const {},
   Map<String, String>? contactNamesByPhone,
+  Set<String> adminIds = const {},
 }) {
   final byConversation = <String, List<ChatMessage>>{};
   for (final row in messageRows) {
@@ -319,6 +328,7 @@ List<ConversationSummary> buildSummaries({
       // Efase pou mwen: kache l, men yon nouvo mesaj apre efasman an
       // fè l reparèt anlè jan gwo APK yo fè l.
       deleted: deletedAt != null && !lastAt.isAfter(deletedAt),
+      otherIsAdmin: adminIds.contains(otherId),
     ));
   }
   // Epingle yo anlè, apre pi resan an premye: dènye mesaj la monte
@@ -877,6 +887,7 @@ class ChatService {
           _client
               .from('conversations')
               .select()
+              .eq('kind', 'direct')
               .or('user_low.eq.$uid,user_high.eq.$uid')
               .order('last_message_at', ascending: false),
           _client
@@ -950,6 +961,7 @@ class ChatService {
             for (final s in settingRows) s['conversation_id'].toString(): s,
           },
           contactNamesByPhone: namesByPhone,
+          adminIds: await AdminService.instance.loadAdminIds(),
         );
 
         for (final s in summaries) {
@@ -1026,6 +1038,115 @@ class ChatService {
         _summaryRefreshCallbacks.remove(scheduleRefresh);
         AuthService.instance.contactNamesNotifier
             .removeListener(scheduleRefresh);
+        final ch = channel;
+        if (ch != null) unawaited(_client.removeChannel(ch));
+      },
+    );
+    return controller.stream;
+  }
+
+  /// Diskisyon paralèl admin lan (chan anvlòp la): mesaj moun ekri
+  /// admin lan rive isit la, apa de diskisyon nòmal yo. Admin sèlman
+  /// wè lis la (RLS patisipan); non moun lan klikab nan panel la.
+  Stream<List<ConversationSummary>> supportSummariesStream() {
+    final uid = myId;
+    if (uid == null) return Stream.value(const []);
+    late StreamController<List<ConversationSummary>> controller;
+    RealtimeChannel? channel;
+    Timer? debounce;
+    var closed = false;
+
+    Future<void> refresh() async {
+      try {
+        final convs = await _client
+            .from('conversations')
+            .select()
+            .eq('kind', 'support')
+            .or('user_low.eq.$uid,user_high.eq.$uid')
+            .order('last_message_at', ascending: false);
+        final conversations =
+            convs.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        if (conversations.isEmpty) {
+          if (!closed) controller.add(const []);
+          return;
+        }
+        final convIds = conversations.map((c) => c['id'].toString()).toList();
+        final otherIds = conversations
+            .map((c) => c['user_low'].toString() == uid
+                ? c['user_high'].toString()
+                : c['user_low'].toString())
+            .toSet()
+            .toList();
+        final details = await Future.wait<List<dynamic>>([
+          _client
+              .from('messages')
+              .select()
+              .inFilter('conversation_id', convIds)
+              .order('created_at', ascending: false)
+              .limit(400),
+          _client
+              .from('profiles')
+              .select('id, display_name, phone, photo_url')
+              .inFilter('id', otherIds),
+          _client
+              .from('contacts')
+              .select('contact_name, contact_phone')
+              .eq('owner_id', uid),
+        ]);
+        if (closed) return;
+        final messageRows =
+            details[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final profileRows =
+            details[1].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final contactRows =
+            details[2].map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final summaries = buildSummaries(
+          conversationRows: conversations,
+          messageRows: messageRows,
+          deletedForMeIds: const {},
+          profilesById: {
+            for (final p in profileRows) p['id'].toString(): p,
+          },
+          myId: uid,
+          contactNamesByPhone: indexContactNamesByPhone(contactRows),
+          adminIds: await AdminService.instance.loadAdminIds(),
+        );
+        if (!closed) controller.add(summaries);
+      } catch (_) {
+        if (!closed) controller.add(const []);
+      }
+    }
+
+    void schedule() {
+      debounce?.cancel();
+      debounce = Timer(const Duration(milliseconds: 250), () {
+        if (!closed) unawaited(refresh());
+      });
+    }
+
+    controller = StreamController<List<ConversationSummary>>(
+      onListen: () {
+        unawaited(refresh());
+        channel = _client
+            .channel(
+                'ken-support-list-$uid-${DateTime.now().microsecondsSinceEpoch}')
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'messages',
+              callback: (_) => schedule(),
+            )
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'conversations',
+              callback: (_) => schedule(),
+            )
+            .subscribe();
+      },
+      onCancel: () {
+        closed = true;
+        debounce?.cancel();
         final ch = channel;
         if (ch != null) unawaited(_client.removeChannel(ch));
       },
@@ -1615,7 +1736,7 @@ class ChatService {
           ? 'default'
           : (rows.first['wallpaper']?.toString()) ?? 'default';
       _cachedWallpaperByConv[conversationId] = value;
-    _persistSoon();
+      _persistSoon();
       return value;
     } catch (_) {
       return _cachedWallpaperByConv[conversationId] ?? 'default';
@@ -1719,7 +1840,7 @@ class ChatService {
           .limit(1);
       final blocked = rows.isNotEmpty;
       _cachedBlockedByOther[otherId] = blocked;
-    _persistSoon();
+      _persistSoon();
       return blocked;
     } catch (_) {
       return _cachedBlockedByOther[otherId] ?? false;
@@ -1759,7 +1880,7 @@ class ChatService {
       );
       final locked = result == true;
       _cachedLockByConv[conversationId] = locked;
-    _persistSoon();
+      _persistSoon();
       return locked;
     } catch (_) {
       return _cachedLockByConv[conversationId] ?? false;
@@ -1804,9 +1925,9 @@ class ChatService {
       );
       final removed = result == true;
       if (removed) {
-      _cachedLockByConv[conversationId] = false;
-      _persistSoon();
-    }
+        _cachedLockByConv[conversationId] = false;
+        _persistSoon();
+      }
       return removed;
     } catch (_) {
       return false;

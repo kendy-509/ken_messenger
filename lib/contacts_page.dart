@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'admin_service.dart';
+import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'call_models.dart';
@@ -389,6 +391,7 @@ class PersonTile extends StatelessWidget {
     this.onTileLongPress,
     this.pinned = false,
     this.onQuickSave,
+    this.isAdmin = false,
   });
 
   final bool dark;
@@ -405,6 +408,9 @@ class PersonTile extends StatelessWidget {
   final VoidCallback? onTileLongPress;
   final bool pinned;
   final VoidCallback? onQuickSave;
+
+  /// Moun lan se admin vre sou sèvè a: badj + tit Admin bò non an.
+  final bool isAdmin;
 
   @override
   Widget build(BuildContext context) {
@@ -475,10 +481,9 @@ class PersonTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    cleanName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  AdminNameRow(
+                    name: cleanName,
+                    isAdmin: isAdmin,
                     style: TextStyle(
                       fontSize: 16.5,
                       fontWeight: FontWeight.w800,
@@ -1439,14 +1444,33 @@ class PersonProfilePage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 20),
-                Text(
-                  displayName,
-                  textAlign: TextAlign.center,
+                LiveAdminNameRow(
+                  userId: calleeId,
+                  name: displayName,
+                  alignment: MainAxisAlignment.center,
+                  badgeSize: 24,
                   style: TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.w800,
                     color: p.fg,
                   ),
+                ),
+                ValueListenableBuilder<Set<String>>(
+                  valueListenable: AdminService.instance.adminIdsNotifier,
+                  builder: (context, adminIds, _) =>
+                      calleeId != null && adminIds.contains(calleeId)
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                t('founderAdmin'),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: adminBlue,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                 ),
                 const SizedBox(height: 6),
                 Text(subtitle, style: TextStyle(fontSize: 17, color: p.sub)),
@@ -1566,12 +1590,77 @@ class PersonProfilePage extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (calleeId != null &&
+                    calleeId != AdminService.instance.myId) ...[
+                  const SizedBox(height: 30),
+                  OutlinedButton.icon(
+                    onPressed: () => _reportPerson(context, calleeId!),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFE5484D),
+                      side: const BorderSide(color: Color(0xFFE5484D)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 10),
+                    ),
+                    icon: const Icon(Icons.flag_outlined, size: 18),
+                    label: Text(
+                      t('report'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         );
       },
     );
+  }
+
+  /// Siyale yon moun bay admin lan: rapò a ale sou sèvè a, admin lan
+  /// wè rapò a sèlman, pa mesaj prive yo.
+  Future<void> _reportPerson(BuildContext context, String reportedId) async {
+    final t = AppSettings.instance.t;
+    final controller = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(t('report')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 3,
+          decoration: InputDecoration(hintText: t('reportReason')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: Text(t('report')),
+          ),
+        ],
+      ),
+    );
+    if (reason == null || reason.isEmpty || !context.mounted) return;
+    try {
+      await AdminService.instance
+          .reportUser(reportedId: reportedId, reason: reason);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('reportSent'))));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('error'))));
+      }
+    }
   }
 }
 

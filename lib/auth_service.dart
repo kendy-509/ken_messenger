@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
 import 'push_service.dart';
@@ -64,8 +65,7 @@ class AuthService {
     final uid = _tryUserId();
     if (uid == null || _cachedContactsUserId != uid) return null;
     final cleanPhone = phone.trim();
-    final byPhone =
-        cleanPhone.isEmpty ? null : _cachedNamesByPhone[cleanPhone];
+    final byPhone = cleanPhone.isEmpty ? null : _cachedNamesByPhone[cleanPhone];
     if (byPhone != null && byPhone.isNotEmpty) return byPhone;
     if (cleanPhone.isNotEmpty) {
       final norm = KmConfig.normalizePhone(cleanPhone);
@@ -307,11 +307,13 @@ class AuthService {
             final byPhone = {
               for (final p in profiles) p['phone'] as String: p,
             };
+            final adminIds = await AdminService.instance.loadAdminIds();
             for (final c in contacts) {
               final p = byPhone[c['contact_phone']];
               if (p != null) {
                 c['profile_id'] = p['id'];
                 c['photo_url'] = p['photo_url'];
+                c['is_admin'] = adminIds.contains(p['id'].toString());
               }
             }
           } catch (_) {

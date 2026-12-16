@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_service.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
 import 'config.dart';
@@ -78,6 +79,7 @@ class StatusGroup {
     required this.items,
     required this.hasUnseen,
     required this.isMine,
+    this.ownerIsAdmin = false,
   });
 
   final String ownerId;
@@ -86,6 +88,9 @@ class StatusGroup {
   final List<StatusItem> items;
   final bool hasUnseen;
   final bool isMine;
+
+  /// Pwopriyetè a se admin vre: sèk lò, lòt moun sèk ble.
+  final bool ownerIsAdmin;
 }
 
 /// Gwoupe statut yo pa moun, retire sa ki ekspire yo.
@@ -97,6 +102,7 @@ List<StatusGroup> groupStatuses(
   String myId, {
   DateTime? now,
   Map<String, String>? contactNamesByPhone,
+  Set<String> adminIds = const {},
 }) {
   final at = now ?? DateTime.now();
   final byOwner = <String, List<StatusItem>>{};
@@ -125,6 +131,7 @@ List<StatusGroup> groupStatuses(
       items: list,
       hasUnseen: list.any((i) => !seenIds.contains(i.id)),
       isMine: entry.key == myId,
+      ownerIsAdmin: adminIds.contains(entry.key),
     );
   }).toList();
   groups.sort((a, b) {
@@ -268,6 +275,7 @@ class StatusService {
         _cachedSeenIds,
         uid,
         contactNamesByPhone: AuthService.instance.contactNamesNotifier.value,
+        adminIds: AdminService.instance.adminIdsNotifier.value,
       ));
     }
 
@@ -278,6 +286,8 @@ class StatusService {
         }
         _seenUpdatedCallbacks.add(emitCurrent);
         AuthService.instance.contactNamesNotifier.addListener(emitCurrent);
+        AdminService.instance.adminIdsNotifier.addListener(emitCurrent);
+        unawaited(AdminService.instance.loadAdminIds());
         unawaited(AuthService.instance.loadContactNamesByPhone());
 
         statusSub = _client
@@ -334,6 +344,7 @@ class StatusService {
         closed = true;
         _seenUpdatedCallbacks.remove(emitCurrent);
         AuthService.instance.contactNamesNotifier.removeListener(emitCurrent);
+        AdminService.instance.adminIdsNotifier.removeListener(emitCurrent);
         unawaited(statusSub?.cancel() ?? Future<void>.value());
         final ch = viewsChannel;
         if (ch != null) unawaited(_client.removeChannel(ch));

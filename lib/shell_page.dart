@@ -2,6 +2,9 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'admin_page.dart';
+import 'admin_service.dart';
+import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'call_service.dart';
@@ -39,18 +42,43 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     CallService.instance.startListening();
     ChatService.instance.startGlobal();
     PushService.instance.init(
-      onOpenChat: (data) {
+      onOpenChat: (data) async {
         final otherId = data['sender_id'] ?? '';
         final phone = data['sender_phone'] ?? '';
         if (otherId.isEmpty || phone.isEmpty || !mounted) return;
+        final photoUrl =
+            (data['sender_photo'] ?? '').isEmpty ? null : data['sender_photo'];
+        // Mesaj chan admin lan: louvri diskisyon paralèl la dirèkteman.
+        final convId = data['conversation_id'] ?? '';
+        if (convId.isNotEmpty &&
+            await AdminService.instance.conversationKind(convId) == 'support') {
+          if (!mounted) return;
+          final profile = await AdminService.instance.adminProfile();
+          if (!mounted) return;
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ChatPage(
+                dark: AppSettings.instance.dark.value,
+                otherId: otherId,
+                name: AdminService.instance.iAmAdmin
+                    ? phone
+                    : (profile?['display_name'] ?? phone).toString(),
+                phone: phone,
+                photoUrl: photoUrl,
+                conversationId: convId,
+                support: true,
+              ),
+            ),
+          );
+          return;
+        }
+        if (!mounted) return;
         openChat(
           context,
           dark: AppSettings.instance.dark.value,
           name: phone,
           phone: phone,
-          photoUrl: (data['sender_photo'] ?? '').isEmpty
-              ? null
-              : data['sender_photo'],
+          photoUrl: photoUrl,
           otherId: otherId,
         );
       },
@@ -417,14 +445,18 @@ class _HomeTabState extends State<_HomeTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Antèt la byen santre, san espas initil.
+                // Antèt la: ti sèk anvlòp ble a anlè agòch, « Ken
+                // Messenger » sou bò goch (pa nan mitan ankò), rechèch adwat.
                 Row(
                   children: [
-                    const SizedBox(width: 48),
+                    EnvelopeButton(
+                      dark: dark,
+                      onTap: () => _openAdminChannel(context),
+                    ),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         'Ken Messenger',
-                        textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 24,
                           fontWeight: FontWeight.w800,
@@ -454,6 +486,8 @@ class _HomeTabState extends State<_HomeTab> {
                 ),
                 const SizedBox(height: 10),
                 StatusRow(dark: dark),
+                // Banyè anons ofisyèl la ant Statut ak Discussions.
+                AnnouncementBanner(dark: dark),
                 const SizedBox(height: 14),
                 Text(
                   t('chats'),
@@ -553,6 +587,7 @@ class _HomeTabState extends State<_HomeTab> {
                                   phone: (c['contact_phone'] as String?) ?? '',
                                   photoUrl: c['photo_url'] as String?,
                                   calleeId: c['profile_id'] as String?,
+                                  isAdmin: c['is_admin'] == true,
                                 ),
                             ],
                           );
@@ -569,6 +604,50 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
+  /// Peze anvlòp la: moun nòmal antre nan chan apa a pou ekri admin
+  /// lan an tan reyèl (menm entèfas diskisyon an, tit/badj admin lan
+  /// parèt); admin lan li menm antre nan panel diskisyon paralèl yo.
+  Future<void> _openAdminChannel(BuildContext context) async {
+    final dark = widget.dark;
+    await AdminService.instance.loadAdminIds();
+    if (!context.mounted) return;
+    if (AdminService.instance.iAmAdmin) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => AdminPanelPage(dark: dark)),
+      );
+      return;
+    }
+    try {
+      final results = await Future.wait<dynamic>([
+        AdminService.instance.adminProfile(),
+        AdminService.instance.supportConversationId(),
+      ]);
+      if (!context.mounted) return;
+      final profile = results[0] as Map<String, dynamic>?;
+      final convId = results[1] as String;
+      if (profile == null) return;
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatPage(
+            dark: dark,
+            otherId: profile['id'].toString(),
+            name: (profile['display_name'] ?? '').toString(),
+            phone: (profile['phone'] ?? '').toString(),
+            photoUrl: profile['photo_url']?.toString(),
+            conversationId: convId,
+            support: true,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
+      }
+    }
+  }
+
   Widget _summaryTile(BuildContext context, ConversationSummary summary) {
     final dark = widget.dark;
     return PersonTile(
@@ -583,6 +662,7 @@ class _HomeTabState extends State<_HomeTab> {
           : formatChatTime(summary.lastMessage!.createdAt),
       badgeCount: summary.unreadCount,
       pinned: summary.pinned,
+      isAdmin: summary.otherIsAdmin,
       onTileTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => ChatPage(
@@ -780,6 +860,7 @@ class _ArchivedPageState extends State<_ArchivedPage> {
                                     summary.lastMessage!.createdAt),
                             badgeCount: summary.unreadCount,
                             pinned: summary.pinned,
+                            isAdmin: summary.otherIsAdmin,
                             onTileTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
                                 builder: (_) => ChatPage(

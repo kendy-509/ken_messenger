@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 
+import 'admin_service.dart';
+import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'call_models.dart';
@@ -50,6 +52,8 @@ class ChatPage extends StatefulWidget {
     required this.name,
     required this.phone,
     this.photoUrl,
+    this.conversationId,
+    this.support = false,
   });
 
   final bool dark;
@@ -57,6 +61,12 @@ class ChatPage extends StatefulWidget {
   final String name;
   final String phone;
   final String? photoUrl;
+
+  /// Diskisyon paralèl admin lan (chan anvlòp la): menm entèfas
+  /// diskisyon an, men apa de diskisyon nòmal la, pa melanje.
+  /// [conversationId] deja konnen lè admin lan reponn nan panel la.
+  final String? conversationId;
+  final bool support;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -96,6 +106,11 @@ class _ChatPageState extends State<ChatPage> {
       profileId: widget.otherId,
     );
     if (saved != null && saved.trim().isNotEmpty) return saved.trim();
+    // Chan admin lan: non admin lan parèt ak badj + tit li, se idantite
+    // ofisyèl li, pa yon kontak prive.
+    if (widget.support && widget.name.trim().isNotEmpty) {
+      return widget.name.trim();
+    }
     if (widget.phone.trim().isNotEmpty) return widget.phone.trim();
     return widget.name;
   }
@@ -109,8 +124,19 @@ class _ChatPageState extends State<ChatPage> {
     PushService.activeConversationId = _conversationId;
     // Si la discussion est déjà en cache et connue comme non verrouillée,
     // on affiche immédiatement les messages existants (0 flash, 0 écran vide).
-    final cachedConvId =
-        ChatService.instance.cachedConversationId(widget.otherId);
+    AdminService.instance.loadAdminIds();
+    if (widget.support && widget.conversationId != null) {
+      _conversationId = widget.conversationId;
+      PushService.activeConversationId = _conversationId;
+      _messagesStream =
+          ChatService.instance.messagesStream(widget.conversationId!);
+      _hasLock = false;
+      _unlocked = true;
+      _loading = false;
+    }
+    final cachedConvId = widget.support
+        ? null
+        : ChatService.instance.cachedConversationId(widget.otherId);
     if (cachedConvId != null) {
       final cachedLock = ChatService.instance.cachedHasLock(cachedConvId);
       final cachedMsgs = ChatService.instance.cachedMessages(cachedConvId);
@@ -133,7 +159,9 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _open() async {
     try {
       final convId = _conversationId ??
-          await ChatService.instance.conversationWith(widget.otherId);
+          (widget.support
+              ? await AdminService.instance.supportConversationId()
+              : await ChatService.instance.conversationWith(widget.otherId));
       if (!mounted) return;
       _messagesStream ??= ChatService.instance.messagesStream(convId);
 
@@ -149,9 +177,11 @@ class _ChatPageState extends State<ChatPage> {
       if (!mounted) return;
 
       final wallpaper = results[0] as String;
-      final blocked = results[1] as bool;
-      final hasLock = results[2] as bool;
-      final bannerDismissed = results[3] as bool;
+      // Chan admin lan: pa gen verrouillage, pa gen blokaj pèsonèl,
+      // pa gen banyè kontak — se yon chan ofisyèl apa.
+      final blocked = widget.support ? false : results[1] as bool;
+      final hasLock = widget.support ? false : results[2] as bool;
+      final bannerDismissed = widget.support ? true : results[3] as bool;
       final otherProfile = results[4] as Map<String, dynamic>?;
 
       PushService.activeConversationId = convId;
@@ -565,16 +595,17 @@ class _ChatPageState extends State<ChatPage> {
                     _showWallpaperPicker();
                   },
                 ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.lock_outline_rounded,
-                  color: const Color(0xFF8B7CF0),
-                  title: _hasLock ? t('changeLock') : t('lockChat'),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _showSetLockDialog();
-                  },
-                ),
+                if (!widget.support)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.lock_outline_rounded,
+                    color: const Color(0xFF8B7CF0),
+                    title: _hasLock ? t('changeLock') : t('lockChat'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      _showSetLockDialog();
+                    },
+                  ),
                 if (_hasLock)
                   _SheetOption(
                     dark: widget.dark,
@@ -586,22 +617,23 @@ class _ChatPageState extends State<ChatPage> {
                       _showRemoveLockDialog();
                     },
                   ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: _blockedByMe
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.block_rounded,
-                  color: const Color(0xFFEF4444),
-                  title: _blockedByMe ? t('unblock') : t('block'),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    if (_blockedByMe) {
-                      _unblock();
-                    } else {
-                      _confirmBlock();
-                    }
-                  },
-                ),
+                if (!widget.support)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: _blockedByMe
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.block_rounded,
+                    color: const Color(0xFFEF4444),
+                    title: _blockedByMe ? t('unblock') : t('block'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      if (_blockedByMe) {
+                        _unblock();
+                      } else {
+                        _confirmBlock();
+                      }
+                    },
+                  ),
               ],
             ),
           ),
@@ -1333,10 +1365,9 @@ class _ChatPageState extends State<ChatPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    _displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  LiveAdminNameRow(
+                    userId: widget.otherId,
+                    name: _displayName,
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
@@ -1430,48 +1461,51 @@ class _ChatPageState extends State<ChatPage> {
         ),
       ),
       actions: [
-        Container(
-          width: 40,
-          height: 40,
-          margin: const EdgeInsets.only(right: 4),
-          decoration: BoxDecoration(
-            color: _blue.withValues(alpha: widget.dark ? 0.22 : 0.12),
-            shape: BoxShape.circle,
-          ),
-          child: IconButton(
-            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(t('soon'))),
+        if (!widget.support)
+          Container(
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.only(right: 4),
+            decoration: BoxDecoration(
+              color: _blue.withValues(alpha: widget.dark ? 0.22 : 0.12),
+              shape: BoxShape.circle,
             ),
-            tooltip: t('games'),
-            icon: const Icon(Icons.sports_esports_rounded,
-                size: 21, color: _blue),
-            padding: EdgeInsets.zero,
+            child: IconButton(
+              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(t('soon'))),
+              ),
+              tooltip: t('games'),
+              icon: const Icon(Icons.sports_esports_rounded,
+                  size: 21, color: _blue),
+              padding: EdgeInsets.zero,
+            ),
           ),
-        ),
-        IconButton(
-          onPressed: () => CallService.instance.startCall(
-            context: context,
-            callType: CallType.audio,
-            phone: widget.phone,
-            calleeId: widget.otherId,
-            displayName: _displayName,
-            photoUrl: widget.photoUrl,
+        if (!widget.support)
+          IconButton(
+            onPressed: () => CallService.instance.startCall(
+              context: context,
+              callType: CallType.audio,
+              phone: widget.phone,
+              calleeId: widget.otherId,
+              displayName: _displayName,
+              photoUrl: widget.photoUrl,
+            ),
+            tooltip: t('call'),
+            icon: Icon(Icons.call_rounded, size: 24, color: p.fg),
           ),
-          tooltip: t('call'),
-          icon: Icon(Icons.call_rounded, size: 24, color: p.fg),
-        ),
-        IconButton(
-          onPressed: () => CallService.instance.startCall(
-            context: context,
-            callType: CallType.video,
-            phone: widget.phone,
-            calleeId: widget.otherId,
-            displayName: _displayName,
-            photoUrl: widget.photoUrl,
+        if (!widget.support)
+          IconButton(
+            onPressed: () => CallService.instance.startCall(
+              context: context,
+              callType: CallType.video,
+              phone: widget.phone,
+              calleeId: widget.otherId,
+              displayName: _displayName,
+              photoUrl: widget.photoUrl,
+            ),
+            tooltip: t('video'),
+            icon: Icon(Icons.videocam_rounded, size: 27, color: p.fg),
           ),
-          tooltip: t('video'),
-          icon: Icon(Icons.videocam_rounded, size: 27, color: p.fg),
-        ),
         IconButton(
           onPressed: _showChatSettings,
           tooltip: t('chatSettings'),

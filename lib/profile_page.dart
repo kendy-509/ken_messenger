@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'admin_page.dart';
+import 'admin_service.dart';
+import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'contacts_page.dart';
@@ -16,6 +19,7 @@ class ProfilePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    AdminService.instance.loadAdminIds();
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
@@ -78,13 +82,40 @@ class ProfilePage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                name,
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: fg,
-                                ),
+                              ValueListenableBuilder<Set<String>>(
+                                valueListenable:
+                                    AdminService.instance.adminIdsNotifier,
+                                builder: (context, adminIds, _) {
+                                  final isAdmin =
+                                      AdminService.instance.iAmAdmin;
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      AdminNameRow(
+                                        name: name,
+                                        isAdmin: isAdmin,
+                                        badgeSize: 21,
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w800,
+                                          color: fg,
+                                        ),
+                                      ),
+                                      if (isAdmin) ...[
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          t('founderAdmin'),
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: adminBlue,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  );
+                                },
                               ),
                               const SizedBox(height: 3),
                               Text(
@@ -96,6 +127,40 @@ class ProfilePage extends StatelessWidget {
                         ),
                       ],
                     ),
+                  ),
+                  ValueListenableBuilder<Set<String>>(
+                    valueListenable: AdminService.instance.adminIdsNotifier,
+                    builder: (context, _, __) => AdminService.instance.iAmAdmin
+                        ? Column(
+                            children: [
+                              _SectionTitle(t('adminPanel'), sub),
+                              _Group(
+                                dark: dark,
+                                children: [
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.admin_panel_settings_rounded,
+                                    label: t('adminPanel'),
+                                    trailing: t('adminTitle'),
+                                    onTap: () => _push(
+                                      context,
+                                      AdminPanelPage(dark: dark),
+                                    ),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.campaign_rounded,
+                                    label: t('announcements'),
+                                    onTap: () => _push(
+                                      context,
+                                      AnnouncementsPage(dark: dark),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          )
+                        : const SizedBox.shrink(),
                   ),
                   _SectionTitle(t('account'), sub),
                   _Group(

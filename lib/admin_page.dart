@@ -1,0 +1,956 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'admin_service.dart';
+import 'admin_widgets.dart';
+import 'app_settings.dart';
+import 'chat_page.dart';
+import 'chat_service.dart';
+import 'contacts_page.dart';
+
+/// Panel admin Ken Messenger (sèl Kendy, wòl sou sèvè a):
+/// diskisyon paralèl yo (mesaj chan anvlòp la), itilizatè + bloke/
+/// debloke, rapò moun voye yo, anons ofisyèl, estatistik.
+/// Admin lan pa li mesaj prive moun: sèlman rapò + chan anvlòp la.
+const _blue = Color(0xFF2F7CF6);
+
+class _Palette {
+  const _Palette(this.dark);
+  final bool dark;
+  Color get bg => dark ? const Color(0xFF0B0B0D) : const Color(0xFFF7F7F9);
+  Color get fg => dark ? Colors.white : const Color(0xFF111114);
+  Color get sub => dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+  Color get card => dark ? const Color(0xFF17171B) : Colors.white;
+  Color get field => dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4);
+}
+
+String _dateLabel(DateTime at) {
+  final d = at.day.toString().padLeft(2, '0');
+  final m = at.month.toString().padLeft(2, '0');
+  final h = at.hour.toString().padLeft(2, '0');
+  final min = at.minute.toString().padLeft(2, '0');
+  return '$d/$m ${at.year} · $h:$min';
+}
+
+/// Banyè anons ofisyèl la ant Statut ak Discussions sou akèy la:
+/// dènye anons lan + badj lè gen nouvo. Peze l louvri chan anons la.
+class AnnouncementBanner extends StatefulWidget {
+  const AnnouncementBanner({super.key, required this.dark});
+
+  final bool dark;
+
+  @override
+  State<AnnouncementBanner> createState() => _AnnouncementBannerState();
+}
+
+class _AnnouncementBannerState extends State<AnnouncementBanner> {
+  late final Stream<AnnouncementBannerData> _stream =
+      AdminService.instance.announcementBannerStream();
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final t = AppSettings.instance.t;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    return StreamBuilder<AnnouncementBannerData>(
+      stream: _stream,
+      builder: (context, snapshot) {
+        final latest = snapshot.data?.latest;
+        if (latest == null) return const SizedBox.shrink();
+        final unread = snapshot.data?.unread ?? 0;
+        return Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: GestureDetector(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => AnnouncementsPage(dark: dark),
+              ),
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? const [Color(0xFF14304D), Color(0xFF17171B)]
+                      : const [Color(0xFFE3F0FE), Colors.white],
+                ),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: _blue.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: const BoxDecoration(
+                      color: _blue,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.campaign_rounded,
+                      size: 23,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                t('announcements'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: _blue,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            const AdminBadge(size: 15),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          latest.title.isEmpty ? latest.body : latest.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: fg,
+                          ),
+                        ),
+                        Text(
+                          _dateLabel(latest.createdAt),
+                          style: TextStyle(fontSize: 12, color: sub),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (unread > 0)
+                    Container(
+                      constraints:
+                          const BoxConstraints(minWidth: 23, minHeight: 23),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: _blue,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: _blue.withValues(alpha: 0.45),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: Text(
+                          unread > 99 ? '99+' : '$unread',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Chan anons ofisyèl la: sèl admin pibliye/siprime, tout moun li,
+/// yo pa ka reponn. Siprime = efase sou sèvè a pou tout moun.
+class AnnouncementsPage extends StatefulWidget {
+  const AnnouncementsPage({super.key, required this.dark});
+
+  final bool dark;
+
+  @override
+  State<AnnouncementsPage> createState() => _AnnouncementsPageState();
+}
+
+class _AnnouncementsPageState extends State<AnnouncementsPage> {
+  late final Stream<List<Announcement>> _stream =
+      AdminService.instance.announcementsStream();
+  bool _markedRead = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AdminService.instance.loadAdminIds();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final p = _Palette(dark);
+    final t = AppSettings.instance.t;
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: p.fg,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: Icon(Icons.arrow_back_rounded, size: 26, color: p.fg),
+        ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                t('announcements'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const AdminBadge(size: 19),
+          ],
+        ),
+      ),
+      floatingActionButton: ValueListenableBuilder<Set<String>>(
+        valueListenable: AdminService.instance.adminIdsNotifier,
+        builder: (context, _, __) => AdminService.instance.iAmAdmin
+            ? FloatingActionButton.extended(
+                backgroundColor: _blue,
+                foregroundColor: Colors.white,
+                onPressed: () => _publish(context),
+                icon: const Icon(Icons.campaign_rounded),
+                label: Text(t('announcementNew')),
+              )
+            : const SizedBox.shrink(),
+      ),
+      body: StreamBuilder<List<Announcement>>(
+        stream: _stream,
+        builder: (context, snapshot) {
+          final list = snapshot.data ?? const <Announcement>[];
+          if (snapshot.hasData && !_markedRead && list.isNotEmpty) {
+            _markedRead = true;
+            unawaited(AdminService.instance.markAnnouncementsRead(list));
+          }
+          if (snapshot.hasData && list.isEmpty) {
+            return Center(
+              child: Text(t('noAnnouncement'),
+                  style: TextStyle(fontSize: 15, color: p.sub)),
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.fromLTRB(22, 10, 22, 110),
+            itemCount: list.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final a = list[index];
+              return Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: _blue.withValues(alpha: 0.25)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const AdminBadge(size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          t('adminTitle'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: adminBlue,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          _dateLabel(a.createdAt),
+                          style: TextStyle(fontSize: 12, color: p.sub),
+                        ),
+                        if (AdminService.instance.iAmAdmin)
+                          IconButton(
+                            onPressed: () => _delete(context, a),
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 21, color: Color(0xFFE5484D)),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                          ),
+                      ],
+                    ),
+                    if (a.title.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        a.title,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Text(
+                      a.body,
+                      style: TextStyle(fontSize: 15, color: p.fg, height: 1.4),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _publish(BuildContext context) async {
+    final t = AppSettings.instance.t;
+    final titleController = TextEditingController();
+    final bodyController = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(t('announcementNew')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleController,
+              autofocus: true,
+              decoration: InputDecoration(hintText: t('announcementTitle')),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: bodyController,
+              maxLines: 4,
+              decoration: InputDecoration(hintText: t('announcementBody')),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(t('publish')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || bodyController.text.trim().isEmpty) return;
+    try {
+      await AdminService.instance.publishAnnouncement(
+        title: titleController.text,
+        body: bodyController.text,
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('error'))));
+      }
+    }
+  }
+
+  Future<void> _delete(BuildContext context, Announcement a) async {
+    final t = AppSettings.instance.t;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        content: Text(t('deleteAnnouncementConfirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFD64545)),
+            child: Text(t('deleteForEveryone')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await AdminService.instance.deleteAnnouncement(a.id);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('error'))));
+      }
+    }
+  }
+}
+
+/// Panel admin lan nan pwofil Kendy a sèlman.
+class AdminPanelPage extends StatefulWidget {
+  const AdminPanelPage({super.key, required this.dark});
+
+  final bool dark;
+
+  @override
+  State<AdminPanelPage> createState() => _AdminPanelPageState();
+}
+
+class _AdminPanelPageState extends State<AdminPanelPage> {
+  int _tab = 0; // 0 diskisyon, 1 itilizatè, 2 rapò, 3 anons, 4 estatistik
+  late final Stream<List<ConversationSummary>> _supportStream =
+      ChatService.instance.supportSummariesStream();
+  late final Stream<List<UserReport>> _reportsStream =
+      AdminService.instance.reportsStream();
+  Future<List<AdminUserRow>>? _usersFuture;
+  Future<AdminStats>? _statsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    AdminService.instance.loadAdminIds();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final p = _Palette(dark);
+    final t = AppSettings.instance.t;
+    final tabs = [
+      (Icons.mail_rounded, t('adminDiscussions')),
+      (Icons.people_alt_rounded, t('adminUsers')),
+      (Icons.flag_rounded, t('adminReports')),
+      (Icons.campaign_rounded, t('announcements')),
+      (Icons.bar_chart_rounded, t('adminStats')),
+    ];
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: p.fg,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: Icon(Icons.arrow_back_rounded, size: 26, color: p.fg),
+        ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              t('adminPanel'),
+              style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+            ),
+            const SizedBox(width: 6),
+            const AdminBadge(size: 20),
+            const SizedBox(width: 6),
+            const AdminTitleChip(),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          SizedBox(
+            height: 48,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              itemCount: tabs.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final selected = _tab == index;
+                return GestureDetector(
+                  onTap: () => setState(() => _tab = index),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: selected ? _blue : p.card,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: selected
+                            ? _blue
+                            : (dark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.black.withValues(alpha: 0.06)),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(tabs[index].$1,
+                            size: 18, color: selected ? Colors.white : p.fg),
+                        const SizedBox(width: 7),
+                        Text(
+                          tabs[index].$2,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: selected ? Colors.white : p.fg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: switch (_tab) {
+              0 => _supportTab(p, t),
+              1 => _usersTab(p, t),
+              2 => _reportsTab(p, t),
+              3 => AnnouncementsPage(dark: widget.dark),
+              _ => _statsTab(p, t),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Diskisyon paralèl yo: mesaj chan anvlòp la rive isit la,
+  /// non moun lan klikab, reponn nòmal nan menm entèfas la.
+  Widget _supportTab(_Palette p, String Function(String) t) {
+    return StreamBuilder<List<ConversationSummary>>(
+      stream: _supportStream,
+      builder: (context, snapshot) {
+        final list = snapshot.data ?? const <ConversationSummary>[];
+        if (snapshot.hasData && list.isEmpty) {
+          return Center(
+            child: Text(t('supportEmpty'),
+                style: TextStyle(fontSize: 15, color: p.sub)),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+          children: [
+            for (final summary in list)
+              PersonTile(
+                dark: widget.dark,
+                name: summary.otherName,
+                phone: summary.otherPhone,
+                photoUrl: summary.otherPhotoUrl,
+                calleeId: summary.otherId,
+                subtitle: _supportPreview(summary),
+                trailingTime: summary.lastMessage == null
+                    ? null
+                    : formatChatTime(summary.lastMessage!.createdAt),
+                badgeCount: summary.unreadCount,
+                isAdmin: summary.otherIsAdmin,
+                onTileTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatPage(
+                      dark: widget.dark,
+                      otherId: summary.otherId,
+                      name: summary.otherName,
+                      phone: summary.otherPhone,
+                      photoUrl: summary.otherPhotoUrl,
+                      conversationId: summary.conversationId,
+                      support: true,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _usersTab(_Palette p, String Function(String) t) {
+    _usersFuture ??= AdminService.instance.users();
+    return FutureBuilder<List<AdminUserRow>>(
+      future: _usersFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+              child: Text(t('error'), style: TextStyle(color: p.sub)));
+        }
+        final users = snapshot.data;
+        if (users == null) return const SizedBox.shrink();
+        return RefreshIndicator(
+          onRefresh: () async {
+            setState(() => _usersFuture = AdminService.instance.users());
+            await _usersFuture;
+          },
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+            itemCount: users.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final user = users[index];
+              return Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Row(
+                  children: [
+                    GestureDetector(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PersonProfilePage(
+                            dark: widget.dark,
+                            name: user.name,
+                            phone: user.phone,
+                            photoUrl: user.photoUrl,
+                            calleeId: user.id,
+                          ),
+                        ),
+                      ),
+                      child: PersonAvatar(
+                        name: user.name,
+                        radius: 26,
+                        photoUrl: user.photoUrl,
+                        openOnTap: true,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AdminNameRow(
+                            name: user.name,
+                            isAdmin: user.isAdmin,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.fg,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            [
+                              user.phone,
+                              if (user.banned) t('bannedAccount'),
+                              if (user.reportCount > 0)
+                                '${t('adminReports')}: ${user.reportCount}',
+                            ].join(' · '),
+                            style: TextStyle(
+                              fontSize: 13,
+                              color:
+                                  user.banned ? const Color(0xFFE5484D) : p.sub,
+                              fontWeight: user.banned
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!user.isAdmin)
+                      IconButton(
+                        tooltip: user.banned ? t('unbanUser') : t('banUser'),
+                        onPressed: () => _toggleBan(context, user),
+                        icon: Icon(
+                          user.banned
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.block_rounded,
+                          color: user.banned
+                              ? const Color(0xFF22C55E)
+                              : const Color(0xFFE5484D),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _toggleBan(BuildContext context, AdminUserRow user) async {
+    final t = AppSettings.instance.t;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(user.banned ? t('unbanUser') : t('banUser')),
+        content: Text(user.banned ? t('unbanConfirm') : t('banConfirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: user.banned
+                  ? const Color(0xFF22C55E)
+                  : const Color(0xFFD64545),
+            ),
+            child: Text(user.banned ? t('unbanUser') : t('banUser')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await AdminService.instance
+          .setBanned(userId: user.id, banned: !user.banned);
+      if (mounted) {
+        setState(() => _usersFuture = AdminService.instance.users());
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('error'))));
+      }
+    }
+  }
+
+  Widget _reportsTab(_Palette p, String Function(String) t) {
+    return StreamBuilder<List<UserReport>>(
+      stream: _reportsStream,
+      builder: (context, snapshot) {
+        final list = snapshot.data ?? const <UserReport>[];
+        if (snapshot.hasData && list.isEmpty) {
+          return Center(
+            child: Text(t('noReports'),
+                style: TextStyle(fontSize: 15, color: p.sub)),
+          );
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+          itemCount: list.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (context, index) {
+            final report = list[index];
+            return Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.card,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => PersonProfilePage(
+                              dark: widget.dark,
+                              name: report.reportedName,
+                              phone: report.reportedPhone,
+                              photoUrl: report.reportedPhotoUrl,
+                              calleeId: report.reportedId,
+                            ),
+                          ),
+                        ),
+                        child: PersonAvatar(
+                          name: report.reportedName,
+                          radius: 24,
+                          photoUrl: report.reportedPhotoUrl,
+                          openOnTap: true,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            GestureDetector(
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => PersonProfilePage(
+                                    dark: widget.dark,
+                                    name: report.reportedName,
+                                    phone: report.reportedPhone,
+                                    photoUrl: report.reportedPhotoUrl,
+                                    calleeId: report.reportedId,
+                                  ),
+                                ),
+                              ),
+                              child: Text(
+                                report.reportedName.isEmpty
+                                    ? report.reportedPhone
+                                    : report.reportedName,
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: p.fg,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${t('reportedBy')} ${report.reporterName.isEmpty ? report.reporterPhone : report.reporterName} · ${_dateLabel(report.createdAt)}',
+                              style: TextStyle(fontSize: 12.5, color: p.sub),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: (report.isOpen
+                                  ? const Color(0xFFE5484D)
+                                  : const Color(0xFF22C55E))
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          report.isOpen ? t('reportOpen') : t('reportResolved'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: report.isOpen
+                                ? const Color(0xFFE5484D)
+                                : const Color(0xFF22C55E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    report.reason,
+                    style: TextStyle(fontSize: 14.5, color: p.fg, height: 1.35),
+                  ),
+                  if (report.isOpen) ...[
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          try {
+                            await AdminService.instance
+                                .resolveReport(report.id);
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(t('error'))));
+                            }
+                          }
+                        },
+                        style: FilledButton.styleFrom(backgroundColor: _blue),
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(t('resolveReport')),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _statsTab(_Palette p, String Function(String) t) {
+    _statsFuture ??= AdminService.instance.stats();
+    return FutureBuilder<AdminStats>(
+      future: _statsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+              child: Text(t('error'), style: TextStyle(color: p.sub)));
+        }
+        final stats = snapshot.data;
+        if (stats == null) return const SizedBox.shrink();
+        final cards = [
+          (Icons.people_alt_rounded, t('statsUsers'), stats.users),
+          (Icons.person_add_alt_1_rounded, t('statsNewToday'), stats.newToday),
+          (Icons.calendar_month_rounded, t('statsNewWeek'), stats.newWeek),
+          (Icons.mail_rounded, t('statsSupport'), stats.supportConversations),
+          (Icons.flag_rounded, t('statsOpenReports'), stats.openReports),
+          (Icons.block_rounded, t('statsBanned'), stats.banned),
+          (
+            Icons.campaign_rounded,
+            t('statsAnnouncements'),
+            stats.announcements
+          ),
+        ];
+        return RefreshIndicator(
+          onRefresh: () async {
+            setState(() => _statsFuture = AdminService.instance.stats());
+            await _statsFuture;
+          },
+          child: GridView.count(
+            padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+            crossAxisCount: 2,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
+            childAspectRatio: 1.35,
+            children: [
+              for (final card in cards)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: _blue.withValues(alpha: 0.22)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(card.$1, size: 26, color: _blue),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${card.$3}',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                      Text(
+                        card.$2,
+                        style: TextStyle(fontSize: 13, color: p.sub),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Aperçu dènye mesaj diskisyon paralèl la nan panel la.
+String _supportPreview(ConversationSummary summary) {
+  final t = AppSettings.instance.t;
+  final m = summary.lastMessage;
+  if (m == null) return summary.otherPhone;
+  final prefix =
+      m.senderId == ChatService.instance.myId ? '${t('you')} : ' : '';
+  return switch (m.kind) {
+    'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
+    'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
+    'voice' => '$prefix🎤 ${t('voiceMessage')}',
+    _ => '$prefix${m.body}',
+  };
+}
