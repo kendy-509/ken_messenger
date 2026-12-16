@@ -51,6 +51,8 @@ void main() {
       );
       await tester.pump();
       expect(find.byIcon(Icons.mail_rounded), findsOneWidget);
+      // Etikèt la di klèman se la moun ekri admin lan.
+      expect(find.text("Écrire à l'admin"), findsOneWidget);
     });
   });
 

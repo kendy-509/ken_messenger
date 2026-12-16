@@ -422,8 +422,12 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       ChatService.instance.supportSummariesStream();
   late final Stream<List<UserReport>> _reportsStream =
       AdminService.instance.reportsStream();
-  Future<List<AdminUserRow>>? _usersFuture;
-  Future<AdminStats>? _statsFuture;
+  // Itilizatè an tan reyèl: okenn rafrechi manyèl.
+  late final Stream<List<AdminUserRow>> _usersStream =
+      AdminService.instance.usersStream();
+  // Estatistik an tan reyèl: chif yo chanje pou kont yo, san refresh.
+  late final Stream<AdminStats> _statsStream =
+      AdminService.instance.statsStream();
 
   @override
   void initState() {
@@ -580,9 +584,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   }
 
   Widget _usersTab(_Palette p, String Function(String) t) {
-    _usersFuture ??= AdminService.instance.users();
-    return FutureBuilder<List<AdminUserRow>>(
-      future: _usersFuture,
+    return StreamBuilder<List<AdminUserRow>>(
+      stream: _usersStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(
@@ -590,12 +593,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         }
         final users = snapshot.data;
         if (users == null) return const SizedBox.shrink();
-        return RefreshIndicator(
-          onRefresh: () async {
-            setState(() => _usersFuture = AdminService.instance.users());
-            await _usersFuture;
-          },
-          child: ListView.separated(
+        return ListView.separated(
             padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
             itemCount: users.length,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -680,7 +678,6 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                 ),
               );
             },
-          ),
         );
       },
     );
@@ -715,9 +712,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     try {
       await AdminService.instance
           .setBanned(userId: user.id, banned: !user.banned);
-      if (mounted) {
-        setState(() => _usersFuture = AdminService.instance.users());
-      }
+      // Lis la mete ajou an tan reyèl pou kont li.
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -868,9 +863,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   }
 
   Widget _statsTab(_Palette p, String Function(String) t) {
-    _statsFuture ??= AdminService.instance.stats();
-    return FutureBuilder<AdminStats>(
-      future: _statsFuture,
+    return StreamBuilder<AdminStats>(
+      stream: _statsStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(
@@ -891,12 +885,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             stats.announcements
           ),
         ];
-        return RefreshIndicator(
-          onRefresh: () async {
-            setState(() => _statsFuture = AdminService.instance.stats());
-            await _statsFuture;
-          },
-          child: GridView.count(
+        // An tan reyèl: okenn rafrechi manyèl.
+        return GridView.count(
             padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
             crossAxisCount: 2,
             mainAxisSpacing: 12,
@@ -933,7 +923,6 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                   ),
                 ),
             ],
-          ),
         );
       },
     );

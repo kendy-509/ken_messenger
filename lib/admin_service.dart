@@ -505,6 +505,8 @@ class AdminService {
   // Panel admin: itilizatè, bloke/debloke, estatistik.
   // Tout verifye sou sèvè a (RLS + RPC): kliyan an pa ka foje wòl la.
   // ------------------------------------------------------------------------
+  List<AdminUserRow>? _cachedUsers;
+
   Future<List<AdminUserRow>> users() async {
     final results = await Future.wait<List<dynamic>>([
       _client
@@ -523,7 +525,7 @@ class AdminService {
       reportCounts[id] = (reportCounts[id] ?? 0) + 1;
     }
     final adminIds = await loadAdminIds();
-    return [
+    final rows = [
       for (final raw in results[0])
         () {
           final p = Map<String, dynamic>.from(raw as Map);
@@ -542,7 +544,18 @@ class AdminService {
           );
         }(),
     ];
+    _cachedUsers = rows;
+    return rows;
   }
+
+  /// Lis itilizatè yo an tan reyèl: nouvo kont, blokaj, rapò oswa
+  /// chanjman wòl parèt pou kont yo, san rafrechi manyèl.
+  Stream<List<AdminUserRow>> usersStream() => _liveStream(
+        channelName: 'ken-admin-users-list',
+        tables: const ['profiles', 'user_bans', 'user_reports', 'admin_users'],
+        fetch: users,
+        cached: () => _cachedUsers,
+      );
 
   /// Bloke/debloke yon moun ki fè dezòd: RPC sèvè a verifye se admin
   /// vre, epi admin lan pa ka bloke tèt li ni yon lòt admin.
@@ -560,6 +573,88 @@ class AdminService {
 
   Future<AdminStats> stats() async {
     final result = await _client.rpc('admin_stats');
-    return AdminStats.fromJson(Map<String, dynamic>.from(result as Map));
+    final value =
+        AdminStats.fromJson(Map<String, dynamic>.from(result as Map));
+    _cachedStats = value;
+    return value;
+  }
+
+  // ------------------------------------------------------------------------
+  // Estatistik an tan reyèl: nenpòt chanjman sou tab ki bay chif yo
+  // (nouvo itilizatè, rapò, blokaj, anons, diskisyon admin) relanse
+  // kalkil sèvè a touswit, san refresh, san tann.
+  // ------------------------------------------------------------------------
+  AdminStats? _cachedStats;
+
+  Stream<AdminStats> statsStream() => _liveStream(
+        channelName: 'ken-admin-stats',
+        tables: const [
+          'profiles',
+          'user_reports',
+          'user_bans',
+          'announcements',
+          'conversations',
+        ],
+        fetch: stats,
+        cached: () => _cachedStats,
+      );
+
+  /// Kouran an tan reyèl: nenpòt chanjman sou tab yo relanse kalkil
+  /// sèvè a touswit (debounce 250 ms), san rafrechi manyèl.
+  Stream<T> _liveStream<T>({
+    required String channelName,
+    required List<String> tables,
+    required Future<T> Function() fetch,
+    required T? Function() cached,
+  }) {
+    late StreamController<T> controller;
+    RealtimeChannel? channel;
+    Timer? debounce;
+    var closed = false;
+
+    Future<void> refresh() async {
+      try {
+        final value = await fetch();
+        if (!closed) controller.add(value);
+      } catch (_) {
+        // San net: dènye done konnen yo rete afiche.
+        final last = cached();
+        if (!closed && last != null) controller.add(last);
+      }
+    }
+
+    void schedule() {
+      debounce?.cancel();
+      debounce = Timer(const Duration(milliseconds: 250), () {
+        if (!closed) unawaited(refresh());
+      });
+    }
+
+    controller = StreamController<T>(
+      onListen: () {
+        final last = cached();
+        if (last != null) controller.add(last);
+        unawaited(refresh());
+        final uid = myId ?? 'admin';
+        var ch = _client.channel(
+            '$channelName-$uid-${DateTime.now().microsecondsSinceEpoch}');
+        for (final table in tables) {
+          ch = ch.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: table,
+            callback: (_) => schedule(),
+          );
+        }
+        channel = ch.subscribe();
+      },
+      onCancel: () {
+        closed = true;
+        debounce?.cancel();
+        final ch = channel;
+        if (ch != null) unawaited(_client.removeChannel(ch));
+      },
+    );
+    return controller.stream;
   }
 }

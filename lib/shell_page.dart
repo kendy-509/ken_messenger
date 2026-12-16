@@ -445,15 +445,11 @@ class _HomeTabState extends State<_HomeTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Antèt la: ti sèk anvlòp ble a anlè agòch, « Ken
-                // Messenger » sou bò goch (pa nan mitan ankò), rechèch adwat.
+                // Antèt la: « Ken Messenger » reprann plas li agòch,
+                // ti sèk anvlòp admin lan adwat bò rechèch la, ak
+                // etikèt « Admin » pou moun konnen se la yo ekri admin.
                 Row(
                   children: [
-                    EnvelopeButton(
-                      dark: dark,
-                      onTap: () => _openAdminChannel(context),
-                    ),
-                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         'Ken Messenger',
@@ -465,6 +461,11 @@ class _HomeTabState extends State<_HomeTab> {
                         ),
                       ),
                     ),
+                    EnvelopeButton(
+                      dark: dark,
+                      onTap: () => _openAdminChannel(context),
+                    ),
+                    const SizedBox(width: 2),
                     IconButton(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -475,7 +476,7 @@ class _HomeTabState extends State<_HomeTab> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 Text(
                   t('status'),
                   style: TextStyle(

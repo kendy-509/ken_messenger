@@ -187,9 +187,10 @@ class LiveAdminNameRow extends StatelessWidget {
   }
 }
 
-/// Ti sèk anvlòp ble anlè agòch akèy la, jan modèl Kendy a:
-/// sèk ble 3D, anvlòp blan/ble nan mitan, chif mesaj poko li sou li,
-/// li rebondi lè gen nouvo mesaj, li kanpe lè moun lan li yo.
+/// Ti sèk anvlòp ble (34, yon ti kras pi gwo pase rechèch la) anlè adwat akèy la, bò rechèch la, jan modèl
+/// Kendy a: sèk ble 3D, anvlòp blan/ble nan mitan, etikèt « Admin »
+/// anba l pou moun konnen se la yo ekri admin lan, chif mesaj poko
+/// li sou li, li rebondi lè gen nouvo mesaj, li kanpe lè yo li yo.
 class EnvelopeButton extends StatefulWidget {
   const EnvelopeButton({
     super.key,
@@ -256,7 +257,7 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
               animation: _bounce,
               builder: (context, child) {
                 final dy = unread > 0
-                    ? -5.0 * Curves.easeInOut.transform(_bounce.value)
+                    ? -4.0 * Curves.easeInOut.transform(_bounce.value)
                     : 0.0;
                 return Transform.translate(
                   offset: Offset(0, dy),
@@ -267,8 +268,8 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    width: 46,
-                    height: 46,
+                    width: 34,
+                    height: 34,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       gradient: const LinearGradient(
@@ -278,7 +279,7 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                       ),
                       border: Border.all(
                         color: Colors.white.withValues(alpha: 0.85),
-                        width: 2.5,
+                        width: 2,
                       ),
                       boxShadow: [
                         BoxShadow(
@@ -291,15 +292,15 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                     ),
                     child: Center(
                       child: Container(
-                        width: 32,
-                        height: 32,
+                        width: 24,
+                        height: 24,
                         decoration: const BoxDecoration(
                           color: Colors.white,
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
                           Icons.mail_rounded,
-                          size: 20,
+                          size: 15,
                           color: Color(0xFF1D7BF0),
                         ),
                       ),
@@ -311,7 +312,7 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                       top: -5,
                       child: Container(
                         constraints:
-                            const BoxConstraints(minWidth: 21, minHeight: 21),
+                            const BoxConstraints(minWidth: 18, minHeight: 18),
                         padding: const EdgeInsets.symmetric(horizontal: 5),
                         decoration: BoxDecoration(
                           color: const Color(0xFFE5484D),
@@ -330,7 +331,7 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                           child: Text(
                             unread > 99 ? '99+' : '$unread',
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 10,
                               fontWeight: FontWeight.w800,
                               color: Colors.white,
                               height: 1,
@@ -339,6 +340,46 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                         ),
                       ),
                     ),
+                  // Etikèt klè: moun konnen se la yo ekri admin lan.
+                  Positioned(
+                    left: -34,
+                    right: -34,
+                    bottom: -6,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1565D8),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            width: 1.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF1D7BF0)
+                                  .withValues(alpha: 0.45),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Text(
+                          t('adminChannel'),
+                          softWrap: false,
+                          style: const TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            height: 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
