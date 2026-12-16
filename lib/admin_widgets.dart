@@ -187,12 +187,14 @@ class LiveAdminNameRow extends StatelessWidget {
   }
 }
 
-/// Ti sèk anvlòp ble (34, yon ti kras pi gwo pase rechèch la) anlè adwat akèy la, bò rechèch la, jan modèl
-/// Kendy a: sèk ble 3D, anvlòp blan/ble nan mitan, etikèt « Admin »
-/// anba l pou moun konnen se la yo ekri admin lan, chif mesaj poko
-/// li sou li, li rebondi lè gen nouvo mesaj, li kanpe lè yo li yo.
-class EnvelopeButton extends StatefulWidget {
-  const EnvelopeButton({
+/// Ti sèk Support ble (34, yon ti kras pi gwo pase rechèch la) anlè
+/// adwat akèy la, separe byen ak rechèch la (okenn kouvri): kas
+/// ekoutè nan mitan, ti etikèt kout « Support » anlè l, byen chita
+/// nan pwòp espas
+/// li pou moun konnen se la yo ekri admin lan, chif mesaj poko li
+/// sou li, li rebondi lè gen nouvo mesaj, li kanpe lè yo li yo.
+class SupportButton extends StatefulWidget {
+  const SupportButton({
     super.key,
     required this.dark,
     required this.onTap,
@@ -202,10 +204,10 @@ class EnvelopeButton extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<EnvelopeButton> createState() => _EnvelopeButtonState();
+  State<SupportButton> createState() => _SupportButtonState();
 }
 
-class _EnvelopeButtonState extends State<EnvelopeButton>
+class _SupportButtonState extends State<SupportButton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _bounce = AnimationController(
     vsync: this,
@@ -264,123 +266,130 @@ class _EnvelopeButtonState extends State<EnvelopeButton>
                   child: child,
                 );
               },
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF4FC3F7), Color(0xFF1565D8)],
+              // Pwòp espas li (54 lajè): etikèt la pa janm soti deyò
+              // pou kouvri rechèch la ki bò kote l.
+              child: SizedBox(
+                width: 54,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Etikèt kout anlè ikon an, byen chita: moun konnen
+                    // se la yo ekri admin lan.
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
                       ),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.85),
-                        width: 2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color:
-                              const Color(0xFF1D7BF0).withValues(alpha: 0.45),
-                          blurRadius: 12,
-                          offset: const Offset(0, 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1565D8),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          width: 1.5,
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color:
+                                const Color(0xFF1D7BF0).withValues(alpha: 0.45),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        t('support'),
+                        softWrap: false,
+                        style: const TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          height: 1,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF4FC3F7), Color(0xFF1565D8)],
+                            ),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              width: 2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF1D7BF0)
+                                    .withValues(alpha: 0.45),
+                                blurRadius: 12,
+                                offset: const Offset(0, 5),
+                              ),
+                            ],
+                          ),
+                          child: Center(
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.headset_mic_rounded,
+                                size: 17,
+                                color: Color(0xFF1D7BF0),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (unread > 0)
+                          Positioned(
+                            right: -5,
+                            top: -5,
+                            child: Container(
+                              constraints: const BoxConstraints(
+                                  minWidth: 18, minHeight: 18),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE5484D),
+                                shape: BoxShape.circle,
+                                border:
+                                    Border.all(color: Colors.white, width: 2),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFFE5484D)
+                                        .withValues(alpha: 0.5),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ],
+                              ),
+                              child: Center(
+                                child: Text(
+                                  unread > 99 ? '99+' : '$unread',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                    height: 1,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
-                    child: Center(
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.mail_rounded,
-                          size: 15,
-                          color: Color(0xFF1D7BF0),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (unread > 0)
-                    Positioned(
-                      right: -5,
-                      top: -5,
-                      child: Container(
-                        constraints:
-                            const BoxConstraints(minWidth: 18, minHeight: 18),
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE5484D),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFFE5484D)
-                                  .withValues(alpha: 0.5),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            unread > 99 ? '99+' : '$unread',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              height: 1,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  // Etikèt klè: moun konnen se la yo ekri admin lan.
-                  Positioned(
-                    left: -34,
-                    right: -34,
-                    bottom: -6,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1565D8),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF1D7BF0)
-                                  .withValues(alpha: 0.45),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          t('adminChannel'),
-                          softWrap: false,
-                          style: const TextStyle(
-                            fontSize: 8,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            height: 1,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

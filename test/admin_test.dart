@@ -41,18 +41,24 @@ void main() {
       expect(find.text('Admin'), findsNothing);
     });
 
-    testWidgets('anvlòp la parèt san chif lè pa gen mesaj', (tester) async {
+    testWidgets('Support la parèt san chif lè pa gen mesaj', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: EnvelopeButton(dark: false, onTap: () {}),
+            body: SupportButton(dark: false, onTap: () {}),
           ),
         ),
       );
       await tester.pump();
-      expect(find.byIcon(Icons.mail_rounded), findsOneWidget);
-      // Etikèt la di klèman se la moun ekri admin lan.
-      expect(find.text("Écrire à l'admin"), findsOneWidget);
+      // Kas ekoutè a + etikèt kout la: moun konnen se la yo ekri admin.
+      expect(find.byIcon(Icons.headset_mic_rounded), findsOneWidget);
+      expect(find.text('Support'), findsOneWidget);
+      expect(find.text("Écrire à l'admin"), findsNothing);
+      // Etikèt la chita anlè ikon an.
+      final labelY = tester.getTopLeft(find.text('Support')).dy;
+      final iconY =
+          tester.getTopLeft(find.byIcon(Icons.headset_mic_rounded)).dy;
+      expect(labelY, lessThan(iconY));
     });
   });
 

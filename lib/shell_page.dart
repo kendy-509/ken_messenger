@@ -446,8 +446,8 @@ class _HomeTabState extends State<_HomeTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Antèt la: « Ken Messenger » reprann plas li agòch,
-                // ti sèk anvlòp admin lan adwat bò rechèch la, ak
-                // etikèt « Admin » pou moun konnen se la yo ekri admin.
+                // ti sèk Support admin lan adwat, separe byen ak
+                // rechèch la, etikèt kout « Support » anlè l.
                 Row(
                   children: [
                     Expanded(
@@ -461,11 +461,12 @@ class _HomeTabState extends State<_HomeTab> {
                         ),
                       ),
                     ),
-                    EnvelopeButton(
+                    SupportButton(
                       dark: dark,
                       onTap: () => _openAdminChannel(context),
                     ),
-                    const SizedBox(width: 2),
+                    // Separasyon klè: Support la pa kole ak rechèch la.
+                    const SizedBox(width: 10),
                     IconButton(
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
