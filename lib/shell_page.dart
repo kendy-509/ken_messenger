@@ -482,13 +482,15 @@ class _HomeTabState extends State<_HomeTab> {
                               .where(
                                   (c) => !inChatIds.contains(c['profile_id']))
                               .toList();
-                          if (!summarySnap.hasData || !contactSnap.hasData) {
-                            // Pandan l ap chaje, pa montre splash vid la.
+                          if (!summarySnap.hasData) {
+                            // Kach la parèt enstantane; pandan premye
+                            // senkronizasyon an, pa montre splash vid la.
                             return const SizedBox.shrink();
                           }
                           if (summaries.isEmpty &&
                               archived.isEmpty &&
-                              otherContacts.isEmpty) {
+                              otherContacts.isEmpty &&
+                              contactSnap.hasData) {
                             return Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,

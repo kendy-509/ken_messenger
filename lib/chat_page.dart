@@ -1233,8 +1233,11 @@ class _ChatPageState extends State<ChatPage> {
                   child: DecoratedBox(
                     decoration: wallpaperDecoration(_wallpaper, widget.dark),
                     child: _loading
-                        ? const Center(
-                            child: CircularProgressIndicator(color: _blue))
+                        // Pa gen chajman k ap vire: mesaj kach yo
+                        // parèt enstantane, senkronizasyon an
+                        // background. Ka ra (verrouillage poko konnen):
+                        // fond la sèlman, san spinner.
+                        ? const SizedBox.shrink()
                         : _failed || convId == null
                             ? Center(
                                 child: Text(t('error'),

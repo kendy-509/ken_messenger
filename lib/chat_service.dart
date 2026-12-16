@@ -431,6 +431,27 @@ class ChatService {
                 entry.key.toString(), () => entry.value.toString());
           }
         }
+        final wallpapers = data['wallpapers'];
+        if (wallpapers is Map) {
+          for (final e in wallpapers.entries) {
+            _cachedWallpaperByConv.putIfAbsent(
+                e.key.toString(), () => e.value.toString());
+          }
+        }
+        final locks = data['locks'];
+        if (locks is Map) {
+          for (final e in locks.entries) {
+            _cachedLockByConv.putIfAbsent(
+                e.key.toString(), () => e.value == true);
+          }
+        }
+        final blocked = data['blocked'];
+        if (blocked is Map) {
+          for (final e in blocked.entries) {
+            _cachedBlockedByOther.putIfAbsent(
+                e.key.toString(), () => e.value == true);
+          }
+        }
         final pending = data['pending'];
         if (pending is List && _pendingMessages.isEmpty) {
           _pendingMessages.addAll([
@@ -469,8 +490,21 @@ class ChatService {
         },
         'pending': [for (final m in _pendingMessages) m.toRow()],
         'conv_by_other': Map<String, String>.from(_cachedConvIdByOther),
+        'wallpapers': Map<String, String>.from(_cachedWallpaperByConv),
+        'locks': Map<String, bool>.from(_cachedLockByConv),
+        'blocked': Map<String, bool>.from(_cachedBlockedByOther),
       }));
     });
+  }
+
+  /// Pre-chaje kach pèsistan an depi demaraj app la: Akèy la ak
+  /// diskisyon yo parèt enstantane, san spinner ni flash.
+  /// Senkronizasyon sèvè a fèt an background apre.
+  Future<void> preloadCache() async {
+    final uid = myId;
+    if (uid == null) return;
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
   }
 
   /// Dekoneksyon: efase kach kont lan nèt (memwa + fichye telefòn lan),
@@ -946,7 +980,7 @@ class ChatService {
     void scheduleRefresh() {
       if (closed) return;
       debounce?.cancel();
-      debounce = Timer(const Duration(milliseconds: 90), () {
+      debounce = Timer(const Duration(milliseconds: 250), () {
         if (!closed) unawaited(refresh());
       });
     }
@@ -1117,7 +1151,7 @@ class ChatService {
     void scheduleRefresh() {
       if (closed) return;
       debounce?.cancel();
-      debounce = Timer(const Duration(milliseconds: 100), () {
+      debounce = Timer(const Duration(milliseconds: 250), () {
         if (!closed) unawaited(refresh());
       });
     }
@@ -1581,6 +1615,7 @@ class ChatService {
           ? 'default'
           : (rows.first['wallpaper']?.toString()) ?? 'default';
       _cachedWallpaperByConv[conversationId] = value;
+    _persistSoon();
       return value;
     } catch (_) {
       return _cachedWallpaperByConv[conversationId] ?? 'default';
@@ -1601,6 +1636,7 @@ class ChatService {
       onConflict: 'user_id,conversation_id',
     );
     _cachedWallpaperByConv[conversationId] = value;
+    _persistSoon();
   }
 
   Future<void> _setChatFlag(
@@ -1683,6 +1719,7 @@ class ChatService {
           .limit(1);
       final blocked = rows.isNotEmpty;
       _cachedBlockedByOther[otherId] = blocked;
+    _persistSoon();
       return blocked;
     } catch (_) {
       return _cachedBlockedByOther[otherId] ?? false;
@@ -1697,6 +1734,7 @@ class ChatService {
       onConflict: 'blocker_id,blocked_id',
     );
     _cachedBlockedByOther[otherId] = true;
+    _persistSoon();
   }
 
   Future<void> unblock(String otherId) async {
@@ -1708,6 +1746,7 @@ class ChatService {
         .eq('blocker_id', uid)
         .eq('blocked_id', otherId);
     _cachedBlockedByOther[otherId] = false;
+    _persistSoon();
   }
 
   /// Verrouillage: modpas + mo kle, hash sou sèvè a sèlman.
@@ -1720,6 +1759,7 @@ class ChatService {
       );
       final locked = result == true;
       _cachedLockByConv[conversationId] = locked;
+    _persistSoon();
       return locked;
     } catch (_) {
       return _cachedLockByConv[conversationId] ?? false;
@@ -1740,6 +1780,7 @@ class ChatService {
       },
     );
     _cachedLockByConv[conversationId] = true;
+    _persistSoon();
   }
 
   /// Verifye modpas la OSWA mo kle a sou sèvè a.
@@ -1762,7 +1803,10 @@ class ChatService {
         params: {'conv': conversationId, 'secret': secret},
       );
       final removed = result == true;
-      if (removed) _cachedLockByConv[conversationId] = false;
+      if (removed) {
+      _cachedLockByConv[conversationId] = false;
+      _persistSoon();
+    }
       return removed;
     } catch (_) {
       return false;
