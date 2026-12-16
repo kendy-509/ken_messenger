@@ -6,6 +6,7 @@ import 'app_settings.dart';
 import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
+import 'chat_page.dart';
 import 'country_picker.dart';
 
 /// New Chat + New Contact: lis zanmi pwofesyonèl, rechèch, konpoze nimewo.
@@ -21,9 +22,47 @@ class _Palette {
   Color get field => dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4);
 }
 
-void _soon(BuildContext context) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(AppSettings.instance.t('soon'))),
+/// Louvri diskisyon an ak moun sa a. Si kont lan poko konnen,
+/// chèche l sou sèvè a pa nimewo a anvan.
+Future<void> openChat(
+  BuildContext context, {
+  required bool dark,
+  required String name,
+  required String phone,
+  String? photoUrl,
+  String? otherId,
+}) async {
+  var id = otherId;
+  var displayName = name;
+  var displayPhone = phone;
+  var displayPhoto = photoUrl;
+  if (id == null || id.isEmpty) {
+    final profile = await AuthService.instance.findProfileByPhone(phone);
+    if (!context.mounted) return;
+    if (profile == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppSettings.instance.t('notFound'))),
+      );
+      return;
+    }
+    id = profile['id'] as String?;
+    if (displayName.trim().isEmpty) {
+      displayName = (profile['display_name'] as String?) ?? '';
+    }
+    displayPhone = (profile['phone'] as String?) ?? phone;
+    displayPhoto ??= profile['photo_url'] as String?;
+  }
+  if (id == null || id.isEmpty || !context.mounted) return;
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ChatPage(
+        dark: dark,
+        otherId: id!,
+        name: displayName,
+        phone: displayPhone,
+        photoUrl: displayPhoto,
+      ),
+    ),
   );
 }
 
@@ -91,6 +130,12 @@ class PersonTile extends StatelessWidget {
     required this.phone,
     this.photoUrl,
     this.calleeId,
+    this.subtitle,
+    this.trailingTime,
+    this.badgeCount = 0,
+    this.onTileTap,
+    this.onTileLongPress,
+    this.pinned = false,
   });
 
   final bool dark;
@@ -99,74 +144,157 @@ class PersonTile extends StatelessWidget {
   final String? photoUrl;
   final String? calleeId;
 
+  /// Dènye mesaj la (lis diskisyon Akèy la); si li vid, nimewo a parèt.
+  final String? subtitle;
+  final String? trailingTime;
+  final int badgeCount;
+  final VoidCallback? onTileTap;
+  final VoidCallback? onTileLongPress;
+  final bool pinned;
+
   @override
   Widget build(BuildContext context) {
     final p = _Palette(dark);
     final t = AppSettings.instance.t;
     return GestureDetector(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => PersonProfilePage(
-            dark: dark,
-            name: name,
-            phone: phone,
-            photoUrl: photoUrl,
-            calleeId: calleeId,
-          ),
-        ),
-      ),
-      child: Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(22),
-      ),
-      child: Row(
-        children: [
-          PersonAvatar(name: name, radius: 27, photoUrl: photoUrl),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w700,
-                    color: p.fg,
+      onLongPress: onTileLongPress,
+      onTap: onTileTap ??
+          () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PersonProfilePage(
+                    dark: dark,
+                    name: name,
+                    phone: phone,
+                    photoUrl: photoUrl,
+                    calleeId: calleeId,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(phone, style: TextStyle(fontSize: 14, color: p.sub)),
-              ],
+              ),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            PersonAvatar(name: name, radius: 27, photoUrl: photoUrl),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    (subtitle == null || subtitle!.isEmpty) ? phone : subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight:
+                          badgeCount > 0 ? FontWeight.w700 : FontWeight.normal,
+                      color: badgeCount > 0 ? p.fg : p.sub,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          _RoundIcon(
-            dark: dark,
-            icon: Icons.chat_bubble_rounded,
-            tooltip: t('message'),
-            onTap: () => _soon(context),
-          ),
-          const SizedBox(width: 8),
-          _RoundIcon(
-            dark: dark,
-            icon: Icons.call_rounded,
-            tooltip: t('call'),
-            onTap: () => CallService.instance.startCall(
-              context: context,
-              callType: CallType.audio,
-              phone: phone,
-              calleeId: calleeId,
-              displayName: name,
-              photoUrl: photoUrl,
+            if (trailingTime != null || badgeCount > 0) ...[
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (pinned)
+                    const Icon(
+                      Icons.push_pin_rounded,
+                      size: 15,
+                      color: Color(0xFF2F7CF6),
+                    ),
+                  if (trailingTime != null)
+                    Text(
+                      trailingTime!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: badgeCount > 0
+                            ? FontWeight.w700
+                            : FontWeight.normal,
+                        color: badgeCount > 0 ? const Color(0xFF2F7CF6) : p.sub,
+                      ),
+                    ),
+                  if (badgeCount > 0) ...[
+                    const SizedBox(height: 4),
+                    Container(
+                      constraints:
+                          const BoxConstraints(minWidth: 23, minHeight: 23),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2F7CF6),
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color:
+                                const Color(0xFF2F7CF6).withValues(alpha: 0.45),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: Text(
+                          badgeCount > 99 ? '99+' : '$badgeCount',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(width: 10),
+            ],
+            _RoundIcon(
+              dark: dark,
+              icon: Icons.chat_bubble_rounded,
+              tooltip: t('message'),
+              onTap: () => openChat(
+                context,
+                dark: dark,
+                name: name,
+                phone: phone,
+                photoUrl: photoUrl,
+                otherId: calleeId,
+              ),
             ),
-          ),
-        ],
-      ),
+            const SizedBox(width: 8),
+            _RoundIcon(
+              dark: dark,
+              icon: Icons.call_rounded,
+              tooltip: t('call'),
+              onTap: () => CallService.instance.startCall(
+                context: context,
+                callType: CallType.audio,
+                phone: phone,
+                calleeId: calleeId,
+                displayName: name,
+                photoUrl: photoUrl,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -644,7 +772,14 @@ class PersonProfilePage extends StatelessWidget {
                   icon: Icons.chat_bubble_rounded,
                   label: t('message'),
                   color: const Color(0xFF8B7CF0),
-                  onTap: () => _soon(context),
+                  onTap: () => openChat(
+                    context,
+                    dark: dark,
+                    name: name,
+                    phone: phone,
+                    photoUrl: photoUrl,
+                    otherId: calleeId,
+                  ),
                 ),
                 const SizedBox(width: 22),
                 _ProfileAction(
@@ -816,7 +951,14 @@ class _DialerPageState extends State<DialerPage> {
           .showSnackBar(SnackBar(content: Text(t('notFound'))));
       return;
     }
-    _soon(context);
+    openChat(
+      context,
+      dark: widget.dark,
+      name: (_found!['display_name'] as String?) ?? '',
+      phone: (_found!['phone'] as String?) ?? _number,
+      photoUrl: _found!['photo_url'] as String?,
+      otherId: _found!['id'] as String?,
+    );
   }
 
   void _startDialerCall(CallType callType) {
@@ -949,24 +1091,23 @@ class _DialerPageState extends State<DialerPage> {
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                      for (var row = 0; row < 4; row++)
-                        SizedBox(
-                          height: 76,
-                          child: Row(
-                            children: [
-                              for (var col = 0; col < 3; col++)
-                                Expanded(
-                                  child: _DialKey(
-                                    dark: widget.dark,
-                                    digit: _keys[row * 3 + col].$1,
-                                    letters: _keys[row * 3 + col].$2,
-                                    onTap: () =>
-                                        _press(_keys[row * 3 + col].$1),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                  for (var row = 0; row < 4; row++)
+                    SizedBox(
+                      height: 76,
+                      child: Row(
+                        children: [
+                          for (var col = 0; col < 3; col++)
+                            Expanded(
+                              child: _DialKey(
+                                dark: widget.dark,
+                                digit: _keys[row * 3 + col].$1,
+                                letters: _keys[row * 3 + col].$2,
+                                onTap: () => _press(_keys[row * 3 + col].$1),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 18),
@@ -1030,35 +1171,36 @@ class _DialButtonState extends State<_DialButton> {
       onPointerUp: (_) => setState(() => _pressed = false),
       onPointerCancel: (_) => setState(() => _pressed = false),
       child: AnimatedScale(
-      scale: _pressed ? 0.94 : 1,
-      duration: const Duration(milliseconds: 110),
-      curve: Curves.easeOut,
-      child: SizedBox(
-        height: 56,
-        child: FilledButton.icon(
-          onPressed: widget.onTap,
-          onHover: (_) {},
-          style: FilledButton.styleFrom(
-            backgroundColor: widget.color,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
+        scale: _pressed ? 0.94 : 1,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOut,
+        child: SizedBox(
+          height: 56,
+          child: FilledButton.icon(
+            onPressed: widget.onTap,
+            onHover: (_) {},
+            style: FilledButton.styleFrom(
+              backgroundColor: widget.color,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(28),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ).copyWith(
+              overlayColor: WidgetStatePropertyAll(
+                Colors.white.withValues(alpha: 0.18),
+              ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-          ).copyWith(
-            overlayColor: WidgetStatePropertyAll(
-              Colors.white.withValues(alpha: 0.18),
+            icon: Icon(widget.icon, size: 20),
+            label: Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
             ),
-          ),
-          icon: Icon(widget.icon, size: 20),
-          label: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
           ),
         ),
-      ),
       ),
     );
   }

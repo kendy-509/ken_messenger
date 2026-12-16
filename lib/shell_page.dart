@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'call_service.dart';
+import 'chat_page.dart';
+import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'profile_page.dart';
 import 'status_page.dart';
@@ -33,11 +35,13 @@ class _ShellPageState extends State<ShellPage> {
     }
     AppSettings.instance.dark.value = s['dark'] == true;
     CallService.instance.startListening();
+    ChatService.instance.startGlobal();
   }
 
   @override
   void dispose() {
     CallService.instance.stopListening();
+    ChatService.instance.stopGlobal();
     super.dispose();
   }
 
@@ -366,15 +370,18 @@ class _HomeTab extends StatelessWidget {
         SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 14, 22, 0),
+            padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Antèt la byen santre, san espas initil.
                 Row(
                   children: [
+                    const SizedBox(width: 48),
                     Expanded(
                       child: Text(
                         'Ken Messenger',
+                        textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 24,
                           fontWeight: FontWeight.w800,
@@ -393,9 +400,18 @@ class _HomeTab extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 10),
+                Text(
+                  t('status'),
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 10),
                 StatusRow(dark: dark),
-                const SizedBox(height: 20),
+                const SizedBox(height: 14),
                 Text(
                   t('chats'),
                   style: TextStyle(
@@ -404,63 +420,92 @@ class _HomeTab extends StatelessWidget {
                     color: fg,
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 Expanded(
-                  child: StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: AuthService.instance.contactsStream(),
-                    builder: (context, snapshot) {
-                      final contacts = snapshot.data ?? const [];
-                      if (contacts.isEmpty) {
-                        return Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                  child: StreamBuilder<List<ConversationSummary>>(
+                    stream: ChatService.instance.summariesStream(),
+                    builder: (context, summarySnap) {
+                      final all = summarySnap.data ?? const [];
+                      final summaries =
+                          all.where((s) => !s.archived && !s.deleted).toList();
+                      final archived =
+                          all.where((s) => s.archived && !s.deleted).toList();
+                      return StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: AuthService.instance.contactsStream(),
+                        builder: (context, contactSnap) {
+                          final contacts = contactSnap.data ?? const [];
+                          final inChatIds = all.map((s) => s.otherId).toSet();
+                          final otherContacts = contacts
+                              .where(
+                                  (c) => !inChatIds.contains(c['profile_id']))
+                              .toList();
+                          if (summaries.isEmpty &&
+                              archived.isEmpty &&
+                              otherContacts.isEmpty) {
+                            return Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 92,
+                                    height: 92,
+                                    decoration: BoxDecoration(
+                                      color: dark
+                                          ? const Color(0xFF1C1C20)
+                                          : Colors.white
+                                              .withValues(alpha: 0.75),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.chat_bubble_outline_rounded,
+                                      size: 40,
+                                      color: Color(0xFF8B7CF0),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 20),
+                                  Text(
+                                    t('emptyTitle'),
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                      color: fg,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    t('emptyText'),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontSize: 14, color: sub),
+                                  ),
+                                  const SizedBox(height: 110),
+                                ],
+                              ),
+                            );
+                          }
+                          return ListView(
+                            padding: const EdgeInsets.only(bottom: 116),
                             children: [
-                              Container(
-                                width: 92,
-                                height: 92,
-                                decoration: BoxDecoration(
-                                  color: dark
-                                      ? const Color(0xFF1C1C20)
-                                      : Colors.white.withValues(alpha: 0.75),
-                                  shape: BoxShape.circle,
+                              if (archived.isNotEmpty)
+                                _ArchivedTile(
+                                  dark: dark,
+                                  count: archived.length,
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => _ArchivedPage(dark: dark),
+                                    ),
+                                  ),
                                 ),
-                                child: const Icon(
-                                  Icons.chat_bubble_outline_rounded,
-                                  size: 40,
-                                  color: Color(0xFF8B7CF0),
+                              for (final summary in summaries)
+                                _summaryTile(context, summary),
+                              for (final c in otherContacts)
+                                PersonTile(
+                                  dark: dark,
+                                  name: (c['contact_name'] as String?) ?? '',
+                                  phone: (c['contact_phone'] as String?) ?? '',
+                                  photoUrl: c['photo_url'] as String?,
+                                  calleeId: c['profile_id'] as String?,
                                 ),
-                              ),
-                              const SizedBox(height: 20),
-                              Text(
-                                t('emptyTitle'),
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: fg,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                t('emptyText'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 14, color: sub),
-                              ),
-                              const SizedBox(height: 110),
                             ],
-                          ),
-                        );
-                      }
-                      return ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 116),
-                        itemCount: contacts.length,
-                        itemBuilder: (context, i) {
-                          final c = contacts[i];
-                          return PersonTile(
-                            dark: dark,
-                            name: (c['contact_name'] as String?) ?? '',
-                            phone: (c['contact_phone'] as String?) ?? '',
-                            photoUrl: c['photo_url'] as String?,
-                            calleeId: c['profile_id'] as String?,
                           );
                         },
                       );
@@ -474,4 +519,392 @@ class _HomeTab extends StatelessWidget {
       ],
     );
   }
+
+  Widget _summaryTile(BuildContext context, ConversationSummary summary) {
+    return PersonTile(
+      dark: dark,
+      name: summary.otherName,
+      phone: summary.otherPhone,
+      photoUrl: summary.otherPhotoUrl,
+      calleeId: summary.otherId,
+      subtitle: chatPreview(summary),
+      trailingTime: summary.lastMessage == null
+          ? null
+          : formatChatTime(summary.lastMessage!.createdAt),
+      badgeCount: summary.unreadCount,
+      pinned: summary.pinned,
+      onTileTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatPage(
+            dark: dark,
+            otherId: summary.otherId,
+            name: summary.otherName,
+            phone: summary.otherPhone,
+            photoUrl: summary.otherPhotoUrl,
+          ),
+        ),
+      ),
+      onTileLongPress: () =>
+          showDiscussionOptions(context, dark: dark, summary: summary),
+    );
+  }
+}
+
+/// Kòmansman dènye mesaj la nan lis la, jan modèl la.
+String chatPreview(ConversationSummary summary) {
+  final t = AppSettings.instance.t;
+  final m = summary.lastMessage;
+  if (m == null) return summary.otherPhone;
+  final prefix =
+      m.senderId == ChatService.instance.myId ? '${t('you')} : ' : '';
+  return switch (m.kind) {
+    'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
+    'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
+    'voice' => '$prefix🎤 ${t('voiceMessage')}',
+    _ => '$prefix${m.body}',
+  };
+}
+
+/// Ranje « Archivées » anlè lis la lè gen diskisyon achive.
+class _ArchivedTile extends StatelessWidget {
+  const _ArchivedTile({
+    required this.dark,
+    required this.count,
+    required this.onTap,
+  });
+
+  final bool dark;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF1C1C20) : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: const BoxDecoration(
+                color: Color(0xFF2F7CF6),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.archive_rounded,
+                size: 26,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                t('archived'),
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                ),
+              ),
+            ),
+            Container(
+              constraints: const BoxConstraints(minWidth: 23, minHeight: 23),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF2F7CF6),
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF2F7CF6).withValues(alpha: 0.45),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Center(
+                child: Text(
+                  '$count',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Paj diskisyon achive yo: peze youn louvri l, kenbe l dezachive l
+/// (li repran plas li nan lis la) oswa efase l.
+class _ArchivedPage extends StatelessWidget {
+  const _ArchivedPage({required this.dark});
+
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0B0B0D) : Colors.white,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.arrow_back_rounded, size: 26, color: fg),
+                  ),
+                  Expanded(
+                    child: Text(
+                      t('archived'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 48),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: StreamBuilder<List<ConversationSummary>>(
+                  stream: ChatService.instance.summariesStream(),
+                  builder: (context, snapshot) {
+                    final archived = (snapshot.data ?? const [])
+                        .where((s) => s.archived && !s.deleted)
+                        .toList();
+                    if (archived.isEmpty) {
+                      return Center(
+                        child: Text(
+                          t('emptyTitle'),
+                          style: TextStyle(fontSize: 15, color: fg),
+                        ),
+                      );
+                    }
+                    return ListView(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      children: [
+                        for (final summary in archived)
+                          PersonTile(
+                            dark: dark,
+                            name: summary.otherName,
+                            phone: summary.otherPhone,
+                            photoUrl: summary.otherPhotoUrl,
+                            calleeId: summary.otherId,
+                            subtitle: chatPreview(summary),
+                            trailingTime: summary.lastMessage == null
+                                ? null
+                                : formatChatTime(
+                                    summary.lastMessage!.createdAt),
+                            badgeCount: summary.unreadCount,
+                            pinned: summary.pinned,
+                            onTileTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ChatPage(
+                                  dark: dark,
+                                  otherId: summary.otherId,
+                                  name: summary.otherName,
+                                  phone: summary.otherPhone,
+                                  photoUrl: summary.otherPhotoUrl,
+                                ),
+                              ),
+                            ),
+                            onTileLongPress: () => showDiscussionOptions(
+                              context,
+                              dark: dark,
+                              summary: summary,
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ti chan flou trè modèn lè w kenbe yon diskisyon: Archiver/Désarchiver,
+/// Épingler/Désépingler, Supprimer la discussion. Tout sou sèvè a.
+void showDiscussionOptions(
+  BuildContext context, {
+  required bool dark,
+  required ConversationSummary summary,
+}) {
+  final t = AppSettings.instance.t;
+  showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'discussion-options',
+    barrierColor: Colors.black.withValues(alpha: 0.18),
+    transitionDuration: const Duration(milliseconds: 320),
+    pageBuilder: (context, _, __) => const SizedBox.shrink(),
+    transitionBuilder: (dialogContext, animation, _, __) {
+      final curved =
+          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      return BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: 14 * curved.value,
+          sigmaY: 14 * curved.value,
+        ),
+        child: SafeArea(
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+              child: FadeTransition(
+                opacity: curved,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.12),
+                    end: Offset.zero,
+                  ).animate(curved),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          color: dark ? const Color(0xFF1C1C20) : Colors.white,
+                          borderRadius: BorderRadius.circular(26),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 30,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _SheetOption(
+                              dark: dark,
+                              icon: summary.archived
+                                  ? Icons.unarchive_rounded
+                                  : Icons.archive_rounded,
+                              title: summary.archived
+                                  ? t('unarchive')
+                                  : t('archive'),
+                              subtitle: summary.otherName,
+                              onTap: () {
+                                Navigator.of(dialogContext).pop();
+                                ChatService.instance.setArchived(
+                                  summary.conversationId,
+                                  !summary.archived,
+                                );
+                              },
+                            ),
+                            _SheetOption(
+                              dark: dark,
+                              icon: summary.pinned
+                                  ? Icons.push_pin_outlined
+                                  : Icons.push_pin_rounded,
+                              title: summary.pinned ? t('unpin') : t('pin'),
+                              subtitle: summary.otherName,
+                              onTap: () {
+                                Navigator.of(dialogContext).pop();
+                                ChatService.instance.setPinned(
+                                  summary.conversationId,
+                                  !summary.pinned,
+                                );
+                              },
+                            ),
+                            _SheetOption(
+                              dark: dark,
+                              icon: Icons.delete_outline_rounded,
+                              title: t('deleteDiscussion'),
+                              subtitle: summary.otherName,
+                              onTap: () async {
+                                Navigator.of(dialogContext).pop();
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (context) => AlertDialog(
+                                    title: Text(t('deleteDiscussion')),
+                                    content: Text(t('deleteDiscussionConfirm')),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(context).pop(false),
+                                        child: Text(t('cancel')),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.of(context).pop(true),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFFD64545),
+                                        ),
+                                        child: Text(t('deleteDiscussion')),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok == true) {
+                                  await ChatService.instance
+                                      .deleteConversationForMe(
+                                          summary.conversationId);
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: 190,
+                        height: 54,
+                        child: FilledButton(
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.black,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(28),
+                            ),
+                          ),
+                          child: Text(
+                            t('cancel'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
