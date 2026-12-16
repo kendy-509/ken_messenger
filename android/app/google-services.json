@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "438259536837",
+    "project_id": "ken-messenger-1",
+    "storage_bucket": "ken-messenger-1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:438259536837:android:745a4417e9465c17ca31ac",
+        "android_client_info": {
+          "package_name": "com.kendy.ken_messenger"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC2bcDJMrZt5jxv25G1r9Q1HTFLP7lPdd4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

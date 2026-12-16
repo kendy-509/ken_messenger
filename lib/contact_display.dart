@@ -70,3 +70,21 @@ String smartContactPhone(String countryCode, String rawInput) {
   }
   return '$countryCode$local';
 }
+
+/// Lyen envitasyon WhatsApp dirèk sou nimewo a (wa.me), ak tèks envitasyon an.
+Uri whatsAppInviteUri({required String phone, required String message}) {
+  final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
+  return Uri.https('wa.me', '/$digits', {'text': message});
+}
+
+/// Ti chan « Ajouter le contact / Ne pas enregistrer » nan chat la parèt
+/// SÈLMAN lè yon nouvo moun pa anrejistre ekri (mesaj resevwa nan men l),
+/// epi li poko di non. Depi kontak la anrejistre, chan an pa parèt ankò
+/// nan chat la menm.
+bool shouldShowContactBanner({
+  required bool isSaved,
+  required bool dismissed,
+  required bool hasIncomingMessage,
+}) {
+  return !isSaved && !dismissed && hasIncomingMessage;
+}

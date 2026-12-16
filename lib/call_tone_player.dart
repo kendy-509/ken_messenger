@@ -62,7 +62,7 @@ class CallToneSynthesizer {
             (0.5 * math.sin(2 * math.pi * 440.0 * t) +
                 0.5 * math.sin(2 * math.pi * 480.0 * t));
       }
-      samples[i] = (amp * 0.22 * 32767).round().clamp(-32767, 32767);
+      samples[i] = (amp * 0.55 * 32767).round().clamp(-32767, 32767);
     }
 
     return _encodeWavPcm16(samples, sampleRate);
@@ -186,15 +186,22 @@ class CallTonePlayer {
     if (token != _token) return;
 
     try {
+      // Ringback audible : le flux "signalling" est muet/très faible sur
+      // beaucoup de téléphones. Avant le décrochage, la room LiveKit n'est
+      // pas encore connectée : on peut prendre le focus transitoire, et
+      // stop() le libère dès la réponse/refus/raccrochage.
       await _player.setAudioContext(
         AudioContext(
           android: AudioContextAndroid(
             isSpeakerphoneOn: speakerOn,
             stayAwake: true,
-            contentType: AndroidContentType.speech,
-            usageType: AndroidUsageType.voiceCommunicationSignalling,
-            // Ne vole pas l'AudioFocus à la session WebRTC déjà ouverte.
-            audioFocus: AndroidAudioFocus.none,
+            contentType: speakerOn
+                ? AndroidContentType.sonification
+                : AndroidContentType.speech,
+            usageType: speakerOn
+                ? AndroidUsageType.media
+                : AndroidUsageType.voiceCommunication,
+            audioFocus: AndroidAudioFocus.gainTransient,
           ),
         ),
       );
@@ -210,7 +217,7 @@ class CallTonePlayer {
         await _stopInternal();
         return;
       }
-      await _player.setVolume(0.75);
+      await _player.setVolume(1.0);
       if (token != _token) {
         await _stopInternal();
         return;

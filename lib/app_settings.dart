@@ -43,6 +43,16 @@ class AppSettings {
       'unsavedContact': 'Numéro non enregistré',
       'saveContactAction': 'Enregistrer ce contact',
       'editContactAction': 'Modifier le nom',
+      'addContact': 'Ajouter le contact',
+      'dontSave': 'Ne pas enregistrer',
+      'inviteWhatsApp': 'Inviter sur WhatsApp',
+      'inviteText':
+          'Salut ! Je t\'invite à me rejoindre sur Ken Messenger pour discuter, appeler et jouer en temps réel.',
+      'checkingNumber': 'Vérification du numéro...',
+      'deleteContact': 'Supprimer le contact',
+      'deleteContactConfirm':
+          'Supprimer ce contact ? La discussion reste, mais le nom enregistré disparaît.',
+      'contactDeleted': 'Contact supprimé',
       'newContact': 'New Contact',
       'newContactSub': 'Ajouter un contact pour lui écrire',
       'compose': 'Composer un numéro',
@@ -150,6 +160,9 @@ class AppSettings {
       'noLikes': 'Personne ne l\'a encore aimé.',
       'replies': 'Réponses',
       'noReplies': 'Aucune réponse pour le moment.',
+      'statusReplyLabel': 'Réponse à votre statut',
+      'statusReplyMine': 'Réponse à son statut',
+      'statusExpired': 'Ce statut n\'est plus disponible.',
       'trimVideo': 'Choisissez les 15 secondes à publier',
       'tapToRecord': 'Appuyez pour enregistrer (30 s max)',
       'recording': 'Enregistrement...',
@@ -184,6 +197,10 @@ class AppSettings {
           'Bloquer cette personne ? Elle ne pourra plus vous envoyer de messages.',
       'blockedBanner': 'Vous avez bloqué cette personne.',
       'lockChat': 'Verrouiller la discussion',
+      'lockSubtitle':
+          'Protégez cette discussion avec un mot de passe. Le mot-clé vous aidera si vous l\'oubliez.',
+      'removeLockSubtitle':
+          'Entrez votre mot de passe ou votre mot-clé pour retirer le verrouillage.',
       'changeLock': 'Changer le mot de passe',
       'removeLock': 'Retirer le verrouillage',
       'lockPassword': 'Mot de passe (chiffres ou lettres)',
@@ -221,6 +238,16 @@ class AppSettings {
       'unsavedContact': 'Nimewo pa anrejistre',
       'saveContactAction': 'Anrejistre kontak sa a',
       'editContactAction': 'Modifye non an',
+      'addContact': 'Ajoute kontak la',
+      'dontSave': 'Pa anrejistre',
+      'inviteWhatsApp': 'Envite sou WhatsApp',
+      'inviteText':
+          'Bonjou ! M envite w vin sou Ken Messenger pou n pale, rele epi jwe an tan reyèl.',
+      'checkingNumber': 'N ap verifye nimewo a...',
+      'deleteContact': 'Siprime kontak la',
+      'deleteContactConfirm':
+          'Siprime kontak sa a ? Diskisyon an rete, men non anrejistre a ap disparèt.',
+      'contactDeleted': 'Kontak la siprime',
       'newContact': 'New Contact',
       'newContactSub': 'Ajoute yon kontak pou ekri l',
       'compose': 'Konpoze yon nimewo',
@@ -328,6 +355,9 @@ class AppSettings {
       'noLikes': 'Pèsonn poko renmen l.',
       'replies': 'Repons',
       'noReplies': 'Pa gen repons pou kounya.',
+      'statusReplyLabel': 'Repons pou statut ou a',
+      'statusReplyMine': 'Repons pou statut li a',
+      'statusExpired': 'Statut sa a pa disponib ankò.',
       'trimVideo': 'Chwazi 15 segond ou vle pibliye a',
       'tapToRecord': 'Peze pou anrejistre (30 s maks)',
       'recording': 'Anrejistreman...',
@@ -361,6 +391,10 @@ class AppSettings {
       'blockConfirm': 'Bloke moun sa a ? Li pap ka voye mesaj ba ou ankò.',
       'blockedBanner': 'Ou bloke moun sa a.',
       'lockChat': 'Verrouiller diskisyon an',
+      'lockSubtitle':
+          'Pwoteje diskisyon sa a ak yon modpas. Mo kle a ap ede w si w bliye l.',
+      'removeLockSubtitle':
+          'Mete modpas ou oswa mo kle a pou retire verrouillage la.',
       'changeLock': 'Chanje modpas la',
       'removeLock': 'Retire verrouillage la',
       'lockPassword': 'Modpas (chif oswa lèt)',
@@ -375,8 +409,7 @@ class AppSettings {
       'lockedTitle': 'Diskisyon verrouiller',
       'cannotMessageBlocked':
           'Enposib pou voye mesaj la : diskisyon sa a bloke.',
-      'lockTooShort':
-          'Modpas (4+ karaktè) ak mo kle (3+ karaktè) obligatwa.',
+      'lockTooShort': 'Modpas (4+ karaktè) ak mo kle (3+ karaktè) obligatwa.',
     },
     'en': {
       'chats': 'Chats',
@@ -398,6 +431,16 @@ class AppSettings {
       'unsavedContact': 'Unsaved number',
       'saveContactAction': 'Save this contact',
       'editContactAction': 'Edit name',
+      'addContact': 'Add contact',
+      'dontSave': "Don't save",
+      'inviteWhatsApp': 'Invite on WhatsApp',
+      'inviteText':
+          'Hi! I invite you to join me on Ken Messenger to chat, call and play in real time.',
+      'checkingNumber': 'Checking the number...',
+      'deleteContact': 'Delete contact',
+      'deleteContactConfirm':
+          'Delete this contact? The chat stays, but the saved name disappears.',
+      'contactDeleted': 'Contact deleted',
       'newContact': 'New Contact',
       'newContactSub': 'Add a contact to message them',
       'compose': 'Dial a number',
@@ -505,6 +548,9 @@ class AppSettings {
       'noLikes': 'No one has liked it yet.',
       'replies': 'Replies',
       'noReplies': 'No replies yet.',
+      'statusReplyLabel': 'Reply to your status',
+      'statusReplyMine': 'Reply to their status',
+      'statusExpired': 'This status is no longer available.',
       'trimVideo': 'Choose the 15 seconds to publish',
       'tapToRecord': 'Tap to record (30 s max)',
       'recording': 'Recording...',
@@ -539,6 +585,10 @@ class AppSettings {
           'Block this person? They will no longer be able to message you.',
       'blockedBanner': 'You blocked this person.',
       'lockChat': 'Lock chat',
+      'lockSubtitle':
+          'Protect this chat with a password. The keyword will help if you forget it.',
+      'removeLockSubtitle':
+          'Enter your password or keyword to remove the lock.',
       'changeLock': 'Change password',
       'removeLock': 'Remove lock',
       'lockPassword': 'Password (digits or letters)',
@@ -575,6 +625,16 @@ class AppSettings {
       'unsavedContact': 'Número no guardado',
       'saveContactAction': 'Guardar este contacto',
       'editContactAction': 'Editar nombre',
+      'addContact': 'Añadir contacto',
+      'dontSave': 'No guardar',
+      'inviteWhatsApp': 'Invitar por WhatsApp',
+      'inviteText':
+          '¡Hola! Te invito a unirte a Ken Messenger para chatear, llamar y jugar en tiempo real.',
+      'checkingNumber': 'Verificando el número...',
+      'deleteContact': 'Eliminar contacto',
+      'deleteContactConfirm':
+          '¿Eliminar este contacto? El chat se queda, pero el nombre guardado desaparece.',
+      'contactDeleted': 'Contacto eliminado',
       'newContact': 'New Contact',
       'newContactSub': 'Añadir un contacto para escribirle',
       'compose': 'Marcar un número',
@@ -682,6 +742,9 @@ class AppSettings {
       'noLikes': 'Nadie le ha dado me gusta todavía.',
       'replies': 'Respuestas',
       'noReplies': 'Aún no hay respuestas.',
+      'statusReplyLabel': 'Respuesta a tu estado',
+      'statusReplyMine': 'Respuesta a su estado',
+      'statusExpired': 'Este estado ya no está disponible.',
       'trimVideo': 'Elige los 15 segundos a publicar',
       'tapToRecord': 'Toca para grabar (30 s máx)',
       'recording': 'Grabando...',
@@ -716,6 +779,10 @@ class AppSettings {
           '¿Bloquear a esta persona? Ya no podrá enviarte mensajes.',
       'blockedBanner': 'Bloqueaste a esta persona.',
       'lockChat': 'Bloquear el chat',
+      'lockSubtitle':
+          'Protege este chat con una contraseña. La palabra clave te ayudará si la olvidas.',
+      'removeLockSubtitle':
+          'Escribe tu contraseña o palabra clave para quitar el bloqueo.',
       'changeLock': 'Cambiar la contraseña',
       'removeLock': 'Quitar el bloqueo',
       'lockPassword': 'Contraseña (números o letras)',

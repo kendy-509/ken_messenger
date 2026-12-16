@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Firebase: google-services.json Kendy mete nan android/app/.
+// Si fichye a poko la, build la pase kanmenm (push la rete an atant).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
 android {
     namespace = "com.kendy.ken_messenger"
     compileSdk = flutter.compileSdkVersion

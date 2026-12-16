@@ -228,5 +228,17 @@ void main() {
         CallToneSynthesizer.sampleRate,
       );
     });
+
+    test('ringback sortant audible: pic PCM fò, pa silans', () {
+      final dialtone = CallToneSynthesizer.buildDialtoneWav();
+      final data = ByteData.sublistView(dialtone, 44);
+      var peak = 0;
+      for (var i = 0; i + 1 < data.lengthInBytes; i += 2) {
+        final v = data.getInt16(i, Endian.little).abs();
+        if (v > peak) peak = v;
+      }
+      // Ansyen anplitid la te ~0.22 (twò fèb, Kendy pa t tande anyen).
+      expect(peak, greaterThan(12000));
+    });
   });
 }

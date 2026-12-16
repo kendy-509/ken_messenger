@@ -111,4 +111,91 @@ void main() {
     expect(find.byIcon(Icons.chat_bubble_rounded), findsOneWidget);
     expect(find.byIcon(Icons.call_rounded), findsOneWidget);
   });
+
+  test('whatsAppInviteUri vise wa.me avec le numéro et le texte', () {
+    final uri = whatsAppInviteUri(
+      phone: '+509 3534-0708',
+      message: 'Salut ! Rejoins Ken Messenger',
+    );
+    expect(uri.scheme, 'https');
+    expect(uri.host, 'wa.me');
+    expect(uri.path, '/50935340708');
+    expect(uri.queryParameters['text'], 'Salut ! Rejoins Ken Messenger');
+  });
+
+  test('banner contact: seulement non enregistré, non refusé, avec messages',
+      () {
+    expect(
+      shouldShowContactBanner(
+          isSaved: false, dismissed: false, hasIncomingMessage: true),
+      isTrue,
+    );
+    expect(
+      shouldShowContactBanner(
+          isSaved: true, dismissed: false, hasIncomingMessage: true),
+      isFalse,
+    );
+    expect(
+      shouldShowContactBanner(
+          isSaved: false, dismissed: true, hasIncomingMessage: true),
+      isFalse,
+    );
+    expect(
+      shouldShowContactBanner(
+          isSaved: false, dismissed: false, hasIncomingMessage: false),
+      isFalse,
+    );
+  });
+
+  testWidgets('UnsavedContactBanner: Ajouter / Ne pas enregistrer / profil',
+      (tester) async {
+    var added = false;
+    var dismissed = false;
+    var profile = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: UnsavedContactBanner(
+            dark: false,
+            phone: '+50935340708',
+            onProfileTap: () => profile = true,
+            onAdd: () => added = true,
+            onDismiss: () => dismissed = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('+50935340708'), findsOneWidget);
+    expect(find.text('Numéro non enregistré'), findsOneWidget);
+    await tester.tap(find.text('Ajouter le contact'));
+    await tester.tap(find.text('Ne pas enregistrer'));
+    await tester.tap(find.byType(PersonAvatar));
+    expect(added, isTrue);
+    expect(dismissed, isTrue);
+    expect(profile, isTrue);
+  });
+
+  testWidgets('Photo PersonTile klikab louvri pwofil la, pa chat la',
+      (tester) async {
+    var tileTapped = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PersonTile(
+            dark: false,
+            name: '+50935340708',
+            phone: '+50935340708',
+            onTileTap: () => tileTapped = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PersonAvatar));
+    await tester.pumpAndSettle();
+    expect(tileTapped, isFalse);
+    expect(find.text('Profil'), findsOneWidget);
+    expect(find.text('Enregistrer ce contact'), findsOneWidget);
+  });
 }

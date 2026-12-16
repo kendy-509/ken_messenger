@@ -10,6 +10,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_page.dart';
 import 'call_tone_player.dart';
+import 'push_service.dart';
 
 /// Service temps réel des appels vocaux et vidéo Ken Messenger.
 /// Signalisation des états : Supabase Realtime (Postgres + Broadcast rapide)
@@ -388,6 +389,13 @@ class CallService {
         phase: CallPhase.ringingOutgoing,
       );
 
+      // Push FCM apèl entrant la si app lòt moun lan fèmen/background.
+      PushService.notifyCall(callId);
+
+      // Son d'appel sortant (ringback) dès que ça sonne chez l'autre,
+      // audible sur le haut-parleur, jusqu'à réponse/refus/raccrochage.
+      unawaited(_tones.startDialtone(speakerOn: true));
+
       await Future.wait([
         _subscribeToCallUpdates(callId, seq),
         _subscribeToSignalChannel(callId, user.id, seq),
@@ -398,9 +406,6 @@ class CallService {
       _startLiveKitTokenPrefetch(callId, seq);
       _startActiveCallPolling(seq, callId, user.id);
       unawaited(_reconcileActiveCall(callId, user.id, seq));
-
-      final speakerOn = callType == CallType.video;
-      unawaited(_tones.startDialtone(speakerOn: speakerOn));
 
       _startOutgoingRingTimeout(seq, callId, user.id);
     } catch (_) {
@@ -576,6 +581,11 @@ class CallService {
     try {
       await lk.AudioManager.instance.setSpeakerOutputPreferred(nextSpeaker);
     } catch (_) {}
+    // Pendant la sonnerie sortante, le ringback suit le haut-parleur choisi.
+    if (!state.value.isIncoming &&
+        state.value.phase == CallPhase.ringingOutgoing) {
+      unawaited(_tones.startDialtone(speakerOn: nextSpeaker));
+    }
   }
 
   Future<void> toggleCamera() async {

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_service.dart';
+import 'chat_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
 
@@ -284,29 +285,29 @@ class StatusService {
             .stream(primaryKey: ['id'])
             .order('created_at', ascending: false)
             .listen(
-          (rows) async {
-            if (closed) return;
-            final items = rows.map(StatusItem.fromRow).toList();
-            _cachedItems = items;
-            try {
-              final views = await _client
-                  .from('status_views')
-                  .select('status_id')
-                  .eq('viewer_id', uid);
-              if (closed) return;
-              _cachedSeenIds =
-                  views.map((v) => v['status_id'].toString()).toSet();
-            } catch (_) {
-              // Bag la pa bloke lis la.
-            }
-            emitCurrent();
-          },
-          onError: (Object error) {
-            if (!closed && _cachedItems == null) {
-              controller.addError(error);
-            }
-          },
-        );
+              (rows) async {
+                if (closed) return;
+                final items = rows.map(StatusItem.fromRow).toList();
+                _cachedItems = items;
+                try {
+                  final views = await _client
+                      .from('status_views')
+                      .select('status_id')
+                      .eq('viewer_id', uid);
+                  if (closed) return;
+                  _cachedSeenIds =
+                      views.map((v) => v['status_id'].toString()).toSet();
+                } catch (_) {
+                  // Bag la pa bloke lis la.
+                }
+                emitCurrent();
+              },
+              onError: (Object error) {
+                if (!closed && _cachedItems == null) {
+                  controller.addError(error);
+                }
+              },
+            );
 
         viewsChannel = _client.channel(
           'ken-status-views-$uid-${DateTime.now().microsecondsSinceEpoch}',
@@ -586,6 +587,9 @@ class StatusService {
     return true;
   }
 
+  /// Komante statut yon moun: repons lan ale bay li ENSTANTANEMAN nan
+  /// chat la (jan WhatsApp), ak aperçu statut la klikab nan bul la.
+  /// Lis Réponses statut la rete tou, sou sèvè a.
   Future<void> reply(StatusItem item, String body) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
@@ -597,6 +601,27 @@ class StatusService {
       'sender_name': profile['display_name'] ?? '',
       'body': body.trim(),
     });
+    final conversationId =
+        await ChatService.instance.conversationWith(item.ownerId);
+    await ChatService.instance.sendText(
+      conversationId,
+      body,
+      statusId: item.id,
+      statusKind: item.kind,
+      statusText: item.textContent,
+      statusMediaUrl: item.mediaUrl,
+      statusOwnerId: item.ownerId,
+    );
+  }
+
+  /// Yon statut pa id li, apati sèvè a (pou louvri l depi chat la).
+  /// Null si li ekspire, efase, oswa ou pa ka wè l ankò.
+  Future<StatusItem?> statusById(String statusId) async {
+    final rows =
+        await _client.from('statuses').select().eq('id', statusId).limit(1);
+    if (rows.isEmpty) return null;
+    final item = StatusItem.fromRow(Map<String, dynamic>.from(rows.first));
+    return item.isExpired ? null : item;
   }
 
   Future<List<Map<String, dynamic>>> repliesFor(String statusId) async {
@@ -614,17 +639,21 @@ class StatusService {
         .toSet()
         .toList();
     final phoneById = <String, String>{};
+    final photoById = <String, String?>{};
     if (senderIds.isNotEmpty) {
       try {
         final profiles = await _client
             .from('profiles')
-            .select('id, phone')
+            .select('id, phone, photo_url')
             .inFilter('id', senderIds);
         for (final p in profiles) {
           final id = p['id']?.toString() ?? '';
           final phone = p['phone']?.toString() ?? '';
           if (id.isNotEmpty && phone.isNotEmpty) {
             phoneById[id] = phone;
+          }
+          if (id.isNotEmpty) {
+            photoById[id] = p['photo_url']?.toString();
           }
         }
       } catch (_) {}
@@ -633,10 +662,11 @@ class StatusService {
     for (final reply in replies) {
       final senderId = reply['sender_id']?.toString() ?? '';
       final phone = phoneById[senderId] ?? '';
+      reply['sender_photo_url'] = photoById[senderId];
       if (phone.isNotEmpty) {
         reply['sender_name'] = resolveContactDisplayName(
-          savedContactName: namesMap[phone] ??
-              namesMap[KmConfig.normalizePhone(phone)],
+          savedContactName:
+              namesMap[phone] ?? namesMap[KmConfig.normalizePhone(phone)],
           phone: phone,
         );
       }

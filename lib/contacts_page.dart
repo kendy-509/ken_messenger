@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
@@ -21,6 +22,225 @@ class _Palette {
   Color get sub => dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
   Color get card => dark ? const Color(0xFF17171B) : const Color(0xFFF6F6F8);
   Color get field => dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4);
+}
+
+Color darkDivider(bool dark) => dark
+    ? Colors.white.withValues(alpha: 0.07)
+    : Colors.black.withValues(alpha: 0.06);
+
+/// Envite yon nimewo ki pa sou Ken Messenger dirèkteman sou WhatsApp.
+Future<void> inviteOnWhatsApp(BuildContext context, String phone) async {
+  final t = AppSettings.instance.t;
+  final uri = whatsAppInviteUri(phone: phone, message: t('inviteText'));
+  final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  if (!ok && context.mounted) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(t('error'))));
+  }
+}
+
+/// Konfimasyon + sipresyon yon kontak anrejistre, sou sèvè a.
+Future<bool> confirmDeleteContact(
+  BuildContext context, {
+  required bool dark,
+  required String name,
+  required String phone,
+}) async {
+  final t = AppSettings.instance.t;
+  final p = _Palette(dark);
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      backgroundColor: p.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: Text(
+        t('deleteContact'),
+        style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+      ),
+      content: Text(
+        '${t('deleteContactConfirm')}\n$name · $phone',
+        style: TextStyle(color: p.sub, height: 1.35),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(t('cancel'), style: TextStyle(color: p.fg)),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFE5484D),
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+          child: Text(t('deleteContact')),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+  try {
+    await AuthService.instance.deleteContact(phone: phone);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(t('contactDeleted'))));
+    }
+    return true;
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(t('error'))));
+    }
+    return false;
+  }
+}
+
+/// Ti chan pwofesyonèl anba antèt chat la lè moun lan pa anrejistre,
+/// jan WhatsApp: foto + nimewo klikab (info), Ajouter / Ne pas enregistrer.
+class UnsavedContactBanner extends StatelessWidget {
+  const UnsavedContactBanner({
+    super.key,
+    required this.dark,
+    required this.phone,
+    this.photoUrl,
+    required this.onProfileTap,
+    required this.onAdd,
+    required this.onDismiss,
+  });
+
+  final bool dark;
+  final String phone;
+  final String? photoUrl;
+  final VoidCallback onProfileTap;
+  final VoidCallback onAdd;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(dark);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.black.withValues(alpha: 0.05),
+        ),
+        boxShadow: dark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.05),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            onTap: onProfileTap,
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              children: [
+                PersonAvatar(
+                    name: phone,
+                    radius: 24,
+                    photoUrl: photoUrl,
+                    openOnTap: true),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        phone,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        t('unsavedContact'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13.5, color: p.sub),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: p.sub, size: 24),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: OutlinedButton(
+                    onPressed: onDismiss,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.fg,
+                      side: BorderSide(
+                        color: dark
+                            ? Colors.white.withValues(alpha: 0.16)
+                            : Colors.black.withValues(alpha: 0.12),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(23),
+                      ),
+                    ),
+                    child: Text(
+                      t('dontSave'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 46,
+                  child: FilledButton.icon(
+                    onPressed: onAdd,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(23),
+                      ),
+                    ),
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                    label: Text(
+                      t('addContact'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Louvri diskisyon an ak moun sa a. Si kont lan poko konnen,
@@ -86,15 +306,21 @@ class PersonAvatar extends StatelessWidget {
     required this.name,
     required this.radius,
     this.photoUrl,
+    this.openOnTap = false,
   });
 
   final String name;
   final double radius;
   final String? photoUrl;
 
+  /// Foto pwofil klikab epi ouvrab an gran plan (zoum ak men).
+  /// Aktive toupatou foto a parèt, eksepte sèk statut yo (tape =
+  /// gade statut la), ekran apèl la ak ekran verrouillage la.
+  final bool openOnTap;
+
   @override
   Widget build(BuildContext context) {
-    return CircleAvatar(
+    final avatar = CircleAvatar(
       radius: radius,
       backgroundColor: const Color(0xFF8B7CF0),
       child: photoUrl != null
@@ -129,6 +355,20 @@ class PersonAvatar extends StatelessWidget {
                 fontSize: radius * 0.72,
               ),
             ),
+    );
+    if (!openOnTap || photoUrl == null || photoUrl!.isEmpty) return avatar;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => FullPhotoPage(
+            dark: true,
+            name: name,
+            photoUrl: photoUrl!,
+          ),
+        ),
+      ),
+      child: avatar,
     );
   }
 }
@@ -212,7 +452,24 @@ class PersonTile extends StatelessWidget {
         ),
         child: Row(
           children: [
-            PersonAvatar(name: cleanName, radius: 27, photoUrl: photoUrl),
+            GestureDetector(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PersonProfilePage(
+                    dark: dark,
+                    name: cleanName,
+                    phone: phone,
+                    photoUrl: photoUrl,
+                    calleeId: calleeId,
+                  ),
+                ),
+              ),
+              child: PersonAvatar(
+                  name: cleanName,
+                  radius: 27,
+                  photoUrl: photoUrl,
+                  openOnTap: true),
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -440,6 +697,112 @@ class _NewChatPageState extends State<NewChatPage> {
     });
   }
 
+  /// Kenbe yon kontak nan lis la: modifye non an oswa siprime l.
+  void _showContactOptions({required String name, required String phone}) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(widget.dark);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(26),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(
+                      leading: Icon(Icons.edit_outlined, color: p.fg),
+                      title: Text(
+                        t('editContactAction'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: p.fg,
+                        ),
+                      ),
+                      subtitle: Text(name, style: TextStyle(color: p.sub)),
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => NewContactPage(
+                              dark: widget.dark,
+                              initialPhone: phone,
+                              initialName: name,
+                              popOnSave: true,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    Divider(
+                      height: 1,
+                      indent: 20,
+                      endIndent: 20,
+                      color: darkDivider(widget.dark),
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: Color(0xFFE5484D),
+                      ),
+                      title: Text(
+                        t('deleteContact'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFE5484D),
+                        ),
+                      ),
+                      subtitle: Text(phone, style: TextStyle(color: p.sub)),
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        confirmDeleteContact(
+                          context,
+                          dark: widget.dark,
+                          name: name,
+                          phone: phone,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: FilledButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(27),
+                    ),
+                  ),
+                  child: Text(
+                    t('cancel'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
@@ -570,8 +933,7 @@ class _NewChatPageState extends State<NewChatPage> {
                                     borderRadius: BorderRadius.circular(24),
                                   ),
                                 ),
-                                icon: const Icon(
-                                    Icons.person_add_alt_1_rounded,
+                                icon: const Icon(Icons.person_add_alt_1_rounded,
                                     size: 18),
                                 label: Text(t('newContact')),
                               ),
@@ -587,6 +949,10 @@ class _NewChatPageState extends State<NewChatPage> {
                           phone: (c['contact_phone'] as String?) ?? '',
                           photoUrl: c['photo_url'] as String?,
                           calleeId: c['profile_id'] as String?,
+                          onTileLongPress: () => _showContactOptions(
+                            name: (c['contact_name'] as String?) ?? '',
+                            phone: (c['contact_phone'] as String?) ?? '',
+                          ),
                         ),
                     if (serverOnly.isNotEmpty) ...[
                       _SectionTitle(dark: widget.dark, text: t('results')),
@@ -645,6 +1011,55 @@ class _NewContactPageState extends State<NewContactPage> {
   bool _saving = false;
   Map<String, dynamic>? _saved;
 
+  // Verifikasyon nimewo a sou sèvè a anvan anrejistre, jan WhatsApp:
+  // si nimewo a gen kont, pwofil li monte; sinon, envitasyon WhatsApp.
+  Timer? _checkDebounce;
+  bool _checking = false;
+  String? _checkedPhone;
+  Map<String, dynamic>? _foundProfile;
+
+  String get _fullPhone => smartContactPhone(_country.code, _phone.text);
+
+  bool get _phoneComplete =>
+      _phone.text.replaceAll(RegExp(r'[^0-9]'), '').length >= 8;
+
+  void _scheduleCheck() {
+    _checkDebounce?.cancel();
+    if (!_phoneComplete) {
+      setState(() {
+        _checking = false;
+        _checkedPhone = null;
+        _foundProfile = null;
+      });
+      return;
+    }
+    _checkDebounce =
+        Timer(const Duration(milliseconds: 450), () => _checkNumber());
+  }
+
+  Future<void> _checkNumber() async {
+    if (!_phoneComplete) return;
+    final full = _fullPhone;
+    setState(() => _checking = true);
+    try {
+      final profile = await AuthService.instance.findProfileByPhone(full);
+      if (!mounted || full != _fullPhone) return;
+      setState(() {
+        _checkedPhone = full;
+        _foundProfile = profile;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _checkedPhone = null;
+          _foundProfile = null;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -669,11 +1084,13 @@ class _NewContactPageState extends State<NewContactPage> {
       } else {
         _phone.text = rawPhone;
       }
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleCheck());
     }
   }
 
   @override
   void dispose() {
+    _checkDebounce?.cancel();
     _name.dispose();
     _phone.dispose();
     super.dispose();
@@ -689,15 +1106,21 @@ class _NewContactPageState extends State<NewContactPage> {
     }
     setState(() => _saving = true);
     try {
-      final full = smartContactPhone(_country.code, _phone.text);
+      final full = _fullPhone;
+      // Rechèch sou sèvè a ANVAN anrejistre: si nimewo a pa sou
+      // Ken Messenger, nou pa anrejistre l kòm si l te la — envitasyon.
+      final profile = await AuthService.instance.findProfileByPhone(full);
+      if (!mounted) return;
+      setState(() {
+        _checkedPhone = full;
+        _foundProfile = profile;
+      });
+      if (profile == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('notFound'))));
+        return;
+      }
       await AuthService.instance.saveContact(name: _name.text, phone: full);
-      String? photo;
-      String? profileId;
-      try {
-        final profile = await AuthService.instance.findProfileByPhone(full);
-        photo = profile?['photo_url'] as String?;
-        profileId = profile?['id'] as String?;
-      } catch (_) {}
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(t('contactSaved'))));
@@ -709,8 +1132,8 @@ class _NewContactPageState extends State<NewContactPage> {
         _saved = {
           'name': _name.text.trim(),
           'phone': full,
-          'photo_url': photo,
-          'profile_id': profileId,
+          'photo_url': profile['photo_url'] as String?,
+          'profile_id': profile['id'] as String?,
         };
       });
     } catch (_) {
@@ -735,6 +1158,107 @@ class _NewContactPageState extends State<NewContactPage> {
         borderSide: BorderSide.none,
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
+    );
+  }
+
+  /// Rezilta verifikasyon an: pwofil la monte si kont lan egziste,
+  /// sinon mesaj + bouton envitasyon WhatsApp dirèk sou nimewo a.
+  Widget _buildCheckResult(String Function(String) t, _Palette p) {
+    if (_checking) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            ),
+            const SizedBox(width: 12),
+            Text(t('checkingNumber'),
+                style: TextStyle(fontSize: 14.5, color: p.sub)),
+          ],
+        ),
+      );
+    }
+    if (_checkedPhone == null || _checkedPhone != _fullPhone) {
+      return const SizedBox.shrink();
+    }
+    final profile = _foundProfile;
+    if (profile != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: PersonTile(
+          dark: widget.dark,
+          name: (_checkedPhone ?? ''),
+          phone: _checkedPhone ?? '',
+          photoUrl: profile['photo_url'] as String?,
+          calleeId: profile['id'] as String?,
+          subtitle: t('found'),
+        ),
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: darkDivider(widget.dark)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              PersonAvatar(name: _checkedPhone ?? '', radius: 24),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _checkedPhone ?? '',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: p.fg,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      t('notFound'),
+                      style: TextStyle(fontSize: 13.5, color: p.sub),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 50,
+            child: FilledButton.icon(
+              onPressed: () => inviteOnWhatsApp(context, _checkedPhone!),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF25D366),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(25),
+                ),
+              ),
+              icon: const Icon(Icons.send_rounded, size: 18),
+              label: Text(
+                t('inviteWhatsApp'),
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -769,12 +1293,16 @@ class _NewContactPageState extends State<NewContactPage> {
             children: [
               CountryCodeButton(
                 country: _country,
-                onChanged: (c) => setState(() => _country = c),
+                onChanged: (c) {
+                  setState(() => _country = c);
+                  _scheduleCheck();
+                },
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: TextField(
                   controller: _phone,
+                  onChanged: (_) => _scheduleCheck(),
                   keyboardType: TextInputType.phone,
                   style: TextStyle(color: p.fg, fontSize: 16.5),
                   decoration: _decoration(p, t('phone'), Icons.phone_outlined),
@@ -782,6 +1310,7 @@ class _NewContactPageState extends State<NewContactPage> {
               ),
             ],
           ),
+          _buildCheckResult(t, p),
           const SizedBox(height: 22),
           SizedBox(
             height: 56,
@@ -870,7 +1399,8 @@ class PersonProfilePage extends StatelessWidget {
             profileId: calleeId,
           );
         }
-        final subtitle = displayName == phone.trim() ? t('unsavedContact') : phone;
+        final subtitle =
+            displayName == phone.trim() ? t('unsavedContact') : phone;
         return Scaffold(
           backgroundColor: p.bg,
           appBar: AppBar(
@@ -890,7 +1420,24 @@ class PersonProfilePage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
             child: Column(
               children: [
-                PersonAvatar(name: displayName, radius: 72, photoUrl: photoUrl),
+                GestureDetector(
+                  onTap: photoUrl == null
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => FullPhotoPage(
+                                dark: dark,
+                                name: displayName,
+                                photoUrl: photoUrl!,
+                              ),
+                            ),
+                          ),
+                  child: PersonAvatar(
+                    name: displayName,
+                    radius: 72,
+                    photoUrl: photoUrl,
+                  ),
+                ),
                 const SizedBox(height: 20),
                 Text(
                   displayName,
@@ -939,6 +1486,36 @@ class PersonProfilePage extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
+                if (hasSaved) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final deleted = await confirmDeleteContact(
+                        context,
+                        dark: dark,
+                        name: displayName,
+                        phone: phone,
+                      );
+                      if (deleted && context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFE5484D),
+                      side: const BorderSide(color: Color(0xFFE5484D)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 10),
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: Text(
+                      t('deleteContact'),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 28),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -994,6 +1571,50 @@ class PersonProfilePage extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Foto pwofil an gran plan, lè moun lan peze foto a.
+class FullPhotoPage extends StatelessWidget {
+  const FullPhotoPage({
+    required this.dark,
+    required this.name,
+    required this.photoUrl,
+  });
+
+  final bool dark;
+  final String name;
+  final String photoUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: Colors.white,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.arrow_back_rounded, size: 26),
+        ),
+        title: Text(
+          name,
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          child: Image.network(
+            photoUrl,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stack) =>
+                PersonAvatar(name: name, radius: 72),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -14,7 +14,10 @@ import 'call_models.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
-import 'status_service.dart' show clampTrimStartMs;
+import 'push_service.dart';
+import 'contact_display.dart';
+import 'status_page.dart' show StatusViewerPage;
+import 'status_service.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -77,6 +80,9 @@ class _ChatPageState extends State<ChatPage> {
   String? _lastBottomMessageId;
   bool _didInitialScroll = false;
   bool _markingRead = false;
+  bool _bannerDismissed = false;
+  String? _otherPublicName;
+  String? _otherPhotoUrl;
 
   String get _myId => ChatService.instance.myId ?? '';
 
@@ -100,6 +106,7 @@ class _ChatPageState extends State<ChatPage> {
     AuthService.instance.contactNamesNotifier.addListener(_onContactsChanged);
     unawaited(AuthService.instance.loadContactNamesByPhone());
     _composer.addListener(_onComposerChanged);
+    PushService.activeConversationId = _conversationId;
     // Si la discussion est déjà en cache et connue comme non verrouillée,
     // on affiche immédiatement les messages existants (0 flash, 0 écran vide).
     final cachedConvId =
@@ -109,9 +116,12 @@ class _ChatPageState extends State<ChatPage> {
       final cachedMsgs = ChatService.instance.cachedMessages(cachedConvId);
       if (cachedLock == false && cachedMsgs != null) {
         _conversationId = cachedConvId;
+        PushService.activeConversationId = cachedConvId;
         _messagesStream = ChatService.instance.messagesStream(cachedConvId);
-        _wallpaper = ChatService.instance.cachedWallpaper(cachedConvId) ?? 'default';
-        _blockedByMe = ChatService.instance.cachedBlocked(widget.otherId) ?? false;
+        _wallpaper =
+            ChatService.instance.cachedWallpaper(cachedConvId) ?? 'default';
+        _blockedByMe =
+            ChatService.instance.cachedBlocked(widget.otherId) ?? false;
         _hasLock = false;
         _unlocked = true;
         _loading = false;
@@ -131,19 +141,29 @@ class _ChatPageState extends State<ChatPage> {
         ChatService.instance.wallpaper(convId),
         ChatService.instance.isBlockedByMe(widget.otherId),
         ChatService.instance.hasLock(convId),
+        ChatService.instance.contactBannerDismissed(convId),
+        AuthService.instance
+            .findProfileByPhone(widget.phone)
+            .catchError((_) => null),
       ]);
       if (!mounted) return;
 
       final wallpaper = results[0] as String;
       final blocked = results[1] as bool;
       final hasLock = results[2] as bool;
+      final bannerDismissed = results[3] as bool;
+      final otherProfile = results[4] as Map<String, dynamic>?;
 
+      PushService.activeConversationId = convId;
       setState(() {
         _conversationId = convId;
         _wallpaper = wallpaper;
         _blockedByMe = blocked;
         _hasLock = hasLock;
         _unlocked = !hasLock;
+        _bannerDismissed = bannerDismissed;
+        _otherPublicName = otherProfile?['display_name']?.toString();
+        _otherPhotoUrl = otherProfile?['photo_url']?.toString();
         _loading = false;
       });
       _presence ??= ChatPresence(convId)..start(_myId);
@@ -162,7 +182,11 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
-    AuthService.instance.contactNamesNotifier.removeListener(_onContactsChanged);
+    if (PushService.activeConversationId == _conversationId) {
+      PushService.activeConversationId = null;
+    }
+    AuthService.instance.contactNamesNotifier
+        .removeListener(_onContactsChanged);
     _typingTimer?.cancel();
     _presence?.setTyping(_myId, false);
     _presence?.setRecording(_myId, false);
@@ -754,75 +778,281 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// Chan modèn dialog verrouillage la: plen, won, ikon, je pou wè.
+  Widget _lockField({
+    required TextEditingController controller,
+    required String label,
+    required IconData icon,
+    required bool dark,
+    bool obscure = false,
+    VoidCallback? onToggleObscure,
+    TextInputAction action = TextInputAction.next,
+  }) {
+    final p = _Palette(dark);
+    return TextField(
+      controller: controller,
+      obscureText: obscure,
+      textInputAction: action,
+      style: TextStyle(fontSize: 15.5, color: p.fg),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(fontSize: 14, color: p.sub),
+        prefixIcon: Icon(icon, size: 21, color: _blue),
+        suffixIcon: onToggleObscure == null
+            ? null
+            : IconButton(
+                onPressed: onToggleObscure,
+                icon: Icon(
+                  obscure
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 21,
+                  color: p.sub,
+                ),
+              ),
+        filled: true,
+        fillColor: dark
+            ? Colors.white.withValues(alpha: 0.06)
+            : const Color(0xFFF2F4F8),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE3E8F0),
+          ),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: const BorderSide(color: _blue, width: 1.6),
+        ),
+      ),
+    );
+  }
+
+  /// Antèt dialog la: ti sèk kadna degrade + tit + sou-tit.
+  Widget _lockHeader({
+    required String title,
+    required String subtitle,
+    required bool dark,
+  }) {
+    final p = _Palette(dark);
+    return Column(
+      children: [
+        Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF8B7CF0), _blue],
+            ),
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: _blue.withValues(alpha: 0.35),
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.lock_rounded,
+            size: 30,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w800,
+            color: p.fg,
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13.5, height: 1.35, color: p.sub),
+        ),
+      ],
+    );
+  }
+
   void _showSetLockDialog() {
     final t = AppSettings.instance.t;
     final password = TextEditingController();
     final confirm = TextEditingController();
     final keyword = TextEditingController();
+    var showPassword = false;
+    var showConfirm = false;
+    var saving = false;
+    String? error;
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_hasLock ? t('changeLock') : t('lockChat')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: password,
-              obscureText: true,
-              decoration: InputDecoration(labelText: t('lockPassword')),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          final p = _Palette(widget.dark);
+          return AlertDialog(
+            backgroundColor: p.bar,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
             ),
-            TextField(
-              controller: confirm,
-              obscureText: true,
-              decoration: InputDecoration(labelText: t('lockConfirmPassword')),
+            contentPadding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _lockHeader(
+                    title: _hasLock ? t('changeLock') : t('lockChat'),
+                    subtitle: t('lockSubtitle'),
+                    dark: widget.dark,
+                  ),
+                  const SizedBox(height: 22),
+                  _lockField(
+                    controller: password,
+                    label: t('lockPassword'),
+                    icon: Icons.lock_outline_rounded,
+                    dark: widget.dark,
+                    obscure: !showPassword,
+                    onToggleObscure: () =>
+                        setDialogState(() => showPassword = !showPassword),
+                  ),
+                  const SizedBox(height: 13),
+                  _lockField(
+                    controller: confirm,
+                    label: t('lockConfirmPassword'),
+                    icon: Icons.lock_outline_rounded,
+                    dark: widget.dark,
+                    obscure: !showConfirm,
+                    onToggleObscure: () =>
+                        setDialogState(() => showConfirm = !showConfirm),
+                  ),
+                  const SizedBox(height: 13),
+                  _lockField(
+                    controller: keyword,
+                    label: t('lockKeyword'),
+                    icon: Icons.key_rounded,
+                    dark: widget.dark,
+                    action: TextInputAction.done,
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: Color(0xFFE5484D),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            error!,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFE5484D),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _blue,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (password.text != confirm.text) {
+                                setDialogState(() => error = t('lockMismatch'));
+                                return;
+                              }
+                              if (password.text.trim().length < 4 ||
+                                  keyword.text.trim().length < 3) {
+                                setDialogState(() => error = t('lockTooShort'));
+                                return;
+                              }
+                              final convId = _conversationId;
+                              if (convId == null) return;
+                              setDialogState(() {
+                                saving = true;
+                                error = null;
+                              });
+                              try {
+                                await ChatService.instance.setLock(
+                                  convId,
+                                  password: password.text,
+                                  keyword: keyword.text,
+                                );
+                                if (!mounted) return;
+                                setState(() => _hasLock = true);
+                                if (dialogContext.mounted) {
+                                  Navigator.of(dialogContext).pop();
+                                }
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(t('lockSaved'))),
+                                );
+                              } catch (e) {
+                                if (dialogContext.mounted) {
+                                  setDialogState(() => saving = false);
+                                }
+                                _showError(e);
+                              }
+                            },
+                      child: saving
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(t('save')),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed:
+                        saving ? null : () => Navigator.of(dialogContext).pop(),
+                    style: TextButton.styleFrom(
+                      foregroundColor: p.sub,
+                      textStyle: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: Text(t('cancel')),
+                  ),
+                ],
+              ),
             ),
-            TextField(
-              controller: keyword,
-              decoration: InputDecoration(labelText: t('lockKeyword')),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (password.text != confirm.text) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(t('lockMismatch'))),
-                );
-                return;
-              }
-              if (password.text.trim().length < 4 ||
-                  keyword.text.trim().length < 3) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(t('lockTooShort'))),
-                );
-                return;
-              }
-              final convId = _conversationId;
-              if (convId == null) return;
-              try {
-                await ChatService.instance.setLock(
-                  convId,
-                  password: password.text,
-                  keyword: keyword.text,
-                );
-                if (!mounted) return;
-                setState(() => _hasLock = true);
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(t('lockSaved'))),
-                );
-              } catch (e) {
-                _showError(e);
-              }
-            },
-            child: Text(t('save')),
-          ),
-        ],
+          );
+        },
       ),
     ).whenComplete(() {
       Future<void>.delayed(const Duration(milliseconds: 300), () {
@@ -836,42 +1066,135 @@ class _ChatPageState extends State<ChatPage> {
   void _showRemoveLockDialog() {
     final t = AppSettings.instance.t;
     final secret = TextEditingController();
+    var showSecret = false;
+    var saving = false;
+    String? error;
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(t('removeLock')),
-        content: TextField(
-          controller: secret,
-          obscureText: true,
-          decoration: InputDecoration(labelText: t('enterLockSecret')),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final convId = _conversationId;
-              if (convId == null) return;
-              final ok =
-                  await ChatService.instance.removeLock(convId, secret.text);
-              if (!mounted) return;
-              if (ok) {
-                setState(() => _hasLock = false);
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(t('lockRemoved'))),
-                );
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(t('wrongLockSecret'))),
-                );
-              }
-            },
-            child: Text(t('yes')),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          final p = _Palette(widget.dark);
+          return AlertDialog(
+            backgroundColor: p.bar,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+            contentPadding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _lockHeader(
+                    title: t('removeLock'),
+                    subtitle: t('removeLockSubtitle'),
+                    dark: widget.dark,
+                  ),
+                  const SizedBox(height: 22),
+                  _lockField(
+                    controller: secret,
+                    label: t('enterLockSecret'),
+                    icon: Icons.key_rounded,
+                    dark: widget.dark,
+                    obscure: !showSecret,
+                    onToggleObscure: () =>
+                        setDialogState(() => showSecret = !showSecret),
+                    action: TextInputAction.done,
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 18,
+                          color: Color(0xFFE5484D),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            error!,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFE5484D),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _blue,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              final convId = _conversationId;
+                              if (convId == null) return;
+                              setDialogState(() {
+                                saving = true;
+                                error = null;
+                              });
+                              final ok = await ChatService.instance
+                                  .removeLock(convId, secret.text);
+                              if (!mounted) return;
+                              if (ok) {
+                                setState(() => _hasLock = false);
+                                if (dialogContext.mounted) {
+                                  Navigator.of(dialogContext).pop();
+                                }
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(t('lockRemoved'))),
+                                );
+                              } else if (dialogContext.mounted) {
+                                setDialogState(() {
+                                  saving = false;
+                                  error = t('wrongLockSecret');
+                                });
+                              }
+                            },
+                      child: saving
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(t('yes')),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed:
+                        saving ? null : () => Navigator.of(dialogContext).pop(),
+                    style: TextButton.styleFrom(
+                      foregroundColor: p.sub,
+                      textStyle: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: Text(t('cancel')),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     ).whenComplete(() {
       Future<void>.delayed(const Duration(milliseconds: 300), () {
@@ -998,7 +1321,8 @@ class _ChatPageState extends State<ChatPage> {
             PersonAvatar(
               name: _displayName,
               radius: 21,
-              photoUrl: widget.photoUrl,
+              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
+              openOnTap: true,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1273,40 +1597,92 @@ class _ChatPageState extends State<ChatPage> {
           builder: (context, onlineSnap) {
             final otherOnline =
                 (onlineSnap.data ?? const <String>{}).contains(widget.otherId);
-            return ListView.builder(
-              controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-              itemCount: messages.length,
-              itemBuilder: (context, i) {
-                final message = messages[i];
-                final mine = message.isMine(_myId);
-                final previous = i > 0 ? messages[i - 1] : null;
-                final next = i + 1 < messages.length ? messages[i + 1] : null;
-                final newDay = previous == null ||
-                    previous.createdAt.day != message.createdAt.day ||
-                    previous.createdAt.month != message.createdAt.month ||
-                    previous.createdAt.year != message.createdAt.year;
-                final lastOfGroup =
-                    next == null || next.senderId != message.senderId;
-                return Column(
-                  children: [
-                    if (newDay)
-                      _DateChip(dark: widget.dark, date: message.createdAt),
-                    ChatBubble(
-                      dark: widget.dark,
-                      message: message,
-                      mine: mine,
-                      otherOnline: otherOnline,
-                      showAvatar: !mine && lastOfGroup,
-                      otherName: _displayName,
-                      otherPhotoUrl: widget.photoUrl,
-                      replyPreview: _replyPreview(message, messages),
-                      onTap: () => _showMessageActions(message),
-                      onLongPress: () => _showMessageActions(message),
+            final savedName = AuthService.instance.savedContactNameFor(
+              phone: widget.phone,
+              profileId: widget.otherId,
+            );
+            final showBanner = shouldShowContactBanner(
+              isSaved: isSavedContactName(savedName),
+              dismissed: _bannerDismissed,
+              hasIncomingMessage: messages.any((m) => m.senderId != _myId),
+            );
+            return Column(
+              children: [
+                if (showBanner)
+                  UnsavedContactBanner(
+                    dark: widget.dark,
+                    phone: widget.phone,
+                    photoUrl: _otherPhotoUrl ?? widget.photoUrl,
+                    onProfileTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PersonProfilePage(
+                          dark: widget.dark,
+                          name: _displayName,
+                          phone: widget.phone,
+                          photoUrl: _otherPhotoUrl ?? widget.photoUrl,
+                          calleeId: widget.otherId,
+                        ),
+                      ),
                     ),
-                  ],
-                );
-              },
+                    onAdd: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => NewContactPage(
+                          dark: widget.dark,
+                          initialPhone: widget.phone,
+                          initialName: _otherPublicName,
+                          popOnSave: true,
+                        ),
+                      ),
+                    ),
+                    onDismiss: () async {
+                      setState(() => _bannerDismissed = true);
+                      try {
+                        await ChatService.instance.dismissContactBanner(convId);
+                      } catch (_) {
+                        // SQL la poko kouri: banner a rete kache sesyon sa a.
+                      }
+                    },
+                  ),
+                Expanded(
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                    itemCount: messages.length,
+                    itemBuilder: (context, i) {
+                      final message = messages[i];
+                      final mine = message.isMine(_myId);
+                      final previous = i > 0 ? messages[i - 1] : null;
+                      final next =
+                          i + 1 < messages.length ? messages[i + 1] : null;
+                      final newDay = previous == null ||
+                          previous.createdAt.day != message.createdAt.day ||
+                          previous.createdAt.month != message.createdAt.month ||
+                          previous.createdAt.year != message.createdAt.year;
+                      final lastOfGroup =
+                          next == null || next.senderId != message.senderId;
+                      return Column(
+                        children: [
+                          if (newDay)
+                            _DateChip(
+                                dark: widget.dark, date: message.createdAt),
+                          ChatBubble(
+                            dark: widget.dark,
+                            message: message,
+                            mine: mine,
+                            otherOnline: otherOnline,
+                            showAvatar: !mine && lastOfGroup,
+                            otherName: _displayName,
+                            otherPhotoUrl: widget.photoUrl,
+                            replyPreview: _replyPreview(message, messages),
+                            onTap: () => _showMessageActions(message),
+                            onLongPress: () => _showMessageActions(message),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
             );
           },
         );
@@ -1403,6 +1779,7 @@ class ChatBubble extends StatelessWidget {
                       name: otherName,
                       radius: 15,
                       photoUrl: otherPhotoUrl,
+                      openOnTap: true,
                     )
                   : null,
             ),
@@ -1477,6 +1854,13 @@ class ChatBubble extends StatelessWidget {
                                 color: textColor.withValues(alpha: 0.8),
                               ),
                             ),
+                          ),
+                        if (message.isStatusReply)
+                          _StatusReplyCard(
+                            message: message,
+                            mine: mine,
+                            otherName: otherName,
+                            otherPhotoUrl: otherPhotoUrl,
                           ),
                         _bubbleContent(context, textColor),
                         Padding(
@@ -1617,6 +2001,202 @@ class ChatBubble extends StatelessWidget {
   }
 }
 
+/// Chan statut trè modèn nan bul repons lan (jan WhatsApp): aperçu
+/// statut yo te komante a, klikab pou gade l. Si se pwòp statut mwen
+/// yo reponn, non an se « Vous »; si se mwen ki reponn statut lòt
+/// moun lan, se non li (oswa nimewo l si l pa anrejistre).
+class _StatusReplyCard extends StatelessWidget {
+  const _StatusReplyCard({
+    required this.message,
+    required this.mine,
+    required this.otherName,
+    required this.otherPhotoUrl,
+  });
+
+  final ChatMessage message;
+  final bool mine;
+  final String otherName;
+  final String? otherPhotoUrl;
+
+  Future<void> _open(BuildContext context) async {
+    final t = AppSettings.instance.t;
+    StatusItem? item;
+    try {
+      item = await StatusService.instance.statusById(message.statusId!);
+    } catch (_) {
+      item = null;
+    }
+    if (!context.mounted) return;
+    if (item == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(t('statusExpired'))),
+      );
+      return;
+    }
+    final isMine = !mine;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StatusViewerPage(
+          groups: [
+            StatusGroup(
+              ownerId: item!.ownerId,
+              ownerName: isMine ? t('you') : otherName,
+              ownerPhotoUrl: isMine ? item.ownerPhotoUrl : otherPhotoUrl,
+              items: [item],
+              hasUnseen: false,
+              isMine: isMine,
+            ),
+          ],
+          initialGroup: 0,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final ownerLabel = mine ? otherName : t('you');
+    final kind = message.statusKind ?? 'text';
+    final caption = (message.statusText ?? '').trim();
+    final mediaUrl = message.statusMediaUrl;
+    final fg = mine ? Colors.white : const Color(0xFF111114);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Material(
+        color: mine
+            ? Colors.white.withValues(alpha: 0.13)
+            : _blue.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _open(context),
+          child: IntrinsicHeight(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 3.5, color: _blue),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.donut_large_rounded,
+                              size: 14,
+                              color: _blue,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                mine
+                                    ? t('statusReplyMine')
+                                    : t('statusReplyLabel'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: _blue,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          ownerLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: fg.withValues(alpha: 0.85),
+                          ),
+                        ),
+                        if (caption.isNotEmpty)
+                          Text(
+                            caption,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: fg.withValues(alpha: 0.65),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 46,
+                  child: switch (kind) {
+                    'photo' || 'video' => mediaUrl == null
+                        ? const ColoredBox(
+                            color: Color(0xFFE9E9EE),
+                            child: Icon(Icons.image_outlined,
+                                color: Color(0xFF8A8A93)),
+                          )
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.network(
+                                mediaUrl,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) => const ColoredBox(
+                                  color: Color(0xFFE9E9EE),
+                                  child: Icon(Icons.broken_image_outlined,
+                                      color: Color(0xFF8A8A93)),
+                                ),
+                              ),
+                              if (kind == 'video')
+                                const Center(
+                                  child: Icon(
+                                    Icons.play_circle_fill_rounded,
+                                    color: Colors.white,
+                                    size: 22,
+                                  ),
+                                ),
+                            ],
+                          ),
+                    'voice' => const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [Color(0xFF8B7CF0), Color(0xFF2F7CF6)],
+                          ),
+                        ),
+                        child: Icon(Icons.mic_rounded, color: Colors.white),
+                      ),
+                    _ => const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFF8B7CF0), Color(0xFF2F7CF6)],
+                          ),
+                        ),
+                        child: Icon(Icons.text_fields_rounded,
+                            color: Colors.white),
+                      ),
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Ticks extends StatelessWidget {
   const _Ticks({required this.state, required this.metaColor});
   final TickState state;
@@ -1625,6 +2205,10 @@ class _Ticks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = state == TickState.read ? _blue : metaColor;
+    if (state == TickState.pending) {
+      // An atant san net: ti revèy nan plas tik yo.
+      return Icon(Icons.schedule_rounded, size: 14, color: color);
+    }
     if (state == TickState.sent) {
       return Icon(Icons.check_rounded, size: 15, color: color);
     }

@@ -68,7 +68,11 @@ class ProfilePage extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        PersonAvatar(name: name, radius: 32, photoUrl: photo),
+                        PersonAvatar(
+                            name: name,
+                            radius: 32,
+                            photoUrl: photo,
+                            openOnTap: true),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(
@@ -412,6 +416,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                         'Ken Messenger',
                     radius: 52,
                     photoUrl: photo,
+                    openOnTap: true,
                   ),
                   Positioned(
                     right: 0,

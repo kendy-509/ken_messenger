@@ -11,6 +11,9 @@ ChatMessage message({
   DateTime? deliveredAt,
   DateTime? readAt,
   DateTime? createdAt,
+  String? statusId,
+  String? statusKind,
+  String? statusText,
 }) {
   return ChatMessage(
     id: id,
@@ -22,6 +25,9 @@ ChatMessage message({
     mediaStartMs: 0,
     durationMs: 0,
     replyToId: null,
+    statusId: statusId,
+    statusKind: statusKind,
+    statusText: statusText,
     deliveredAt: deliveredAt,
     readAt: readAt,
     createdAt: createdAt ?? DateTime(2026, 12, 15, 18, 41),
@@ -273,5 +279,82 @@ void main() {
     expect(find.text('18:41'), findsNWidgets(2));
     // Tik ✓✓ pou mesaj mwen an (li online, poko li).
     expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
+  });
+
+  test('Repons statut: aperçu a soti nan liy sèvè a', () {
+    final m = ChatMessage.fromRow({
+      'id': 'm9',
+      'conversation_id': 'c1',
+      'sender_id': 'widline',
+      'kind': 'text',
+      'body': 'hmm',
+      'status_id': 's1',
+      'status_kind': 'photo',
+      'status_text': 'Bon bagay',
+      'status_media_url': 'https://example.com/s.jpg',
+      'status_owner_id': 'me',
+      'created_at': '2026-12-16T11:31:00Z',
+    });
+    expect(m.isStatusReply, isTrue);
+    expect(m.statusKind, 'photo');
+    expect(m.statusText, 'Bon bagay');
+    expect(message().isStatusReply, isFalse);
+  });
+
+  testWidgets('Chan repons statut: pwòp statut mwen = Vous', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              ChatBubble(
+                dark: false,
+                message: message(
+                  id: 'm3',
+                  senderId: 'aura',
+                  body: 'hmm',
+                  statusId: 's1',
+                  statusKind: 'text',
+                  statusText: 'Trading',
+                ),
+                mine: false,
+                otherOnline: true,
+                showAvatar: true,
+                otherName: 'Aura',
+                otherPhotoUrl: null,
+                replyPreview: '',
+                onTap: () {},
+                onLongPress: () {},
+              ),
+              ChatBubble(
+                dark: false,
+                message: message(
+                  id: 'm4',
+                  body: 'Bèl statut',
+                  statusId: 's2',
+                  statusKind: 'voice',
+                ),
+                mine: true,
+                otherOnline: true,
+                showAvatar: false,
+                otherName: 'Aura',
+                otherPhotoUrl: null,
+                replyPreview: '',
+                onTap: () {},
+                onLongPress: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    // Yo reponn pwòp statut mwen: « Vous », pa non mwen.
+    expect(find.text('Vous'), findsOneWidget);
+    expect(find.text('Réponse à votre statut'), findsOneWidget);
+    // Mwen reponn statut lòt moun lan: non li parèt.
+    expect(find.text('Aura'), findsOneWidget);
+    expect(find.text('Réponse à son statut'), findsOneWidget);
+    expect(find.text('Trading'), findsOneWidget);
+    expect(find.text('hmm'), findsOneWidget);
   });
 }

@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'config.dart';
 import 'contact_display.dart';
+import 'push_service.dart';
 
 /// Sèvis otantifikasyon reyèl Supabase: nimewo + modpas.
 /// Okenn OTP, okenn demo, okenn done lokal: tout pase pa sèvè a.
@@ -168,6 +169,7 @@ class AuthService {
   }
 
   Future<void> signOut() async {
+    await PushService.instance.unregister();
     _cachedProfileUserId = null;
     _cachedProfile = null;
     _cachedContactsUserId = null;
@@ -363,6 +365,34 @@ class AuthService {
           .toLowerCase()
           .compareTo(((b['contact_name'] as String?) ?? '').toLowerCase()));
       _cachedContacts = updated;
+    }
+    contactNamesNotifier.value = Map<String, String>.unmodifiable(
+      _cachedNamesByPhone,
+    );
+  }
+
+  /// Siprime yon kontak anrejistre sou sèvè a (lis kontak yo / pwofil la).
+  /// Diskisyon an rete; sèlman non anrejistre a disparèt, nimewo a reparèt.
+  Future<void> deleteContact({required String phone}) async {
+    final user = currentUser;
+    if (user == null) throw const AuthException('Non connecté.');
+    final normalizedPhone = KmConfig.normalizePhone(phone);
+    await _client
+        .from('contacts')
+        .delete()
+        .eq('owner_id', user.id)
+        .eq('contact_phone', normalizedPhone);
+    _cachedNamesByPhone.remove(normalizedPhone);
+    for (final c in _cachedContacts ?? const <Map<String, dynamic>>[]) {
+      if (c['contact_phone']?.toString() == normalizedPhone) {
+        final pid = c['profile_id']?.toString();
+        if (pid != null && pid.isNotEmpty) _cachedNamesByProfileId.remove(pid);
+      }
+    }
+    if (_cachedContacts != null) {
+      _cachedContacts = _cachedContacts!
+          .where((c) => c['contact_phone']?.toString() != normalizedPhone)
+          .toList();
     }
     contactNamesNotifier.value = Map<String, String>.unmodifiable(
       _cachedNamesByPhone,

@@ -9,6 +9,7 @@ import 'chat_page.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'profile_page.dart';
+import 'push_service.dart';
 import 'status_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
@@ -37,6 +38,27 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     AppSettings.instance.dark.value = s['dark'] == true;
     CallService.instance.startListening();
     ChatService.instance.startGlobal();
+    PushService.instance.init(
+      onOpenChat: (data) {
+        final otherId = data['sender_id'] ?? '';
+        final phone = data['sender_phone'] ?? '';
+        if (otherId.isEmpty || phone.isEmpty || !mounted) return;
+        openChat(
+          context,
+          dark: AppSettings.instance.dark.value,
+          name: phone,
+          phone: phone,
+          photoUrl: (data['sender_photo'] ?? '').isEmpty
+              ? null
+              : data['sender_photo'],
+          otherId: otherId,
+        );
+      },
+      onOpenCall: (_) {
+        CallService.instance.startListening();
+        CallService.instance.onAppResumed();
+      },
+    );
   }
 
   @override

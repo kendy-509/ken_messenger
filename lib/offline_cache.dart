@@ -1,0 +1,88 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+/// Kach pèsistan Ken Messenger (yon fichye JSON pa kont, nan dosye
+/// prive app la): konvèsasyon, mesaj ak mesaj an atant yo rete
+/// disponib san net, menm apre fèmen/relouvri app la.
+///
+/// Se yon KOPI pou vitès/lekti san net sèlman: sèvè a rete sous
+/// verite a. Chak senkronizasyon sèvè ranplase kach la nèt, konsa
+/// yon mesaj siprime (pou mwen oswa pou tout moun) pa janm reparèt
+/// apati kach la. Dekoneksyon efase fichye kont lan nèt.
+class OfflineCache {
+  OfflineCache._();
+  static final OfflineCache instance = OfflineCache._();
+
+  /// Dosye a pou tès yo; null = dosye dokiman app la.
+  Directory? overrideDirectory;
+
+  Future<Directory> _directory() async =>
+      overrideDirectory ?? await getApplicationDocumentsDirectory();
+
+  Future<File> _fileFor(String ownerId) async {
+    final dir = await _directory();
+    final safe = ownerId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    return File('${dir.path}/ken_messenger_cache_$safe.json');
+  }
+
+  /// Li kach kont lan. Retounen null si pa genyen, si l koronpi,
+  /// oswa si se pa menm kont lan.
+  Future<Map<String, dynamic>?> load(String ownerId) async {
+    try {
+      final file = await _fileFor(ownerId);
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return null;
+      final data = Map<String, dynamic>.from(decoded);
+      if (data['owner']?.toString() != ownerId) return null;
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Ekri kach la atomikman (fichye tanporè + rename) pou yon
+  /// koupe kouran nan mitan ekriti a pa koronpi ansyen kach la.
+  Future<void> save(String ownerId, Map<String, dynamic> data) async {
+    try {
+      final file = await _fileFor(ownerId);
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(jsonEncode(data), flush: true);
+      await tmp.rename(file.path);
+    } catch (_) {
+      // Kach la pa janm bloke app la.
+    }
+  }
+
+  /// Dekoneksyon: efase kach kont lan nèt sou telefòn lan.
+  Future<void> clear(String ownerId) async {
+    try {
+      final file = await _fileFor(ownerId);
+      if (await file.exists()) await file.delete();
+      final tmp = File('${file.path}.tmp');
+      if (await tmp.exists()) await tmp.delete();
+    } catch (_) {}
+  }
+}
+
+/// Èske erè a se yon pwoblèm rezo (san net, siyal fèb, timeout)?
+/// Sèlman erè sa yo mete mesaj la an atant ak ti revèy la; yon
+/// refi sèvè a (blokaj, RLS...) rete yon erè nòmal, san file.
+bool isNetworkError(Object error) {
+  if (error is SocketException) return true;
+  final raw = error.toString().toLowerCase();
+  return raw.contains('socketexception') ||
+      raw.contains('failed host lookup') ||
+      raw.contains('connection refused') ||
+      raw.contains('connection reset') ||
+      raw.contains('connection closed') ||
+      raw.contains('connection timed out') ||
+      raw.contains('network is unreachable') ||
+      raw.contains('no address associated') ||
+      raw.contains('handshakeexception') ||
+      raw.contains('clientexception') ||
+      raw.contains('timeoutexception') ||
+      raw.contains('timed out');
+}

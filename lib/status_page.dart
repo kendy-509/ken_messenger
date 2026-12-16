@@ -1226,14 +1226,25 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   AudioPlayer? _audio;
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
+  final _zoomController = TransformationController();
+  bool _zoomed = false;
+  late List<StatusGroup> _groups;
+  StreamSubscription<List<StatusGroup>>? _groupsSub;
 
-  StatusGroup get _group => widget.groups[_groupIndex];
+  StatusGroup get _group => _groups[_groupIndex];
   StatusItem get _item => _group.items[_itemIndex];
 
   @override
   void initState() {
     super.initState();
+    _groups = widget.groups;
     _groupIndex = widget.initialGroup;
+    // Chanjman statut yo an tan reyèl pandan w ap gade yo: nouvo
+    // statut, efasman, ekspirasyon — tout bagay reyèl, apati sèvè a.
+    _groupsSub = StatusService.instance.groupsStream().listen(
+          _onGroupsChanged,
+          onError: (_) {},
+        );
     _replyFocus.addListener(() {
       if (_replyFocus.hasFocus) {
         _pause();
@@ -1247,13 +1258,50 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _groupsSub?.cancel();
     _viewersSub?.cancel();
     _likersSub?.cancel();
     _video?.dispose();
     _audio?.dispose();
     _reply.dispose();
     _replyFocus.dispose();
+    _zoomController.dispose();
     super.dispose();
+  }
+
+  /// Sèvè a voye nouvo lis statut la: kenbe pozisyon an sou menm
+  /// statut la si l toujou la; si yo efase l / li ekspire pandan w
+  /// ap gade l, pase nan pwochen an oswa fèmen si pa genyen ankò.
+  void _onGroupsChanged(List<StatusGroup> groups) {
+    if (!mounted || groups.isEmpty) return;
+    final currentId = _item.id;
+    final currentOwner = _group.ownerId;
+    for (var g = 0; g < groups.length; g++) {
+      final i = groups[g].items.indexWhere((e) => e.id == currentId);
+      if (i >= 0) {
+        setState(() {
+          _groups = groups;
+          _groupIndex = g;
+          _itemIndex = i;
+        });
+        return;
+      }
+    }
+    // Statut aktyèl la disparèt sou sèvè a.
+    final ownerGroup = groups.where((g) => g.ownerId == currentOwner).toList();
+    setState(() => _groups = groups);
+    if (ownerGroup.isNotEmpty) {
+      setState(() {
+        _groupIndex = groups.indexOf(ownerGroup.first);
+        _itemIndex = _itemIndex.clamp(0, ownerGroup.first.items.length - 1);
+      });
+      _startItem();
+    } else if (_groupIndex < groups.length) {
+      setState(() => _itemIndex = 0);
+      _startItem();
+    } else {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _startItem() async {
@@ -1270,6 +1318,8 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
 
     _progress = 0;
     _paused = false;
+    _zoomed = false;
+    _zoomController.value = Matrix4.identity();
     final item = _item;
     if (!_group.isMine) StatusService.instance.markSeen(item.id);
     _liked = false;
@@ -1303,8 +1353,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         }
       }, onError: (_) {});
       // Kontè J'aime la an tan reyèl tou, apati vrè done sèvè a.
-      _likersSub =
-          StatusService.instance.likersStream(item).listen((likers) {
+      _likersSub = StatusService.instance.likersStream(item).listen((likers) {
         if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
           setState(() => _likes = likers.length);
         }
@@ -1344,6 +1393,10 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     final totalMs = item.durationMs.clamp(1000, 30000);
     _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (_paused || !mounted || itemSeq != _itemSeq) return;
+      if (item.isExpired) {
+        _next();
+        return;
+      }
       final video = _video;
       if (item.kind == 'video' && video != null && video.value.isInitialized) {
         final posMs = video.value.position.inMilliseconds;
@@ -1373,7 +1426,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     if (_itemIndex < _group.items.length - 1) {
       setState(() => _itemIndex++);
       _startItem();
-    } else if (_groupIndex < widget.groups.length - 1) {
+    } else if (_groupIndex < _groups.length - 1) {
       setState(() {
         _groupIndex++;
         _itemIndex = 0;
@@ -1464,166 +1517,181 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   }
 
   /// Lis moun ki gade statut la an tan reyèl: foto, non, kilè.
-  void _showViewers() {
-    final t = AppSettings.instance.t;
-    _pause();
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
-          child: StreamBuilder<List<StatusViewer>>(
-            stream: StatusService.instance.viewersStream(_item),
-            builder: (context, snapshot) {
-              final viewers = snapshot.data ?? const <StatusViewer>[];
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    t('viewers'),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (viewers.isEmpty)
-                    Text(
-                      t('noViews'),
-                      style: const TextStyle(color: Color(0xFF8A8A93)),
-                    )
-                  else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 340),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: viewers.length,
-                        itemBuilder: (context, i) {
-                          final viewer = viewers[i];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Row(
-                              children: [
-                                PersonAvatar(
-                                  name: viewer.name,
-                                  radius: 21,
-                                  photoUrl: viewer.photoUrl,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    viewer.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  statusTimeAgo(viewer.viewedAt),
-                                  style: const TextStyle(
-                                    color: Color(0xFF8A8A93),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    ).whenComplete(_resume);
-  }
+  void _showViewers() => _showPeopleSheet(
+        title: AppSettings.instance.t('viewers'),
+        emptyText: AppSettings.instance.t('noViews'),
+        stream: StatusService.instance.viewersStream(_item),
+        icon: Icons.visibility_rounded,
+      );
 
   /// Lis moun ki renmen statut la an tan reyèl: foto, non, kilè.
-  void _showLikers() {
-    final t = AppSettings.instance.t;
+  void _showLikers() => _showPeopleSheet(
+        title: AppSettings.instance.t('likedBy'),
+        emptyText: AppSettings.instance.t('noLikes'),
+        stream: StatusService.instance.likersStream(_item),
+        icon: Icons.favorite_rounded,
+        iconColor: const Color(0xFFE5484D),
+      );
+
+  /// Chan modèn pwofesyonèl pou lis moun yo: li monte, li defile
+  /// byen menm lè gen anpil moun, kontè a an tan reyèl.
+  void _showPeopleSheet({
+    required String title,
+    required String emptyText,
+    required Stream<List<StatusViewer>> stream,
+    required IconData icon,
+    Color iconColor = _blue,
+  }) {
     _pause();
     showModalBottomSheet<void>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => DraggableScrollableSheet(
+        initialChildSize: 0.55,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (context, scrollController) => Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
           child: StreamBuilder<List<StatusViewer>>(
-            stream: StatusService.instance.likersStream(_item),
+            stream: stream,
             builder: (context, snapshot) {
-              final likers = snapshot.data ?? const <StatusViewer>[];
+              final people = snapshot.data ?? const <StatusViewer>[];
               return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    t('likedBy'),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 42,
+                    height: 4.5,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD8D8DE),
+                      borderRadius: BorderRadius.circular(3),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  if (likers.isEmpty)
-                    Text(
-                      t('noLikes'),
-                      style: const TextStyle(color: Color(0xFF8A8A93)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: iconColor.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(icon, size: 20, color: iconColor),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF111114),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: _blue.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            '${people.length}',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: _blue,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (people.isEmpty)
+                    Expanded(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            emptyText,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Color(0xFF8A8A93)),
+                          ),
+                        ),
+                      ),
                     )
                   else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 340),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: likers.length,
+                    Expanded(
+                      child: ListView.separated(
+                        controller: scrollController,
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
+                        itemCount: people.length,
+                        separatorBuilder: (_, __) => const Divider(
+                          height: 1,
+                          indent: 68,
+                          color: Color(0xFFF0F0F3),
+                        ),
                         itemBuilder: (context, i) {
-                          final liker = likers[i];
+                          final person = people[i];
                           return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 9),
                             child: Row(
                               children: [
-                                PersonAvatar(
-                                  name: liker.name,
-                                  radius: 21,
-                                  photoUrl: liker.photoUrl,
+                                Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: _blue.withValues(alpha: 0.55),
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: PersonAvatar(
+                                    name: person.name,
+                                    radius: 21,
+                                    photoUrl: person.photoUrl,
+                                    openOnTap: true,
+                                  ),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
-                                  child: Text(
-                                    liker.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
-                                    ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        person.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 15,
+                                          color: Color(0xFF111114),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        statusTimeAgo(person.viewedAt),
+                                        style: const TextStyle(
+                                          color: Color(0xFF8A8A93),
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const Icon(
-                                  Icons.favorite_rounded,
-                                  color: Color(0xFFE5484D),
-                                  size: 18,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  statusTimeAgo(liker.viewedAt),
-                                  style: const TextStyle(
-                                    color: Color(0xFF8A8A93),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                                Icon(icon, size: 18, color: iconColor),
                               ],
                             ),
                           );
@@ -1644,55 +1712,173 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _pause();
     showModalBottomSheet<void>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => DraggableScrollableSheet(
+        initialChildSize: 0.55,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (context, scrollController) => Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
           child: FutureBuilder<List<Map<String, dynamic>>>(
             future: StatusService.instance.repliesFor(_item.id),
             builder: (context, snapshot) {
               final replies = snapshot.data ?? const [];
               return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    t('replies'),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 42,
+                    height: 4.5,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD8D8DE),
+                      borderRadius: BorderRadius.circular(3),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: _blue.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.chat_bubble_rounded,
+                            size: 19,
+                            color: _blue,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            t('replies'),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF111114),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: _blue.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            '${replies.length}',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: _blue,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   if (replies.isEmpty)
-                    Text(
-                      t('noReplies'),
-                      style: const TextStyle(color: Color(0xFF8A8A93)),
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          t('noReplies'),
+                          style: const TextStyle(color: Color(0xFF8A8A93)),
+                        ),
+                      ),
                     )
                   else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 320),
-                      child: ListView.builder(
-                        shrinkWrap: true,
+                    Expanded(
+                      child: ListView.separated(
+                        controller: scrollController,
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
                         itemCount: replies.length,
+                        separatorBuilder: (_, __) => const Divider(
+                          height: 1,
+                          indent: 68,
+                          color: Color(0xFFF0F0F3),
+                        ),
                         itemBuilder: (context, i) {
                           final reply = replies[i];
+                          final name = (reply['sender_name'] as String?) ?? '';
+                          final createdRaw = reply['created_at']?.toString();
+                          final created = createdRaw == null
+                              ? null
+                              : DateTime.tryParse(createdRaw)?.toLocal();
                           return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Column(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 9),
+                            child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  (reply['sender_name'] as String?) ?? '',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 14.5,
+                                Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: _blue.withValues(alpha: 0.55),
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: PersonAvatar(
+                                    name: name,
+                                    radius: 21,
+                                    photoUrl:
+                                        reply['sender_photo_url'] as String?,
+                                    openOnTap: true,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Text((reply['body'] as String?) ?? ''),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 15,
+                                                color: Color(0xFF111114),
+                                              ),
+                                            ),
+                                          ),
+                                          if (created != null)
+                                            Text(
+                                              statusTimeAgo(created),
+                                              style: const TextStyle(
+                                                color: Color(0xFF8A8A93),
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        (reply['body'] as String?) ?? '',
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          color: Color(0xFF3A3A40),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ],
                             ),
                           );
@@ -1715,13 +1901,34 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            Image.network(
-              item.mediaUrl ?? '',
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const Center(
-                child:
-                    Icon(Icons.image_outlined, size: 54, color: Colors.white38),
+            // Zoum/agrandi foto a ak men (pinch), jan gwo APK yo.
+            // Pandan zoum lan, ba pwogrè a kanpe; li reprann lè foto
+            // a tounen nan gwosè nòmal li.
+            InteractiveViewer(
+              transformationController: _zoomController,
+              minScale: 1,
+              maxScale: 4,
+              panEnabled: _zoomed,
+              onInteractionStart: (_) => _pause(),
+              onInteractionEnd: (_) {
+                final scale = _zoomController.value.getMaxScaleOnAxis();
+                _zoomed = scale > 1.01;
+                if (!_zoomed) {
+                  _zoomController.value = Matrix4.identity();
+                  if (!_replyFocus.hasFocus) _resume();
+                }
+                if (mounted) setState(() {});
+              },
+              child: Image.network(
+                item.mediaUrl ?? '',
+                fit: BoxFit.contain,
+                width: double.infinity,
+                height: double.infinity,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Icon(Icons.image_outlined,
+                      size: 54, color: Colors.white38),
+                ),
               ),
             ),
             if (item.textContent.isNotEmpty)
@@ -1863,27 +2070,28 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         children: [
           _content(),
           // Zòn tape: agòch anvan, adwat apre; kenbe pou poz.
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: _previous,
-                  onLongPressStart: (_) => _pause(),
-                  onLongPressEnd: (_) => _resume(),
-                ),
-              ),
-              Expanded(
-                flex: 7,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: _next,
-                  onLongPressStart: (_) => _pause(),
-                  onLongPressEnd: (_) => _resume(),
-                ),
-              ),
-            ],
+          // Yon sèl detektè pou pinch-zoum foto a ka genyen jès la
+          // lè 2 dwèt sou ekran an; tape senp la navige toujou.
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: _zoomed
+                  ? null
+                  : (details) {
+                      final width = MediaQuery.of(context).size.width;
+                      if (details.globalPosition.dx < width * 0.3) {
+                        _previous();
+                      } else {
+                        _next();
+                      }
+                    },
+              onLongPressStart: _zoomed ? null : (_) => _pause(),
+              onLongPressEnd: _zoomed
+                  ? null
+                  : (_) {
+                      if (!_replyFocus.hasFocus) _resume();
+                    },
+            ),
           ),
           SafeArea(
             child: Column(
@@ -1923,6 +2131,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                         name: _group.ownerName,
                         radius: 21,
                         photoUrl: _group.ownerPhotoUrl,
+                        openOnTap: true,
                       ),
                       const SizedBox(width: 11),
                       Expanded(
@@ -1930,7 +2139,8 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              _group.ownerName,
+                              // Pwòp statut pa m: « Vous », pa non mwen.
+                              _group.isMine ? t('you') : _group.ownerName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -2275,6 +2485,7 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
                                     name: name,
                                     radius: 25,
                                     photoUrl: contact['photo_url'] as String?,
+                                    openOnTap: true,
                                   ),
                                   const SizedBox(width: 14),
                                   Expanded(
