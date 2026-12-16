@@ -209,7 +209,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ sent: 0, skipped: "not ringing" });
       }
       recipientId = String(call.callee_id);
-      channelId = "ken_calls";
+      channelId = "ken_calls_v2";
       text =
         call.call_type === "video"
           ? "Appel vidéo entrant"
@@ -242,6 +242,8 @@ Deno.serve(async (req: Request) => {
       const saved = String(contact?.contact_name ?? "").trim();
       if (saved) title = saved;
     }
+    data.title = title;
+    data.body = text;
     data.sender_id = user.id;
     data.sender_phone = senderPhone;
     data.sender_photo = String(senderProfile?.photo_url ?? "");
@@ -267,21 +269,29 @@ Deno.serve(async (req: Request) => {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            message: {
-              token,
-              notification: { title, body: text },
-              data,
-              android: {
-                priority: "high",
-                notification: {
-                  channel_id: channelId,
-                  sound: "default",
-                  notification_priority:
-                    type === "call" ? "PRIORITY_MAX" : "PRIORITY_HIGH",
-                  visibility: "PUBLIC",
-                },
-              },
-            },
+            message:
+              type === "call"
+                ? {
+                    // Data-only: app la montre notifikasyon apèl la li
+                    // menm (ringtone + full-screen), pa son mesaj la.
+                    token,
+                    data,
+                    android: { priority: "high", ttl: "60s" },
+                  }
+                : {
+                    token,
+                    notification: { title, body: text },
+                    data,
+                    android: {
+                      priority: "high",
+                      notification: {
+                        channel_id: channelId,
+                        sound: "default",
+                        notification_priority: "PRIORITY_HIGH",
+                        visibility: "PUBLIC",
+                      },
+                    },
+                  },
           }),
         },
       );

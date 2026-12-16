@@ -13,10 +13,19 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// google-services.json se konfigirasyon piblik Firebase la sèlman.
 @pragma('vm:entry-point')
 Future<void> kenMessengerBackgroundHandler(RemoteMessage message) async {
-  // Notifikasyon an (tit/kò/son) se sistèm Android la ki montre l lè
-  // app la fèmen/background. Handler sa a la pou FCM reveye app la.
+  // Apèl entrant: push la se data-only (pa gen notification payload),
+  // kidonk se nou ki montre notifikasyon apèl la isit la: son ringtone
+  // telefòn lan, full-screen intent pou reveye ekran an epi louvri app
+  // la (ekran apèl la + sonri an bouk la pran relè a anndan app la).
+  // Mesaj yo rete notification payload, sistèm lan montre yo.
   try {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+  } catch (_) {}
+  final data =
+      message.data.map((k, v) => MapEntry(k, v?.toString() ?? ''));
+  if (data['type'] != 'call') return;
+  try {
+    await PushService.showIncomingCallNotification(data);
   } catch (_) {}
 }
 
@@ -25,7 +34,11 @@ class PushService {
   static final PushService instance = PushService._();
 
   static const String messagesChannelId = 'ken_messages';
-  static const String callsChannelId = 'ken_calls';
+  // Nouvo chanèl: son yon chanèl Android pa ka chanje apre kreyasyon l,
+  // ansyen 'ken_calls' la te kreye san son ringtone (son mesaj par defo).
+  static const String callsChannelId = 'ken_calls_v2';
+  static const String ringtoneUri = 'content://settings/system/ringtone';
+  static const int incomingCallNotificationId = 9001;
 
   /// Diskisyon ki louvri kounya a: pa montre notifikasyon pou li menm.
   static String? activeConversationId;
@@ -119,10 +132,71 @@ class PushService {
         description: 'Appels entrants Ken Messenger',
         importance: Importance.max,
         playSound: true,
+        sound: UriAndroidNotificationSound(ringtoneUri),
         enableVibration: true,
         audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
       ),
     );
+  }
+
+  /// Montre notifikasyon apèl entrant la (background isolate la tou):
+  /// ringtone telefòn lan, full-screen, kategori apèl, li rete jous
+  /// yo peze l / app la louvri / 60 segond pase.
+  static Future<void> showIncomingCallNotification(
+    Map<String, String> data,
+  ) async {
+    final local = FlutterLocalNotificationsPlugin();
+    await local.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      ),
+    );
+    final android = local.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    await android?.createNotificationChannel(
+      const AndroidNotificationChannel(
+        callsChannelId,
+        'Appels',
+        description: 'Appels entrants Ken Messenger',
+        importance: Importance.max,
+        playSound: true,
+        sound: UriAndroidNotificationSound(ringtoneUri),
+        enableVibration: true,
+        audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
+      ),
+    );
+    await local.show(
+      id: incomingCallNotificationId,
+      title: (data['title'] ?? '').isEmpty ? 'Ken Messenger' : data['title'],
+      body: (data['body'] ?? '').isEmpty
+          ? 'Appel entrant'
+          : data['body'],
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          callsChannelId,
+          'Appels',
+          importance: Importance.max,
+          priority: Priority.max,
+          category: AndroidNotificationCategory.call,
+          fullScreenIntent: true,
+          ongoing: true,
+          autoCancel: true,
+          timeoutAfter: 60000,
+          playSound: true,
+          sound: UriAndroidNotificationSound(ringtoneUri),
+          enableVibration: true,
+          audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
+          visibility: NotificationVisibility.public,
+        ),
+      ),
+      payload: jsonEncode(data),
+    );
+  }
+
+  Future<void> cancelIncomingCallNotification() async {
+    try {
+      await _local.cancel(id: incomingCallNotificationId);
+    } catch (_) {}
   }
 
   Map<String, String> _stringData(Map<String, dynamic> data) =>
@@ -130,6 +204,7 @@ class PushService {
 
   void _handleTap(Map<String, String> data) {
     if (data['type'] == 'call') {
+      unawaited(cancelIncomingCallNotification());
       _onOpenCall?.call(data);
     } else if (data['type'] == 'message') {
       _onOpenChat?.call(data);
@@ -139,7 +214,10 @@ class PushService {
   Future<void> _onForegroundMessage(RemoteMessage message) async {
     final data = _stringData(message.data);
     // Apèl entrant app louvri: ekran apèl la + sonri a deja la.
-    if (data['type'] == 'call') return;
+    if (data['type'] == 'call') {
+      unawaited(cancelIncomingCallNotification());
+      return;
+    }
     if (data['type'] == 'message' &&
         data['conversation_id'] != null &&
         data['conversation_id'] == activeConversationId) {
