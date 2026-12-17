@@ -198,7 +198,6 @@ class _BalonTableState extends State<BalonTable>
           .catchError((_) {
             // Sèvè a refize (twò ta, deja pete): balon an retounen.
             if (mounted) setState(() => _pendingPops.remove(h.id));
-            return st;
           });
     });
   }
