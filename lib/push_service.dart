@@ -206,7 +206,8 @@ class PushService {
     if (data['type'] == 'call') {
       unawaited(cancelIncomingCallNotification());
       _onOpenCall?.call(data);
-    } else if (data['type'] == 'message') {
+    } else if (data['type'] == 'message' || data['type'] == 'game_invite') {
+      // Envitasyon jwèt: louvri diskisyon an, banyè Entrer/Refuser la la.
       _onOpenChat?.call(data);
     }
   }
@@ -218,9 +219,10 @@ class PushService {
       unawaited(cancelIncomingCallNotification());
       return;
     }
-    if (data['type'] == 'message' &&
+    if ((data['type'] == 'message' || data['type'] == 'game_invite') &&
         data['conversation_id'] != null &&
         data['conversation_id'] == activeConversationId) {
+      // Diskisyon an deja louvri: banyè envitasyon an parèt anndan.
       return;
     }
     final notification = message.notification;
@@ -286,6 +288,11 @@ class PushService {
   /// Mande sèvè a voye push mesaj la bay lòt moun lan (Edge Function).
   static void notifyMessage(String messageId) {
     unawaited(_invoke({'type': 'message', 'message_id': messageId}));
+  }
+
+  /// Mande sèvè a voye push envitasyon jwèt la (menm app fèmen).
+  static void notifyGameInvite(String sessionId) {
+    unawaited(_invoke({'type': 'game_invite', 'session_id': sessionId}));
   }
 
   /// Mande sèvè a voye push apèl entrant la bay moun y ap rele a.

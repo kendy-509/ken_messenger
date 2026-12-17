@@ -216,6 +216,33 @@ Deno.serve(async (req: Request) => {
           : "Appel vocal entrant";
       data.call_id = String(call.id);
       data.call_type = String(call.call_type ?? "audio");
+    } else if (type === "game_invite") {
+      const sessionId =
+        typeof body.session_id === "string" ? body.session_id : "";
+      if (!sessionId) return jsonResponse({ error: "Missing session_id" }, 400);
+      const { data: game } = await admin
+        .from("game_sessions")
+        .select(
+          "id, conversation_id, status, inviter_id, invitee_id, rematch_requested_by",
+        )
+        .eq("id", sessionId)
+        .maybeSingle();
+      if (!game) return jsonResponse({ error: "Game not found" }, 404);
+      const isInvite = game.status === "invited" && game.inviter_id === user.id;
+      const isRematch =
+        game.status === "finished" && game.rematch_requested_by === user.id;
+      if (!isInvite && !isRematch) {
+        return jsonResponse({ error: "Forbidden" }, 403);
+      }
+      recipientId =
+        game.inviter_id === user.id
+          ? String(game.invitee_id)
+          : String(game.inviter_id);
+      text = isRematch
+        ? "🎮 vous invite à une revanche · Tic-Tac-Toe"
+        : "🎮 vous invite à jouer · Tic-Tac-Toe";
+      data.conversation_id = String(game.conversation_id);
+      data.session_id = String(game.id);
     } else {
       return jsonResponse({ error: "Unknown type" }, 400);
     }

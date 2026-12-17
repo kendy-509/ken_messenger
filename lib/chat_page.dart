@@ -16,6 +16,8 @@ import 'call_models.dart';
 import 'call_service.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
+import 'game_page.dart';
+import 'game_service.dart';
 import 'push_service.dart';
 import 'contact_display.dart';
 import 'status_page.dart' show StatusViewerPage;
@@ -77,6 +79,8 @@ class _ChatPageState extends State<ChatPage> {
   final _scroll = ScrollController();
   String? _conversationId;
   Stream<List<ChatMessage>>? _messagesStream;
+  Stream<GameSession?>? _gameStream;
+  String? _gameStreamConvId;
   ChatPresence? _presence;
   Timer? _typingTimer;
   ChatMessage? _replyTo;
@@ -1235,6 +1239,105 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+
+  Future<void> _openGames() async {
+    try {
+      final convId = _conversationId ??
+          await ChatService.instance.conversationWith(widget.otherId);
+      if (!mounted) return;
+      setState(() => _conversationId = convId);
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => GamePage(
+            dark: widget.dark,
+            conversationId: convId,
+            otherId: widget.otherId,
+            otherName: _displayName,
+            otherPhotoUrl: _otherPhotoUrl ?? widget.photoUrl,
+          ),
+        ),
+      );
+    } catch (e) {
+      _showError(e);
+    }
+  }
+
+  /// Banyè envitasyon jwèt la: parèt enstantane nan diskisyon an
+  /// lè lòt moun lan envite m, ak Entrer/Refuser.
+  Widget _gameInviteBanner(String convId, String Function(String) t, _Palette p) {
+    // Stream lan kreye yon sèl fwa pa diskisyon (pa nan chak build):
+    // banyè a pa re-abòne ni re-chaje a chak rafrechisman ekran an.
+    if (_gameStream == null || _gameStreamConvId != convId) {
+      _gameStreamConvId = convId;
+      _gameStream = GameService.instance.sessionStream(convId);
+    }
+    return StreamBuilder<GameSession?>(
+      stream: _gameStream,
+      builder: (context, snap) {
+        final s = snap.data;
+        final invited = s != null && s.isInvited && s.inviteeId == _myId;
+        final rematch = s != null &&
+            s.isFinished &&
+            s.rematchRequestedBy != null &&
+            s.rematchRequestedBy != _myId;
+        if (!invited && !rematch) return const SizedBox.shrink();
+        return Container(
+          margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF111114), Color(0xFF1B2A4A)],
+            ),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.sports_esports_rounded,
+                  color: Colors.white, size: 26),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  invited
+                      ? '$_displayName ${t('gameInvitesYou')} · Tic-Tac-Toe'
+                      : '$_displayName ${t('gameRematchInvites')}',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton(
+                onPressed: () async {
+                  try {
+                    if (invited) {
+                      await GameService.instance.respond(s.id, false);
+                    } else {
+                      await GameService.instance.leave(s.id);
+                    }
+                  } catch (e) {
+                    _showError(e);
+                  }
+                },
+                child: Text(t('gameRefuse'),
+                    style: const TextStyle(color: Colors.white70)),
+              ),
+              ElevatedButton(
+                onPressed: _openGames,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text(t('gameEnter')),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
@@ -1261,6 +1364,8 @@ class _ChatPageState extends State<ChatPage> {
             )
           : Column(
               children: [
+                if (!widget.support && convId != null)
+                  _gameInviteBanner(convId, t, p),
                 Expanded(
                   child: DecoratedBox(
                     decoration: wallpaperDecoration(_wallpaper, widget.dark),
@@ -1471,9 +1576,7 @@ class _ChatPageState extends State<ChatPage> {
               shape: BoxShape.circle,
             ),
             child: IconButton(
-              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(t('soon'))),
-              ),
+              onPressed: _openGames,
               tooltip: t('games'),
               icon: const Icon(Icons.sports_esports_rounded,
                   size: 21, color: _blue),

@@ -1,0 +1,265 @@
+import 'dart:async';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'push_service.dart';
+
+/// Jwèt Ken Messenger: tout sou sèvè a an tan reyèl, zewo demo,
+/// zewo local, zewo advèsè simule. Tou yo valide sou sèvè a (RPC),
+/// skor la sove sou sèvè a, RLS patisipan sèlman.
+
+const ticTacToeLines = <List<int>>[
+  [0, 1, 2],
+  [3, 4, 5],
+  [6, 7, 8],
+  [0, 3, 6],
+  [1, 4, 7],
+  [2, 5, 8],
+  [0, 4, 8],
+  [2, 4, 6],
+];
+
+/// Liy gayan an pou yon tablo 'XO.' (9 kaz), oswa null.
+List<int>? ticTacToeWinningLine(String board) {
+  if (board.length != 9) return null;
+  for (final line in ticTacToeLines) {
+    final mark = board[line[0]];
+    if (mark != '.' && mark == board[line[1]] && mark == board[line[2]]) {
+      return line;
+    }
+  }
+  return null;
+}
+
+bool ticTacToeIsDraw(String board) =>
+    board.length == 9 &&
+    !board.contains('.') &&
+    ticTacToeWinningLine(board) == null;
+
+class GameSession {
+  const GameSession({
+    required this.id,
+    required this.conversationId,
+    required this.status,
+    required this.inviterId,
+    required this.inviteeId,
+    required this.xPlayerId,
+    required this.oPlayerId,
+    required this.turnId,
+    required this.board,
+    required this.winnerId,
+    required this.winningLine,
+    required this.rematchRequestedBy,
+    required this.round,
+    required this.scoreX,
+    required this.scoreO,
+    required this.draws,
+  });
+
+  final String id;
+  final String conversationId;
+
+  /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
+  final String status;
+  final String inviterId;
+  final String inviteeId;
+  final String xPlayerId;
+  final String oPlayerId;
+  final String? turnId;
+
+  /// 9 kaz: 'X', 'O' oswa '.' (vid).
+  final String board;
+  final String? winnerId;
+  final List<int>? winningLine;
+  final String? rematchRequestedBy;
+  final int round;
+  final int scoreX;
+  final int scoreO;
+  final int draws;
+
+  bool get isInvited => status == 'invited';
+  bool get isActive => status == 'active';
+  bool get isFinished => status == 'finished';
+  bool get isLive => isInvited || isActive;
+
+  String markOf(String userId) => userId == xPlayerId ? 'X' : 'O';
+  int scoreOf(String userId) => userId == xPlayerId ? scoreX : scoreO;
+
+  factory GameSession.fromRow(Map<String, dynamic> row) {
+    final rawLine = row['winning_line'];
+    return GameSession(
+      id: row['id'].toString(),
+      conversationId: row['conversation_id'].toString(),
+      status: (row['status'] ?? '').toString(),
+      inviterId: (row['inviter_id'] ?? '').toString(),
+      inviteeId: (row['invitee_id'] ?? '').toString(),
+      xPlayerId: (row['x_player_id'] ?? '').toString(),
+      oPlayerId: (row['o_player_id'] ?? '').toString(),
+      turnId: row['turn_id']?.toString(),
+      board: (row['board'] ?? '.........').toString(),
+      winnerId: row['winner_id']?.toString(),
+      winningLine: rawLine is List
+          ? rawLine.map((e) => (e as num).toInt()).toList()
+          : null,
+      rematchRequestedBy: row['rematch_requested_by']?.toString(),
+      round: (row['round'] as num?)?.toInt() ?? 1,
+      scoreX: (row['score_x'] as num?)?.toInt() ?? 0,
+      scoreO: (row['score_o'] as num?)?.toInt() ?? 0,
+      draws: (row['draws'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class GameService {
+  GameService._();
+  static final GameService instance = GameService._();
+
+  SupabaseClient get _client => Supabase.instance.client;
+  String? get myId => _client.auth.currentUser?.id;
+
+  Future<GameSession?> latestSession(String conversationId) async {
+    final rows = await _client
+        .from('game_sessions')
+        .select()
+        .eq('conversation_id', conversationId)
+        .order('created_at', ascending: false)
+        .limit(1);
+    if (rows.isEmpty) return null;
+    return GameSession.fromRow(Map<String, dynamic>.from(rows.first));
+  }
+
+  // Yon sèl feed pa diskisyon, pataje ant banyè chat la ak paj jwèt
+  // la: yon sèl kanal realtime, yon sèl SELECT inisyal. Done realtime
+  // yo soti dirèk nan payload la (newRecord), san SELECT anplis apre
+  // chak kou — se sa ki te kreye reta ant 2 telefòn yo.
+  static final Map<String, _SessionFeed> _feeds = {};
+
+  Stream<GameSession?> sessionStream(String conversationId) {
+    final feed = _feeds.putIfAbsent(
+      conversationId,
+      () => _SessionFeed(conversationId, _client, latestSession),
+    );
+    return feed.stream;
+  }
+
+  void _emitLocal(GameSession session) {
+    _feeds[session.conversationId]?.emit(session);
+  }
+
+  Future<GameSession> _rpc(String name, Map<String, dynamic> params) async {
+    final result = await _client.rpc(name, params: params);
+    final session =
+        GameSession.fromRow(Map<String, dynamic>.from(result as Map));
+    // Echo lokal imedyat: ekran moun ki aji a mete ajou touswit ak
+    // rezilta RPC a, li pa tann evènman realtime la retounen.
+    _emitLocal(session);
+    return session;
+  }
+
+  Future<GameSession> invite(String conversationId) async {
+    final session =
+        await _rpc('game_invite', {'p_conversation_id': conversationId});
+    // Push envitasyon an: lòt moun lan resevwa l menm app fèmen.
+    PushService.notifyGameInvite(session.id);
+    return session;
+  }
+
+  Future<GameSession> respond(String sessionId, bool accept) =>
+      _rpc('game_respond', {'p_session_id': sessionId, 'p_accept': accept});
+
+  Future<GameSession> move(String sessionId, int cell) =>
+      _rpc('game_move', {'p_session_id': sessionId, 'p_cell': cell});
+
+  Future<GameSession> rematch(String sessionId) async {
+    final session = await _rpc('game_rematch', {'p_session_id': sessionId});
+    // Demann revanj la se yon envitasyon tou: push bay lòt moun lan.
+    if (session.rematchRequestedBy != null &&
+        session.rematchRequestedBy == myId) {
+      PushService.notifyGameInvite(session.id);
+    }
+    return session;
+  }
+
+  Future<GameSession> leave(String sessionId) =>
+      _rpc('game_leave', {'p_session_id': sessionId});
+}
+
+/// Feed sesyon yon diskisyon: SELECT inisyal yon sèl fwa, apre sa
+/// chak chanjman soti dirèk nan payload realtime la (newRecord),
+/// san SELECT anplis. Dedoublon: menm eta a pa emèt 2 fwa (echo RPC
+/// lokal la + evènman realtime la bay menm sesyon an).
+class _SessionFeed {
+  _SessionFeed(this.conversationId, this._client, this._loadLatest);
+
+  final String conversationId;
+  final SupabaseClient _client;
+  final Future<GameSession?> Function(String) _loadLatest;
+
+  final StreamController<GameSession?> _controller =
+      StreamController<GameSession?>.broadcast();
+  GameSession? _current;
+  String? _signature;
+  bool _started = false;
+  bool _hasValue = false;
+
+  Stream<GameSession?> get stream => Stream.multi((multi) {
+        _start();
+        if (_hasValue) multi.add(_current);
+        final sub = _controller.stream.listen(multi.add);
+        multi.onCancel = () => sub.cancel();
+      });
+
+  static String _sig(GameSession? s) => s == null
+      ? 'null'
+      : '${s.id}|${s.status}|${s.board}|${s.turnId}|${s.winnerId}|'
+          '${s.winningLine}|${s.rematchRequestedBy}|${s.round}|'
+          '${s.scoreX}|${s.scoreO}|${s.draws}|${s.xPlayerId}';
+
+  void emit(GameSession? session) {
+    final sig = _sig(session);
+    if (_hasValue && sig == _signature) return;
+    _current = session;
+    _signature = sig;
+    _hasValue = true;
+    if (!_controller.isClosed) _controller.add(session);
+  }
+
+  void _start() {
+    if (_started) return;
+    _started = true;
+    unawaited(_loadLatest(conversationId).then((session) {
+      // SELECT inisyal la pa dwe kouvri yon eta ki pi resan ki deja
+      // rive pa realtime/RPC pandan l t ap chaje.
+      if (!_hasValue) emit(session);
+    }).catchError((_) {}));
+    _client
+        .channel('ken-game-$conversationId')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'game_sessions',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'conversation_id',
+            value: conversationId,
+          ),
+          callback: (payload) {
+            final record = payload.newRecord;
+            if (record.isEmpty) return;
+            final session = GameSession.fromRow(
+              Map<String, dynamic>.from(record),
+            );
+            // Yon update sou yon ansyen sesyon pa dwe kouvri sesyon
+            // aktyèl la; yon nouvo envitasyon (insert) toujou pase.
+            final current = _current;
+            if (current != null &&
+                session.id != current.id &&
+                payload.eventType != PostgresChangeEvent.insert) {
+              return;
+            }
+            emit(session);
+          },
+        )
+        .subscribe();
+  }
+}
