@@ -59,8 +59,11 @@ class GameSession {
 
   final String id;
   final String conversationId;
-  final String game; // 'tic_tac_toe' | 'kat'
+  final String game; // 'tic_tac_toe' | 'kat' | 'balon'
   bool get isKat => game == 'kat';
+  bool get isBalon => game == 'balon';
+  String get gameName =>
+      isKat ? 'Kat' : (isBalon ? 'Flèch Pete Balon' : 'Tic-Tac-Toe');
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;

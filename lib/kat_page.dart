@@ -15,6 +15,7 @@ const _blue = Color(0xFF2F7CF6);
 class KatTable extends StatefulWidget {
   const KatTable({
     super.key,
+    required this.dark,
     required this.session,
     required this.myId,
     required this.otherId,
@@ -24,6 +25,7 @@ class KatTable extends StatefulWidget {
     this.otherPhotoUrl,
   });
 
+  final bool dark;
   final GameSession session;
   final String myId;
   final String otherId;
@@ -141,7 +143,7 @@ class _KatTableState extends State<KatTable>
   //      skor kat leve yo, Main. Tab la pran plas 2 kat non
   //      anlè yo te pran an, byen santre, san defile initil. ----
   Widget _mainLine(KatState st) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final dark = widget.dark;
     final card = dark ? const Color(0xFF17171B) : Colors.white;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final myPile = _iAmX ? st.pileX : st.pileO;

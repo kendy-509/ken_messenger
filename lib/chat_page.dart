@@ -1298,7 +1298,7 @@ class _ChatPageState extends State<ChatPage> {
               Expanded(
                 child: Text(
                   invited
-                      ? '$_displayName ${t('gameInvitesYou')} · ${s.isKat ? 'Kat' : 'Tic-Tac-Toe'}'
+                      ? '$_displayName ${t('gameInvitesYou')} · ${s.gameName}'
                       : '$_displayName ${t('gameRematchInvites')}',
                   style: const TextStyle(
                       color: Colors.white,

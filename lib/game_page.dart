@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
+import 'balon_page.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
 
@@ -188,6 +189,15 @@ class _GamePageState extends State<GamePage>
           ),
           const SizedBox(height: 10),
           _gameCard(
+            logo: const BalonLogo(),
+            title: 'Flèch Pete Balon',
+            subtitle: t('balonSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'balon')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
             logo: const _KatLogo(),
             title: 'Kat',
             subtitle: t('katSubtitle'),
@@ -323,15 +333,27 @@ class _GamePageState extends State<GamePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        if (!s.isKat || s.isInvited) ...[
+        if ((!s.isKat && !s.isBalon) || s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
         if (s.isInvited && !iAmInviter) _invitationCard(s),
         if (s.isInvited && iAmInviter) _waitingCard(s),
-        if (s.isKat &&
+        if (s.isBalon &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          BalonTable(
+            session: s,
+            myId: _myId,
+            otherId: widget.otherId,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isKat &&
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           KatTable(
+            dark: widget.dark,
             session: s,
             myId: _myId,
             otherId: widget.otherId,
@@ -480,7 +502,7 @@ class _GamePageState extends State<GamePage>
                   fontWeight: FontWeight.w800,
                   color: Colors.white)),
           const SizedBox(height: 4),
-          Text('${t('gameInvitesYou')} · ${s.isKat ? 'Kat' : 'Tic-Tac-Toe'}',
+          Text('${t('gameInvitesYou')} · ${s.gameName}',
               style: const TextStyle(fontSize: 15, color: Colors.white70)),
           const SizedBox(height: 20),
           Row(
