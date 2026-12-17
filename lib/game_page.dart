@@ -37,7 +37,8 @@ class GamePage extends StatefulWidget {
   State<GamePage> createState() => _GamePageState();
 }
 
-class _GamePageState extends State<GamePage> {
+class _GamePageState extends State<GamePage>
+    with WidgetsBindingObserver {
   late final Stream<GameSession?> _stream;
   bool _busy = false;
   int _category = 0; // 0 Amis, 1 Couple
@@ -56,6 +57,22 @@ class _GamePageState extends State<GamePage> {
   void initState() {
     super.initState();
     _stream = GameService.instance.sessionStream(widget.conversationId);
+    WidgetsBinding.instance.addObserver(this);
+    // Resinkronizasyon silansye lè paj la louvri, san rafrechi.
+    GameService.instance.resync(widget.conversationId);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      GameService.instance.resync(widget.conversationId);
+    }
   }
 
   Future<void> _run(Future<GameSession> Function() action) async {
@@ -75,31 +92,18 @@ class _GamePageState extends State<GamePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      appBar: AppBar(
-        backgroundColor: _bg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        foregroundColor: _fg,
-        leading: IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 22),
-        ),
-        title: Text(t('games'),
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-      ),
-      body: StreamBuilder<GameSession?>(
-        stream: _stream,
-        builder: (context, snap) {
-          final session = snap.data;
-          if (session != null && session.isLive) {
-            if (_liveSessionId != session.id) {
-              _liveSessionId = session.id;
-              _forceHub = false;
-            }
-            return _buildSession(session);
+    return StreamBuilder<GameSession?>(
+      stream: _stream,
+      builder: (context, snap) {
+        final session = snap.data;
+        final Widget body;
+        if (session != null && session.isLive) {
+          if (_liveSessionId != session.id) {
+            _liveSessionId = session.id;
+            _forceHub = false;
           }
+          body = _buildSession(session);
+        } else {
           // Apre jwèt la fini: peze ikon jwèt la montre ekran
           // prensipal Jeux la, pa antre dirèk nan ansyen pati a.
           // Rezilta a rete sèlman si pati a fini devan je w, oswa
@@ -110,10 +114,53 @@ class _GamePageState extends State<GamePage> {
                   (session.isFinished &&
                       session.rematchRequestedBy != null &&
                       session.rematchRequestedBy != _myId));
-          if (showResult) return _buildSession(session);
-          return _buildHub();
-        },
-      ),
+          body = showResult ? _buildSession(session) : _buildHub();
+        }
+        return Scaffold(
+          backgroundColor: _bg,
+          appBar: AppBar(
+            backgroundColor: _bg,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            foregroundColor: _fg,
+            leading: IconButton(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 22),
+            ),
+            title: Text(t('games'),
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            actions: [
+              // Bouton Kite anlè bò Jeux la, toujou aksesib
+              // pandan pati a ap jwe, san defile anba.
+              if (session != null && session.isLive)
+                Padding(
+                  padding: const EdgeInsets.only(right: 14),
+                  child: TextButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(
+                            () => GameService.instance.leave(session.id)),
+                    icon: const Icon(Icons.flag_rounded, size: 18),
+                    label: Text(t('gameLeave'),
+                        style: const TextStyle(
+                            fontSize: 14.5, fontWeight: FontWeight.w800)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFFD92D20),
+                      backgroundColor:
+                          const Color(0xFFD92D20).withValues(alpha: 0.10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 7),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          body: body,
+        );
+      },
     );
   }
 
@@ -730,10 +777,7 @@ class _GamePageState extends State<GamePage> {
     if (s.isFinished) {
       widgets.add(ghost(t('games'), () => setState(() => _forceHub = true)));
     }
-    if (s.isLive) {
-      widgets.add(ghost(t('gameLeave'),
-          () => _run(() => GameService.instance.leave(s.id))));
-    }
+    // Kite a anlè bò Jeux la kounya, pa anba ankò.
     return widgets;
   }
 }

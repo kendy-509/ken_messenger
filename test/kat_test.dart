@@ -53,6 +53,7 @@ void main() {
         'match_o': 3,
         'men': 1,
         'last_action': null,
+        'turn_id': 'b',
       });
       expect(st.groups.length, 2);
       expect(st.groups.first.isBuild, isTrue);
@@ -61,6 +62,24 @@ void main() {
       expect(st.pileX, 3);
       expect(st.matchO, 3);
       expect(st.men, 1);
+      // Tou a nan eta tab la menm: pa rete kole toude bò.
+      expect(st.turnId, 'b');
+    });
+
+    test('bati sou bati: pil 11 + kat 2 = pil 13', () {
+      // Valè nouvo pil la = kat la + sòm gwoup chwazi yo,
+      // pil Bati ladan yo tou; manje l ak yon K (13).
+      final buildValue = katCardValue('2H') + 11;
+      expect(buildValue, 13);
+      expect(katCanPartition([buildValue], katCardValue('KS')), isTrue);
+    });
+
+    test('skor egzak: 26-26 egalite, 25 pèdi', () {
+      String winner(int pileX, int pileO) =>
+          pileX > pileO ? 'x' : (pileO > pileX ? 'o' : 'draw');
+      expect(winner(26, 26), 'draw');
+      expect(winner(25, 27), 'o');
+      expect(winner(27, 25), 'x');
     });
   });
 

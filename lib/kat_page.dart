@@ -36,22 +36,44 @@ class KatTable extends StatefulWidget {
   State<KatTable> createState() => _KatTableState();
 }
 
-class _KatTableState extends State<KatTable> {
+class _KatTableState extends State<KatTable>
+    with WidgetsBindingObserver {
   late final Stream<(KatState?, List<String>)> _stream;
   String? _selectedCard;
   final Set<int> _selectedGroups = {};
   bool _busy = false;
   String _lastHandKey = '';
+  String? _turnId;
 
   String Function(String) get t => AppSettings.instance.t;
   GameSession get s => widget.session;
-  bool get _myTurn => s.isActive && s.turnId == widget.myId;
+  // Tou a soti nan eta tab la menm (menm evènman realtime ak
+  // tab la); sesyon an se rezèv sèlman anvan premye eta a.
+  bool get _myTurn =>
+      s.isActive && (_turnId ?? s.turnId) == widget.myId;
   bool get _iAmX => widget.myId == s.xPlayerId;
 
   @override
   void initState() {
     super.initState();
     _stream = KatService.instance.stream(s.id);
+    WidgetsBinding.instance.addObserver(this);
+    // Resinkronizasyon silansye lè paj la louvri: si yon evènman
+    // te pèdi, tou a korije touswit, san rafrechi.
+    KatService.instance.resync(s.id);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      KatService.instance.resync(s.id);
+    }
   }
 
   Future<void> _move(String action, List<String> hand) async {
@@ -97,6 +119,7 @@ class _KatTableState extends State<KatTable> {
             _selectedGroups.clear();
           }
         }
+        if (state?.turnId != null) _turnId = state!.turnId;
         if (state == null) {
           return const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
@@ -105,7 +128,7 @@ class _KatTableState extends State<KatTable> {
         }
         return Column(
           children: [
-            _scoreHeader(state),
+            _mainLine(state),
             const SizedBox(height: 10),
             _table(state, hand),
           ],
@@ -114,166 +137,56 @@ class _KatTableState extends State<KatTable> {
     );
   }
 
-  // ---- Skor match la: foto, non, pwen, pil, kat nan men ----
-  Widget _scoreHeader(KatState st) {
+  // ---- Liy Main lan sèlman: Kat, soutit gras lisib, tou a,
+  //      skor kat leve yo, Main. Tab la pran plas 2 kat non
+  //      anlè yo te pran an, byen santre, san defile initil. ----
+  Widget _mainLine(KatState st) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final card = dark ? const Color(0xFF17171B) : Colors.white;
     final fg = dark ? Colors.white : const Color(0xFF111114);
-    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-
-    Widget player({
-      required String name,
-      required String? photo,
-      required int match,
-      required int pile,
-      required int inHand,
-      required bool isTurn,
-    }) {
-      final has = photo != null && photo.isNotEmpty;
-      return Expanded(
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+    final myPile = _iAmX ? st.pileX : st.pileO;
+    final otherPile = _iAmX ? st.pileO : st.pileX;
+    return Row(
+      children: [
+        const Icon(Icons.style_rounded, color: _blue, size: 24),
+        const SizedBox(width: 8),
+        Text('Kat',
+            style: TextStyle(
+                fontSize: 20, fontWeight: FontWeight.w900, color: fg)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(t('katSubtitle'),
+              maxLines: 2,
+              style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  height: 1.15,
+                  color: fg)),
+        ),
+        const SizedBox(width: 8),
+        // Skor egzak la: kantite kat chak moun leve (26-26 egalite).
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: _blue.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text('$myPile - $otherPile',
+              style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  color: _blue)),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: card,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-                color: isTurn ? _blue : Colors.transparent, width: 2),
-            boxShadow: isTurn
-                ? [
-                    BoxShadow(
-                      color: _blue.withValues(alpha: 0.30),
-                      blurRadius: 14,
-                      offset: const Offset(0, 5),
-                    ),
-                  ]
-                : null,
+            borderRadius: BorderRadius.circular(999),
           ),
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircleAvatar(
-                    radius: 15,
-                    backgroundColor: _blue.withValues(alpha: 0.15),
-                    backgroundImage: has ? NetworkImage(photo) : null,
-                    child: has
-                        ? null
-                        : Text(
-                            name.trim().isEmpty
-                                ? '?'
-                                : name.trim()[0].toUpperCase(),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w800, color: _blue),
-                          ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: fg)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text('$match',
-                  style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: fg)),
-              Text(t('katPoints'),
-                  style: TextStyle(fontSize: 11.5, color: sub)),
-              const SizedBox(height: 6),
-              Text('${t('katPile')} $pile · $inHand ${t('katInHand')}',
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: sub)),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.style_rounded, color: _blue, size: 22),
-            const SizedBox(width: 8),
-            const Text('Kat',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(t('katSubtitle'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, color: sub)),
-            ),
-            Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: card,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text('${t('katHand')} ${st.men}',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: fg)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            player(
-              name: widget.myName.isEmpty ? t('you') : widget.myName,
-              photo: widget.myPhotoUrl,
-              match: _iAmX ? st.matchX : st.matchO,
-              pile: _iAmX ? st.pileX : st.pileO,
-              inHand: _iAmX ? st.handX : st.handO,
-              isTurn: _myTurn,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Column(
-                children: [
-                  Text('21',
-                      style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: fg)),
-                  Text(t('katPoints').split(' ').first,
-                      style: TextStyle(fontSize: 12, color: sub)),
-                  const SizedBox(height: 4),
-                  Text(
-                    s.isActive
-                        ? (_myTurn ? t('gameYourTurn') : t('gameTheirTurn'))
-                        : '',
-                    style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: _blue),
-                  ),
-                ],
-              ),
-            ),
-            player(
-              name: widget.otherName,
-              photo: widget.otherPhotoUrl,
-              match: _iAmX ? st.matchO : st.matchX,
-              pile: _iAmX ? st.pileO : st.pileX,
-              inHand: _iAmX ? st.handO : st.handX,
-              isTurn: s.isActive && s.turnId == widget.otherId,
-            ),
-          ],
+          child: Text('${t('katHand')} ${st.men}',
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w800, color: fg)),
         ),
       ],
     );
@@ -295,9 +208,10 @@ class _KatTableState extends State<KatTable> {
     final buildValue = selected == null || selValues.isEmpty
         ? null
         : katCardValue(selected) + selValues.fold<int>(0, (a, b) => a + b);
+    // Bati sou bati posib: pil 11 + kat 2 = pil 13, depi w kenbe
+    // kat valè nouvo pil la nan men w pou w manje l apre.
     final canBuild = buildValue != null &&
         buildValue <= 13 &&
-        _selectedGroups.every((i) => !st.groups[i].isBuild) &&
         hand.any((c) => c != selected && katCardValue(c) == buildValue);
 
     return Container(
@@ -838,9 +752,12 @@ class _KatTableState extends State<KatTable> {
     final selected = _selectedCard;
     final String text;
     if (s.isFinished || s.status == 'abandoned') {
-      text = s.winnerId == widget.myId
-          ? t('gameYouWin')
-          : t('gameYouLose');
+      text = s.winnerId == null && s.isFinished
+          ? '${t('gameDraw')} · ${_iAmX ? st.pileX : st.pileO} - '
+              '${_iAmX ? st.pileO : st.pileX}'
+          : s.winnerId == widget.myId
+              ? t('gameYouWin')
+              : t('gameYouLose');
     } else if (!_myTurn) {
       text = t('gameTheirTurn');
     } else if (selected == null) {

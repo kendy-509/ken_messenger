@@ -4,7 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'game_service.dart';
 
-/// Jwèt Kat: 52 kat, 6 chak, premye a 21 pwen. Depoze / Bati /
+/// Jwèt Kat: 52 kat, 6 chak, moun ki leve plis kat genyen
+/// (26-26 egalite). Depoze / Bati /
 /// Manje menm valè oswa sòm. Kat nan men prive (do sèlman lòt bò),
 /// tout valide sou sèvè a, an tan reyèl san reta, zewo demo/local.
 
@@ -82,6 +83,7 @@ class KatState {
     required this.matchO,
     required this.men,
     required this.lastAction,
+    required this.turnId,
   });
 
   final List<KatGroup> groups;
@@ -94,6 +96,11 @@ class KatState {
   final int matchO;
   final int men;
   final Map<String, dynamic>? lastAction;
+
+  /// Tou a, nan menm eta tab la: li rive nan menm evènman realtime
+  /// ak tab la, kidonk tou a pa janm rete kole sou yon telefòn
+  /// pandan lòt la ap tann (bug « À son tour » toude bò a).
+  final String? turnId;
 
   int get tableCards =>
       groups.fold(0, (sum, g) => sum + g.cards.length);
@@ -113,6 +120,7 @@ class KatState {
         lastAction: row['last_action'] is Map
             ? Map<String, dynamic>.from(row['last_action'] as Map)
             : null,
+        turnId: row['turn_id']?.toString(),
       );
 }
 
@@ -133,6 +141,14 @@ class KatService {
       () => _KatFeed(sessionId, _client, myId ?? ''),
     );
     return feed.stream;
+  }
+
+  /// Resinkronizasyon silansye: yon sèl SELECT, san rafrechi,
+  /// lè paj la louvri oswa app la retounen devan. Si yon evènman
+  /// realtime te pèdi (rezo koupe, app an aryèplan), eta a korije
+  /// touswit olye tou a rete kole.
+  void resync(String sessionId) {
+    _feeds[sessionId]?.refetch();
   }
 
   Future<void> move(
@@ -193,34 +209,50 @@ class _KatFeed {
 
   void _emitCurrent() => emit(_state, _hand);
 
+  bool _refetching = false;
+
+  /// Yon sèl SELECT eta + men, emèt si eta a chanje. Pa janm
+  /// kouvri yon eta ki pi resan ki rive pandan SELECT la:
+  /// nou konpare updated_at pa disponib isit la, kidonk nou
+  /// sèlman emèt lè kontni an diferan de sa nou genyen an epi
+  /// okenn evènman realtime pa rive pandan apèl la.
+  Future<void> refetch() async {
+    if (_refetching) return;
+    _refetching = true;
+    final before = _state;
+    try {
+      final stateRows = await _client
+          .from('kat_state')
+          .select()
+          .eq('session_id', sessionId)
+          .limit(1);
+      final handRows = await _client
+          .from('kat_hands')
+          .select()
+          .eq('session_id', sessionId)
+          .eq('user_id', _myId)
+          .limit(1);
+      if (!identical(_state, before)) return; // realtime pi resan
+      if (stateRows.isNotEmpty) {
+        _state =
+            KatState.fromRow(Map<String, dynamic>.from(stateRows.first));
+      }
+      if (handRows.isNotEmpty) {
+        _hand = ((handRows.first['cards'] as List?) ?? const [])
+            .map((e) => e.toString())
+            .toList();
+      }
+      _emitCurrent();
+    } catch (_) {
+    } finally {
+      _refetching = false;
+    }
+  }
+
   void _start() {
     if (_started) return;
     _started = true;
-    unawaited(() async {
-      try {
-        final stateRows = await _client
-            .from('kat_state')
-            .select()
-            .eq('session_id', sessionId)
-            .limit(1);
-        if (stateRows.isNotEmpty && _state == null) {
-          _state = KatState.fromRow(
-              Map<String, dynamic>.from(stateRows.first));
-        }
-        final handRows = await _client
-            .from('kat_hands')
-            .select()
-            .eq('session_id', sessionId)
-            .eq('user_id', _myId)
-            .limit(1);
-        if (handRows.isNotEmpty && _hand.isEmpty) {
-          _hand = ((handRows.first['cards'] as List?) ?? const [])
-              .map((e) => e.toString())
-              .toList();
-        }
-        if (!_hasValue) _emitCurrent();
-      } catch (_) {}
-    }());
+    unawaited(refetch());
     _client
         .channel('ken-kat-$sessionId')
         .onPostgresChanges(
@@ -260,6 +292,13 @@ class _KatFeed {
             _emitCurrent();
           },
         )
-        .subscribe();
+        .subscribe((status, [error]) {
+          // Kanal la re-konekte apre yon koupe: resinkronize pou
+          // evènman ki te pèdi yo, san rafrechi manyèl.
+          if (status == RealtimeSubscribeStatus.subscribed &&
+              _hasValue) {
+            unawaited(refetch());
+          }
+        });
   }
 }

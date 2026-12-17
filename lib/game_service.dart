@@ -150,6 +150,15 @@ class GameService {
     _feeds[session.conversationId]?.emit(session);
   }
 
+  /// Resinkronizasyon silansye: yon sèl SELECT, san rafrechi,
+  /// lè paj jwèt la louvri oswa app la retounen devan. Si yon
+  /// evènman realtime te pèdi (rezo koupe, app an aryèplan),
+  /// tou a korije touswit olye l rete kole « À son tour »
+  /// sou toude telefòn yo.
+  void resync(String conversationId) {
+    _feeds[conversationId]?.refetch();
+  }
+
   Future<GameSession> _rpc(String name, Map<String, dynamic> params) async {
     final result = await _client.rpc(name, params: params);
     final session =
@@ -229,14 +238,26 @@ class _SessionFeed {
     if (!_controller.isClosed) _controller.add(session);
   }
 
+  bool _refetching = false;
+
+  Future<void> refetch() async {
+    if (_refetching) return;
+    _refetching = true;
+    final before = _current;
+    try {
+      final session = await _loadLatest(conversationId);
+      // Pa kouvri yon eta ki pi resan ki rive pandan SELECT la.
+      if (identical(_current, before)) emit(session);
+    } catch (_) {
+    } finally {
+      _refetching = false;
+    }
+  }
+
   void _start() {
     if (_started) return;
     _started = true;
-    unawaited(_loadLatest(conversationId).then((session) {
-      // SELECT inisyal la pa dwe kouvri yon eta ki pi resan ki deja
-      // rive pa realtime/RPC pandan l t ap chaje.
-      if (!_hasValue) emit(session);
-    }).catchError((_) {}));
+    unawaited(refetch());
     _client
         .channel('ken-game-$conversationId')
         .onPostgresChanges(
@@ -265,6 +286,13 @@ class _SessionFeed {
             emit(session);
           },
         )
-        .subscribe();
+        .subscribe((status, [error]) {
+          // Kanal la re-konekte apre yon koupe: resinkronize pou
+          // evènman ki te pèdi yo, san rafrechi manyèl.
+          if (status == RealtimeSubscribeStatus.subscribed &&
+              _hasValue) {
+            unawaited(refetch());
+          }
+        });
   }
 }
