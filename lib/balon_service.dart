@@ -30,13 +30,9 @@ int balonHash(int seed, int id) {
   return h & 0xFFFFFFFF;
 }
 
-/// Pwen yon balon: lò = 3, ra = 2, nòmal = 1.
-int balonPoints(int seed, int id) {
-  final r = balonHash(seed, id) % 10;
-  if (r == 0) return 3;
-  if (r == 1 || r == 2) return 2;
-  return 1;
-}
+/// Pwen yon balon: lò = 3, nòmal = 1. Pa gen balon 2x ankò
+/// (Kendy retire yo): menm kalkil nan SQL la (balon_points).
+int balonPoints(int seed, int id) => balonHash(seed, id) % 10 == 0 ? 3 : 1;
 
 /// Pozisyon orizontal balon an (0.08 .. 0.92), menm pou toude bò.
 double balonX(int seed, int id) =>
@@ -119,6 +115,31 @@ class BalonService {
   /// skor mwen monte touswit (echo lokal), skor lòt la rive
   /// an tan reyèl nan payload la.
   Future<BalonState> pop(String sessionId, int balloonId) async {
+    try {
+      return await _popOnce(sessionId, balloonId);
+    } catch (_) {
+      // Rezo a ka koupe yon moman: nou re-eseye yon fwa apre
+      // 350 ms anvan nou di pete a echwe. Si premye apèl la te
+      // pase sou sèvè a men repons lan te pèdi, dezyèm lan ap
+      // di deja pete — nou resinkronize epi skor reyèl la parèt.
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      try {
+        return await _popOnce(sessionId, balloonId);
+      } catch (_) {
+        final feed = _feeds[sessionId];
+        await feed?.refetch();
+        final current = feed?._current;
+        if (current != null &&
+            (current.poppedX.contains(balloonId) ||
+                current.poppedO.contains(balloonId))) {
+          return current;
+        }
+        rethrow;
+      }
+    }
+  }
+
+  Future<BalonState> _popOnce(String sessionId, int balloonId) async {
     final result = await _client.rpc(
       'balon_pop',
       params: {'p_session_id': sessionId, 'p_balloon_id': balloonId},

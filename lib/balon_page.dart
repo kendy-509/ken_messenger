@@ -185,19 +185,29 @@ class _BalonTableState extends State<BalonTable>
         return;
       }
       final h = hit;
-      setState(() {
-        _pendingPops.add(h.id);
-        _streak++;
-        _fx.add(_PopFx(h.center, h.color, h.points, at));
-      });
+      // Balon an kache touswit, men efè pete a ak konbo a parèt
+      // SÈLMAN lè sèvè a konfime pete a epi skor la monte —
+      // efè a pa janm bay manti ankò.
+      setState(() => _pendingPops.add(h.id));
       BalonService.instance
           .pop(s.id, h.id)
           .then((_) {
-            if (mounted) setState(() => _pendingPops.remove(h.id));
+            if (!mounted) return;
+            setState(() {
+              _pendingPops.remove(h.id);
+              _streak++;
+              _fx.add(_PopFx(h.center, h.color, h.points, DateTime.now()));
+            });
           })
           .catchError((_) {
-            // Sèvè a refize (twò ta, deja pete): balon an retounen.
-            if (mounted) setState(() => _pendingPops.remove(h.id));
+            // Sèvè a refize apre re-esè a: balon an retounen,
+            // san efè, konbo a tonbe.
+            if (mounted) {
+              setState(() {
+                _pendingPops.remove(h.id);
+                _streak = 0;
+              });
+            }
           });
     });
   }

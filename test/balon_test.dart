@@ -16,17 +16,15 @@ void main() {
       expect(balonX(999, 3), inInclusiveRange(0.08, 0.92));
     });
 
-    test('pwen yo: 1, 2 oswa 3 (lò), distribisyon an rezonab', () {
-      var gold = 0, two = 0, one = 0;
+    test('pwen yo: 1 oswa 3 (lò) sèlman, pa gen balon 2x', () {
+      var gold = 0, one = 0;
       for (var id = 0; id < balonCount; id++) {
         final p = balonPoints(424242, id);
-        expect(p, inInclusiveRange(1, 3));
+        expect(p, anyOf(1, 3));
         if (p == 3) gold++;
-        if (p == 2) two++;
         if (p == 1) one++;
       }
       expect(gold, greaterThan(0));
-      expect(two, greaterThan(0));
       expect(one, greaterThan(gold));
     });
 
