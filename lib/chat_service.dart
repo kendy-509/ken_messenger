@@ -1,20 +1,25 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
+import 'cached_image.dart';
 import 'auth_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
 import 'offline_cache.dart';
 import 'push_service.dart';
+import 'shared_stream.dart';
 
 /// Diskisyon Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 demo. Sèlman 2 patisipan yo ka li mesaj yo (RLS).
-/// Tik yo onèt: ti revèy an atant (san net sèlman), ✓ voye,
-/// ✓✓ resevwa/online, ✓✓ ble li. Kach pèsistan an se yon kopi
+/// Tik yo onèt: ti revèy an atant, ✓ voye sou sèvè a,
+/// ✓✓ sèlman lè telefòn lòt la resevwa l vre (delivered_at sèvè),
+/// ✓✓ ble li, ! wouj si sèvè a refize l. Kach pèsistan an se yon kopi
 /// pou lekti san net; sèvè a rete sous verite a.
 
 Map<String, dynamic>? _asStringMap(dynamic raw) {
@@ -47,6 +52,9 @@ class ChatMessage {
     required this.createdAt,
     this.reactions = const [],
     this.pending = false,
+    this.failed = false,
+    this.localMediaPath,
+    this.mediaExtension,
   });
 
   final String id;
@@ -80,6 +88,15 @@ class ChatMessage {
   /// nan plas tik yo; li pati otomatikman lè net la tounen.
   final bool pending;
 
+  /// Sèvè a refize mesaj an atant la (blokaj, RLS...): bul la rete
+  /// ak « pa voye », moun lan ka re-eseye oswa efase l. Tèks li pa
+  /// janm efase an silans.
+  final bool failed;
+
+  /// Medya an atant: fichye a sou telefòn lan jous upload la pase.
+  final String? localMediaPath;
+  final String? mediaExtension;
+
   /// Reyaksyon yo: (userId, emoji).
   final List<({String userId, String emoji})> reactions;
 
@@ -106,6 +123,36 @@ class ChatMessage {
       createdAt: createdAt,
       reactions: value,
       pending: pending,
+      failed: failed,
+      localMediaPath: localMediaPath,
+      mediaExtension: mediaExtension,
+    );
+  }
+
+  ChatMessage withState({bool? pending, bool? failed, String? mediaUrl}) {
+    return ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: senderId,
+      kind: kind,
+      body: body,
+      mediaUrl: mediaUrl ?? this.mediaUrl,
+      mediaStartMs: mediaStartMs,
+      durationMs: durationMs,
+      replyToId: replyToId,
+      statusId: statusId,
+      statusKind: statusKind,
+      statusText: statusText,
+      statusMediaUrl: statusMediaUrl,
+      statusOwnerId: statusOwnerId,
+      deliveredAt: deliveredAt,
+      readAt: readAt,
+      createdAt: createdAt,
+      reactions: reactions,
+      pending: pending ?? this.pending,
+      failed: failed ?? this.failed,
+      localMediaPath: localMediaPath,
+      mediaExtension: mediaExtension,
     );
   }
 
@@ -131,6 +178,9 @@ class ChatMessage {
       readAt: parse(row['read_at']),
       createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
       pending: row['_pending'] == true,
+      failed: row['_failed'] == true,
+      localMediaPath: row['_local_path']?.toString(),
+      mediaExtension: row['_media_ext']?.toString(),
       reactions: [
         for (final r in (row['_reactions'] as List? ?? const []))
           if (r is List && r.length == 2)
@@ -141,43 +191,68 @@ class ChatMessage {
 
   /// Liy pou kach pèsistan an (menm fòm ak liy sèvè a).
   Map<String, dynamic> toRow() => {
-        'id': id,
-        'conversation_id': conversationId,
-        'sender_id': senderId,
-        'kind': kind,
-        'body': body,
-        'media_url': mediaUrl,
-        'media_start_ms': mediaStartMs,
-        'duration_ms': durationMs,
-        'reply_to': replyToId,
-        'status_id': statusId,
-        'status_kind': statusKind,
-        'status_text': statusText,
-        'status_media_url': statusMediaUrl,
-        'status_owner_id': statusOwnerId,
-        'delivered_at': deliveredAt?.toUtc().toIso8601String(),
-        'read_at': readAt?.toUtc().toIso8601String(),
-        'created_at': createdAt.toUtc().toIso8601String(),
-        if (pending) '_pending': true,
-        '_reactions': [
-          for (final r in reactions) [r.userId, r.emoji],
-        ],
-      };
+    'id': id,
+    'conversation_id': conversationId,
+    'sender_id': senderId,
+    'kind': kind,
+    'body': body,
+    'media_url': mediaUrl,
+    'media_start_ms': mediaStartMs,
+    'duration_ms': durationMs,
+    'reply_to': replyToId,
+    'status_id': statusId,
+    'status_kind': statusKind,
+    'status_text': statusText,
+    'status_media_url': statusMediaUrl,
+    'status_owner_id': statusOwnerId,
+    'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+    'read_at': readAt?.toUtc().toIso8601String(),
+    'created_at': createdAt.toUtc().toIso8601String(),
+    if (pending) '_pending': true,
+    if (failed) '_failed': true,
+    if (localMediaPath != null) '_local_path': localMediaPath,
+    if (mediaExtension != null) '_media_ext': mediaExtension,
+    '_reactions': [
+      for (final r in reactions) [r.userId, r.emoji],
+    ],
+  };
 }
 
 /// Eta tik yon mesaj mwen voye. Pa janm manti:
-/// - sent: mesaj la sou sèvè a, lòt moun lan pa online / poko resevwa l (✓)
-/// - delivered: li online oswa telefòn li resevwa l, poko li l (✓✓)
+/// - pending: poko rive sou sèvè a (ti revèy)
+/// - failed: sèvè a refize l (! wouj, re-eseye posib)
+/// - sent: mesaj la sou sèvè a, telefòn lòt la poko resevwa l (✓)
+/// - delivered: telefòn lòt la resevwa l vre, delivered_at sèvè (✓✓)
 /// - read: li li l (✓✓ ble)
-enum TickState { pending, sent, delivered, read }
+/// Prezans « online » la PA janm bay ✓✓: se pa prèv resepsyon.
+enum TickState { pending, failed, sent, delivered, read }
 
-TickState tickState(ChatMessage message, {required bool otherOnline}) {
+TickState tickState(ChatMessage message, {bool otherOnline = false}) {
+  if (message.failed) return TickState.failed;
   if (message.pending) return TickState.pending;
   if (message.readAt != null) return TickState.read;
-  if (message.deliveredAt != null || otherOnline) {
-    return TickState.delivered;
-  }
+  if (message.deliveredAt != null) return TickState.delivered;
   return TickState.sent;
+}
+
+/// Lòd mesaj yo: mesaj sèvè yo pa dat sèvè a; mesaj an atant /
+/// pa voye yo toujou apre yo (yo pi resan pa definisyon), konsa
+/// revèy telefòn lan pa fè bul la sote plas.
+int compareChatMessages(ChatMessage a, ChatMessage b) {
+  final aPending = a.pending || a.failed;
+  final bPending = b.pending || b.failed;
+  if (aPending != bPending) return aPending ? 1 : -1;
+  final byDate = a.createdAt.compareTo(b.createdAt);
+  return byDate != 0 ? byDate : a.id.compareTo(b.id);
+}
+
+/// Èske valè a se yon UUID valab? (RPC ki retounen null pa dwe
+/// janm vin chèn « null » nan kach la.)
+bool isUuid(String? value) {
+  if (value == null) return false;
+  return RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  ).hasMatch(value.trim());
 }
 
 /// Yon diskisyon nan lis Akèy la: lòt moun lan, dènye mesaj la,
@@ -233,20 +308,37 @@ class ConversationSummary {
     );
   }
 
+  ConversationSummary withoutLastMessage() {
+    return ConversationSummary(
+      conversationId: conversationId,
+      otherId: otherId,
+      otherName: otherName,
+      otherPhone: otherPhone,
+      otherPhotoUrl: otherPhotoUrl,
+      lastMessage: null,
+      unreadCount: unreadCount,
+      lastMessageAt: lastMessageAt,
+      archived: archived,
+      pinned: pinned,
+      deleted: deleted,
+      otherIsAdmin: otherIsAdmin,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
-        'conversation_id': conversationId,
-        'other_id': otherId,
-        'other_name': otherName,
-        'other_phone': otherPhone,
-        'other_photo_url': otherPhotoUrl,
-        'last_message': lastMessage?.toRow(),
-        'unread_count': unreadCount,
-        'last_message_at': lastMessageAt.toUtc().toIso8601String(),
-        'archived': archived,
-        'pinned': pinned,
-        'deleted': deleted,
-        'other_is_admin': otherIsAdmin,
-      };
+    'conversation_id': conversationId,
+    'other_id': otherId,
+    'other_name': otherName,
+    'other_phone': otherPhone,
+    'other_photo_url': otherPhotoUrl,
+    'last_message': lastMessage?.toRow(),
+    'unread_count': unreadCount,
+    'last_message_at': lastMessageAt.toUtc().toIso8601String(),
+    'archived': archived,
+    'pinned': pinned,
+    'deleted': deleted,
+    'other_is_admin': otherIsAdmin,
+  };
 
   factory ConversationSummary.fromJson(Map<String, dynamic> json) {
     final last = json['last_message'];
@@ -260,14 +352,118 @@ class ConversationSummary {
           ? ChatMessage.fromRow(Map<String, dynamic>.from(last))
           : null,
       unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
-      lastMessageAt:
-          DateTime.parse(json['last_message_at'].toString()).toLocal(),
+      lastMessageAt: DateTime.parse(json['last_message_at'].toString())
+          .toLocal(),
       archived: json['archived'] == true,
       pinned: json['pinned'] == true,
       deleted: json['deleted'] == true,
       otherIsAdmin: json['other_is_admin'] == true,
     );
   }
+}
+
+extension ConversationSummaryCopy on ConversationSummary {
+  ConversationSummary copyWith({
+    ChatMessage? lastMessage,
+    int? unreadCount,
+    bool? archived,
+    bool? pinned,
+    bool? deleted,
+    String? otherName,
+    String? otherPhotoUrl,
+    bool? otherIsAdmin,
+  }) {
+    return ConversationSummary(
+      conversationId: conversationId,
+      otherId: otherId,
+      otherName: otherName ?? this.otherName,
+      otherPhone: otherPhone,
+      otherPhotoUrl: otherPhotoUrl ?? this.otherPhotoUrl,
+      lastMessage: lastMessage ?? this.lastMessage,
+      unreadCount: unreadCount ?? this.unreadCount,
+      lastMessageAt: lastMessage?.createdAt ?? lastMessageAt,
+      archived: archived ?? this.archived,
+      pinned: pinned ?? this.pinned,
+      deleted: deleted ?? this.deleted,
+      otherIsAdmin: otherIsAdmin ?? this.otherIsAdmin,
+    );
+  }
+}
+
+/// Klase rezime yo: epingle anlè, apre pi resan an premye.
+void sortSummaries(List<ConversationSummary> summaries) {
+  summaries.sort((a, b) {
+    if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+    return b.lastMessageAt.compareTo(a.lastMessageAt);
+  });
+}
+
+/// Mizajou siblé lis Akèy la apati payload realtime la, san okenn
+/// requête: nouvo mesaj la monte diskisyon an anlè, non-li +1 si
+/// se lòt moun lan epi diskisyon an pa louvri. Retounen null si
+/// diskisyon an enkoni (nouvo diskisyon: refresh konplè nesesè)
+/// oswa si mesaj la pi ansyen pase sa lis la deja montre a.
+List<ConversationSummary>? applyMessageToSummaries(
+  List<ConversationSummary> summaries,
+  ChatMessage message,
+  String myId, {
+  bool countUnread = true,
+}) {
+  final index =
+      summaries.indexWhere((s) => s.conversationId == message.conversationId);
+  if (index < 0) return null;
+  final current = summaries[index];
+  final last = current.lastMessage;
+  if (last != null && last.id == message.id) {
+    // Menm mesaj la: tik yo sèlman (delivered/read) mete ajou.
+    var unread = current.unreadCount;
+    if (message.senderId != myId &&
+        last.readAt == null &&
+        message.readAt != null &&
+        unread > 0) {
+      unread -= 1;
+    }
+    final next = List<ConversationSummary>.from(summaries);
+    next[index] = current.copyWith(lastMessage: message, unreadCount: unread);
+    return next;
+  }
+  if (last != null && message.createdAt.isBefore(last.createdAt)) {
+    return summaries;
+  }
+  final next = List<ConversationSummary>.from(summaries);
+  next[index] = current.copyWith(
+    lastMessage: message,
+    unreadCount: current.unreadCount +
+        (countUnread && message.senderId != myId && message.readAt == null
+            ? 1
+            : 0),
+    deleted: false,
+  );
+  sortSummaries(next);
+  return next;
+}
+
+/// Fizyone mesaj pi ansyen yo (pajinasyon) san doublon, klase.
+List<ChatMessage> mergeOlderMessages(
+  List<ChatMessage> existing,
+  List<ChatMessage> older,
+) {
+  final byId = <String, ChatMessage>{
+    for (final m in existing) m.id: m,
+  };
+  for (final m in older) {
+    byId.putIfAbsent(m.id, () => m);
+  }
+  return byId.values.toList()..sort(compareChatMessages);
+}
+
+/// Limite kach mesaj yo: N dènye yo + tout mesaj an atant yo.
+List<ChatMessage> limitCachedMessages(List<ChatMessage> messages,
+    {int max = 150}) {
+  final pending = messages.where((m) => m.pending).toList();
+  final sent = messages.where((m) => !m.pending).toList();
+  final kept = sent.length <= max ? sent : sent.sublist(sent.length - max);
+  return [...kept, ...pending]..sort(compareChatMessages);
 }
 
 /// Konstwi rezime diskisyon yo apati liy sèvè yo, retire mesaj mwen
@@ -281,6 +477,7 @@ List<ConversationSummary> buildSummaries({
   Map<String, Map<String, dynamic>> settingsByConversation = const {},
   Map<String, String>? contactNamesByPhone,
   Set<String> adminIds = const {},
+  Map<String, int> unreadByConversation = const {},
 }) {
   final byConversation = <String, List<ChatMessage>>{};
   for (final row in messageRows) {
@@ -297,46 +494,49 @@ List<ConversationSummary> buildSummaries({
     final profile = profilesById[otherId];
     final messages = (byConversation[id] ?? <ChatMessage>[])
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    // RPC sèvè a konte non-li yo vre; san li, konte sou lis chaje a.
     final unread =
+        unreadByConversation[id] ??
         messages.where((m) => m.senderId != myId && m.readAt == null).length;
     final settings = settingsByConversation[id];
     final deletedAtRaw = settings?['deleted_at']?.toString();
-    final deletedAt =
-        deletedAtRaw == null ? null : DateTime.parse(deletedAtRaw).toLocal();
+    final deletedAt = deletedAtRaw == null
+        ? null
+        : DateTime.parse(deletedAtRaw).toLocal();
     final lastAt = messages.isEmpty
         ? DateTime.parse(row['last_message_at'].toString()).toLocal()
         : messages.last.createdAt;
     final otherPhone = (profile?['phone']?.toString()) ?? '';
     final resolvedOtherName = contactNamesByPhone != null
         ? resolveContactDisplayName(
-            savedContactName: contactNamesByPhone[otherPhone] ??
+            savedContactName:
+                contactNamesByPhone[otherPhone] ??
                 contactNamesByPhone[KmConfig.normalizePhone(otherPhone)],
             phone: otherPhone,
           )
         : (profile?['display_name']?.toString()) ?? '';
-    summaries.add(ConversationSummary(
-      conversationId: id,
-      otherId: otherId,
-      otherName: resolvedOtherName,
-      otherPhone: otherPhone,
-      otherPhotoUrl: profile?['photo_url']?.toString(),
-      lastMessage: messages.isEmpty ? null : messages.last,
-      unreadCount: unread,
-      lastMessageAt: lastAt,
-      archived: settings?['archived'] == true,
-      pinned: settings?['pinned'] == true,
-      // Efase pou mwen: kache l, men yon nouvo mesaj apre efasman an
-      // fè l reparèt anlè jan gwo APK yo fè l.
-      deleted: deletedAt != null && !lastAt.isAfter(deletedAt),
-      otherIsAdmin: adminIds.contains(otherId),
-    ));
+    summaries.add(
+      ConversationSummary(
+        conversationId: id,
+        otherId: otherId,
+        otherName: resolvedOtherName,
+        otherPhone: otherPhone,
+        otherPhotoUrl: profile?['photo_url']?.toString(),
+        lastMessage: messages.isEmpty ? null : messages.last,
+        unreadCount: unread,
+        lastMessageAt: lastAt,
+        archived: settings?['archived'] == true,
+        pinned: settings?['pinned'] == true,
+        // Efase pou mwen: kache l, men yon nouvo mesaj apre efasman an
+        // fè l reparèt anlè jan gwo APK yo fè l.
+        deleted: deletedAt != null && !lastAt.isAfter(deletedAt),
+        otherIsAdmin: adminIds.contains(otherId),
+      ),
+    );
   }
   // Epingle yo anlè, apre pi resan an premye: dènye mesaj la monte
   // diskisyon an anlè otomatikman.
-  summaries.sort((a, b) {
-    if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-    return b.lastMessageAt.compareTo(a.lastMessageAt);
-  });
+  sortSummaries(summaries);
   return summaries;
 }
 
@@ -365,10 +565,43 @@ class ChatService {
   final Map<String, bool> _cachedLockByConv = {};
   final Map<String, bool> _cachedBlockedByOther = {};
 
+  /// Mesaj mwen efase pou mwen yo (sèvè + kach pèsistan): kach la
+  /// filtre avè l anvan premye afichaj la, mesaj efase pa flache.
+  final Set<String> _deletedForMeIds = {};
+  final Map<String, String> _markReadDoneFor = {};
+  final Map<String, DateTime> _markReadFailedAt = {};
+  final Set<String> _reactionInFlight = {};
+  final Map<String, List<int>> _pendingMediaBytes = {};
+
   final Map<String, RealtimeChannel> _chatBroadcastChannels = {};
   final Map<String, Set<void Function(Map<String, dynamic>)>>
-      _localMessageReceivers = {};
+  _localMessageReceivers = {};
   final Set<void Function()> _summaryRefreshCallbacks = {};
+
+  // Hub lis Akèy / lis support la: payload dirèk olye refresh 6 requête.
+  void Function(ChatMessage message)? _summariesOnMessage;
+  void Function()? _summariesOnLocalChange;
+  void Function(ChatMessage message)? _supportOnMessage;
+  void Function()? _supportOnLocalChange;
+  SharedStream<List<ConversationSummary>>? _summariesShared;
+  SharedStream<List<ConversationSummary>>? _supportShared;
+  final Map<String, SharedStream<List<ChatMessage>>> _messagesShared = {};
+  final Map<String, Future<bool> Function()> _olderLoaders = {};
+  final Map<String, bool> _hasMoreOlderByConv = {};
+  final Map<String, void Function()> _chatResyncCallbacks = {};
+  final Set<String> _openConversationIds = {};
+  final Set<String> _supportConvIds = {};
+  bool _summariesSynced = false;
+
+  /// True apre premye refresh sèvè lis la: ekran vid la pa dwe
+  /// parèt anvan sa (flash « Aucune discussion » ak kach vid).
+  bool get summariesSynced => _summariesSynced;
+  final Map<String, bool> _cachedBannerByConv = {};
+
+  // Bul optimiste a SE mesaj an atant la (yon sèl ke): li parèt
+  // touswit ak ti revèy la, li rete si sèvè a refize l.
+  final Map<String, Timer> _deliveredTimers = {};
+  final Set<String> _markingReadConvs = {};
 
   void _ensureCacheOwner(String? uid) {
     if (_cacheOwnerId == uid) return;
@@ -379,6 +612,21 @@ class ChatService {
     _cachedWallpaperByConv.clear();
     _cachedLockByConv.clear();
     _cachedBlockedByOther.clear();
+    _cachedBannerByConv.clear();
+    _hasMoreOlderByConv.clear();
+    _deletedForMeIds.clear();
+    _markReadDoneFor.clear();
+    _markReadFailedAt.clear();
+    _pendingMediaBytes.clear();
+    _reactionInFlight.clear();
+    _summariesShared?.reset();
+    _summariesShared = null;
+    _supportShared?.reset();
+    _supportShared = null;
+    for (final shared in List.of(_messagesShared.values)) {
+      shared.reset();
+    }
+    _messagesShared.clear();
     _pendingMessages.clear();
     _persistedLoadedFor = null;
     _persistedLoading = null;
@@ -401,6 +649,9 @@ class ChatService {
       .where((m) => m.conversationId == conversationId)
       .toList();
 
+  /// Kantite mesaj ki poko rive sou sèvè a (avètisman dekoneksyon).
+  int get pendingCount => _pendingMessages.length;
+
   /// Chaje kach pèsistan kont lan yon sèl fwa pa sesyon: lis
   /// konvèsasyon yo, mesaj yo ak mesaj an atant yo parèt touswit,
   /// menm san net apre relouvri app la. Sèvè a ranplase yo apre.
@@ -410,12 +661,24 @@ class ChatService {
       try {
         final data = await OfflineCache.instance.load(uid);
         if (data == null || _cacheOwnerId != uid) return;
+        final deletedIds = data['deleted_ids'];
+        if (deletedIds is List) {
+          _deletedForMeIds.addAll(deletedIds.map((e) => e.toString()));
+        }
         final summaries = data['summaries'];
         if (summaries is List && _cachedSummaries == null) {
           _cachedSummaries = [
             for (final s in summaries)
               if (s is Map)
-                ConversationSummary.fromJson(Map<String, dynamic>.from(s)),
+                () {
+                  final summary = ConversationSummary.fromJson(
+                    Map<String, dynamic>.from(s),
+                  );
+                  final last = summary.lastMessage;
+                  return last != null && _deletedForMeIds.contains(last.id)
+                      ? summary.withoutLastMessage()
+                      : summary;
+                }(),
           ];
           for (final s in _cachedSummaries!) {
             _cachedConvIdByOther[s.otherId] = s.conversationId;
@@ -428,37 +691,56 @@ class ChatService {
             if (_cachedMessagesByConv.containsKey(convId)) continue;
             final rows = entry.value;
             if (rows is! List) continue;
-            _cachedMessagesByConv[convId] = [
-              for (final r in rows)
-                if (r is Map) ChatMessage.fromRow(Map<String, dynamic>.from(r)),
-            ]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+            _cachedMessagesByConv[convId] =
+                [
+                    for (final r in rows)
+                      if (r is Map)
+                        ChatMessage.fromRow(Map<String, dynamic>.from(r)),
+                  ]
+                  ..removeWhere((m) => _deletedForMeIds.contains(m.id))
+                  ..sort(compareChatMessages);
           }
         }
         final convByOther = data['conv_by_other'];
         if (convByOther is Map) {
           for (final entry in convByOther.entries) {
             _cachedConvIdByOther.putIfAbsent(
-                entry.key.toString(), () => entry.value.toString());
+              entry.key.toString(),
+              () => entry.value.toString(),
+            );
           }
         }
         final wallpapers = data['wallpapers'];
         if (wallpapers is Map) {
           for (final e in wallpapers.entries) {
             _cachedWallpaperByConv.putIfAbsent(
-                e.key.toString(), () => e.value.toString());
+              e.key.toString(),
+              () => e.value.toString(),
+            );
           }
         }
         final locks = data['locks'];
         if (locks is Map) {
           for (final e in locks.entries) {
             _cachedLockByConv.putIfAbsent(
-                e.key.toString(), () => e.value == true);
+              e.key.toString(),
+              () => e.value == true,
+            );
           }
         }
         final blocked = data['blocked'];
         if (blocked is Map) {
           for (final e in blocked.entries) {
             _cachedBlockedByOther.putIfAbsent(
+              e.key.toString(),
+              () => e.value == true,
+            );
+          }
+        }
+        final banners = data['banners'];
+        if (banners is Map) {
+          for (final e in banners.entries) {
+            _cachedBannerByConv.putIfAbsent(
                 e.key.toString(), () => e.value == true);
           }
         }
@@ -478,33 +760,60 @@ class ChatService {
     }();
   }
 
+  /// Snapshot kach la: limit yo (60 rezime, 30 diskisyon ki pi
+  /// resan yo, 150 mesaj/diskisyon + tout an atant yo) anpeche
+  /// fichye a grandi san fen. saveMerged pa efase kle statut/
+  /// anons yo ki pataje menm fichye a.
+  Map<String, dynamic> _cacheSnapshot() {
+    final convEntries = _cachedMessagesByConv.entries.toList()
+      ..sort((a, b) {
+        DateTime lastOf(List<ChatMessage> ms) =>
+            ms.isEmpty ? DateTime(2000) : ms.last.createdAt;
+        return lastOf(b.value).compareTo(lastOf(a.value));
+      });
+    return {
+      'owner': _cacheOwnerId,
+      'summaries': [
+        for (final s
+            in (_cachedSummaries ?? const <ConversationSummary>[]).take(60))
+          s.toJson(),
+      ],
+      'messages': {
+        for (final entry in convEntries.take(30))
+          entry.key: [
+            for (final m in limitCachedMessages(entry.value))
+              if (!m.pending) m.toRow(),
+          ],
+      },
+      'deleted_ids': _deletedForMeIds.toList(),
+      'pending': [for (final m in _pendingMessages) m.toRow()],
+      'conv_by_other': Map<String, String>.from(_cachedConvIdByOther),
+      'wallpapers': Map<String, String>.from(_cachedWallpaperByConv),
+      'locks': Map<String, bool>.from(_cachedLockByConv),
+      'blocked': Map<String, bool>.from(_cachedBlockedByOther),
+      'banners': Map<String, bool>.from(_cachedBannerByConv),
+    };
+  }
+
   /// Sove kach la sou telefòn lan (debounce, atomik).
   void _persistSoon() {
     final uid = _cacheOwnerId;
     if (uid == null) return;
     _persistDebounce?.cancel();
-    _persistDebounce = Timer(const Duration(milliseconds: 400), () {
+    _persistDebounce = Timer(const Duration(seconds: 2), () {
       if (_cacheOwnerId != uid) return;
-      unawaited(OfflineCache.instance.save(uid, {
-        'owner': uid,
-        'summaries': [
-          for (final s in _cachedSummaries ?? const <ConversationSummary>[])
-            s.toJson(),
-        ],
-        'messages': {
-          for (final entry in _cachedMessagesByConv.entries)
-            entry.key: [
-              for (final m in entry.value)
-                if (!m.pending) m.toRow(),
-            ],
-        },
-        'pending': [for (final m in _pendingMessages) m.toRow()],
-        'conv_by_other': Map<String, String>.from(_cachedConvIdByOther),
-        'wallpapers': Map<String, String>.from(_cachedWallpaperByConv),
-        'locks': Map<String, bool>.from(_cachedLockByConv),
-        'blocked': Map<String, bool>.from(_cachedBlockedByOther),
-      }));
+      unawaited(OfflineCache.instance.saveMerged(uid, _cacheSnapshot()));
     });
+  }
+
+  /// Ekri kach la touswit (app la pase background): dènye eta a
+  /// sove anvan sistèm lan ka touye pwosesis la.
+  void persistNow() {
+    _persistDebounce?.cancel();
+    _persistDebounce = null;
+    final uid = _cacheOwnerId;
+    if (uid == null) return;
+    unawaited(OfflineCache.instance.saveMerged(uid, _cacheSnapshot()));
   }
 
   /// Pre-chaje kach pèsistan an depi demaraj app la: Akèy la ak
@@ -515,11 +824,25 @@ class ChatService {
     if (uid == null) return;
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
+    // Avatar lis la an background: premye afichaj la enstantane
+    // depi kach disk la (sèlman sa ki poko telechaje yo ale sou rezo).
+    for (final summary
+        in (_cachedSummaries ?? const <ConversationSummary>[]).take(30)) {
+      CachedImageCache.warm(summary.otherPhotoUrl);
+    }
   }
 
   /// Dekoneksyon: efase kach kont lan nèt (memwa + fichye telefòn lan),
   /// mesaj an atant yo tou. Pwochen kont lan pa wè anyen nan ansyen an.
   Future<void> clearAccountCache() async {
+    for (final m in _pendingMessages) {
+      final path = m.localMediaPath;
+      if (path != null) {
+        try {
+          await File(path).delete();
+        } catch (_) {}
+      }
+    }
     final uid = _cacheOwnerId ?? myId;
     _persistDebounce?.cancel();
     _pendingRetryTimer?.cancel();
@@ -531,6 +854,9 @@ class ChatService {
   /// UUID v4 pou id mesaj la: menm id a depi an atant jous sou
   /// sèvè a, konsa yon re-esè apre repons pèdi pa janm kreye doublon
   /// (konfli kle primè = mesaj la deja la, nou pran liy sèvè a).
+  /// UUID nouvo pou yon mesaj (repons statut idempotent elatriye).
+  String newMessageId() => _newMessageId();
+
   String _newMessageId() {
     final random = Random.secure();
     final bytes = List<int>.generate(16, (_) => random.nextInt(256));
@@ -543,36 +869,65 @@ class ChatService {
     return '${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}';
   }
 
-  Map<String, dynamic> _textRow(ChatMessage message) => {
-        'id': message.id,
-        'conversation_id': message.conversationId,
-        'sender_id': message.senderId,
-        'kind': 'text',
-        'body': message.body,
-        'reply_to': message.replyToId,
-        if (message.statusId != null) 'status_id': message.statusId,
-        if (message.statusKind != null) 'status_kind': message.statusKind,
-        if (message.statusText != null) 'status_text': message.statusText,
-        if (message.statusMediaUrl != null)
-          'status_media_url': message.statusMediaUrl,
-        if (message.statusOwnerId != null)
-          'status_owner_id': message.statusOwnerId,
-      };
+  Map<String, dynamic> _messageRow(ChatMessage message, {String? mediaUrl}) => {
+    'id': message.id,
+    'conversation_id': message.conversationId,
+    'sender_id': message.senderId,
+    'kind': message.kind,
+    'body': message.body,
+    if (mediaUrl != null || message.mediaUrl != null)
+      'media_url': mediaUrl ?? message.mediaUrl,
+    if (message.kind == 'video') 'media_start_ms': message.mediaStartMs,
+    if (message.kind == 'video' || message.kind == 'voice')
+      'duration_ms': message.durationMs,
+    'reply_to': message.replyToId,
+    if (message.statusId != null) 'status_id': message.statusId,
+    if (message.statusKind != null) 'status_kind': message.statusKind,
+    if (message.statusText != null) 'status_text': message.statusText,
+    if (message.statusMediaUrl != null)
+      'status_media_url': message.statusMediaUrl,
+    if (message.statusOwnerId != null) 'status_owner_id': message.statusOwnerId,
+  };
 
   /// Voye yon mesaj an atant sou sèvè a. Retounen liy sèvè a, oswa
   /// null si rezo a poko tounen (li rete an atant, ti revèy la rete).
   Future<Map<String, dynamic>?> _trySendPending(ChatMessage message) async {
     try {
+      String? mediaUrl = message.mediaUrl;
+      if (message.kind != 'text' && mediaUrl == null) {
+        // Medya an atant: monte fichye a anvan, chemen ak UUID
+        // mesaj la (upsert: re-esè a pa kreye 2yèm fichye).
+        List<int>? bytes = _pendingMediaBytes[message.id];
+        final localPath = message.localMediaPath;
+        if (bytes == null && localPath != null) {
+          final file = File(localPath);
+          if (await file.exists()) bytes = await file.readAsBytes();
+        }
+        if (bytes == null) {
+          throw StateError('Fichier média introuvable.');
+        }
+        mediaUrl = await _uploadMedia(
+          bytes,
+          message.mediaExtension ?? 'bin',
+          switch (message.kind) {
+            'photo' => 'image/jpeg',
+            'video' => 'video/mp4',
+            _ => 'audio/mp4',
+          },
+          messageId: message.id,
+        );
+      }
       final inserted = await _client
           .from('messages')
-          .insert(_textRow(message))
+          .insert(_messageRow(message, mediaUrl: mediaUrl))
           .select()
           .single()
           .timeout(const Duration(seconds: 20));
       return Map<String, dynamic>.from(inserted);
     } catch (error) {
       final raw = error.toString().toLowerCase();
-      final duplicate = raw.contains('23505') ||
+      final duplicate =
+          raw.contains('23505') ||
           raw.contains('duplicate key') ||
           raw.contains('already exists');
       if (duplicate) {
@@ -603,21 +958,26 @@ class ChatService {
     _flushingPending = true;
     try {
       for (final message in List<ChatMessage>.from(_pendingMessages)) {
-        if (message.senderId != uid) continue;
+        if (message.senderId != uid || message.failed) continue;
         Map<String, dynamic>? row;
         try {
           row = await _trySendPending(message);
         } catch (_) {
-          // Refi sèvè a (blokaj...): retire l nan file a pou l pa
-          // bloke lòt yo; bul an atant la disparèt.
-          _pendingMessages.removeWhere((m) => m.id == message.id);
-          _removePendingFromCache(message);
-          _persistSoon();
-          _notifySummaryWatchers();
+          // Refi sèvè a (blokaj, RLS...): bul la RETE ak eta
+          // « pa voye » (! wouj), moun lan ka re-eseye oswa efase
+          // l li menm. Tèks/medya li pa janm efase an silans.
+          _markPendingFailed(message);
           continue;
         }
         if (row == null) break; // Toujou san net: n ap re-eseye.
         _pendingMessages.removeWhere((m) => m.id == message.id);
+        _pendingMediaBytes.remove(message.id);
+        final localPath = message.localMediaPath;
+        if (localPath != null) {
+          unawaited(
+            File(localPath).delete().catchError((_) => File(localPath)),
+          );
+        }
         _persistSoon();
         _deliverLocalMessageRow(message.conversationId, row);
       }
@@ -627,10 +987,74 @@ class ChatService {
     }
   }
 
+  void _markPendingFailed(ChatMessage message) {
+    final failed = message.withState(failed: true);
+    final index = _pendingMessages.indexWhere((m) => m.id == message.id);
+    if (index >= 0) _pendingMessages[index] = failed;
+    final cached = _cachedMessagesByConv[message.conversationId];
+    if (cached != null) {
+      _cachedMessagesByConv[message.conversationId] = [
+        for (final m in cached) m.id == message.id ? failed : m,
+      ];
+    }
+    final receivers = _localMessageReceivers[message.conversationId];
+    if (receivers != null) {
+      for (final cb in List<void Function(Map<String, dynamic>)>.from(
+        receivers,
+      )) {
+        cb(failed.toRow());
+      }
+    }
+    _persistSoon();
+    _notifySummaryWatchers();
+  }
+
+  /// Re-eseye yon mesaj « pa voye » (peze bul la).
+  Future<void> retryFailed(String messageId) async {
+    final index = _pendingMessages.indexWhere((m) => m.id == messageId);
+    if (index < 0) return;
+    final message = _pendingMessages[index].withState(failed: false);
+    _pendingMessages[index] = message;
+    final cached = _cachedMessagesByConv[message.conversationId];
+    if (cached != null) {
+      _cachedMessagesByConv[message.conversationId] = [
+        for (final m in cached) m.id == messageId ? message : m,
+      ];
+    }
+    final receivers = _localMessageReceivers[message.conversationId];
+    if (receivers != null) {
+      for (final cb in List<void Function(Map<String, dynamic>)>.from(
+        receivers,
+      )) {
+        cb(message.toRow());
+      }
+    }
+    _persistSoon();
+    _notifySummaryWatchers();
+    await flushPending();
+  }
+
+  /// Efase yon mesaj an atant / pa voye, sou desizyon moun lan sèlman.
+  Future<void> discardPending(String messageId) async {
+    final matches = _pendingMessages.where((m) => m.id == messageId).toList();
+    if (matches.isEmpty) return;
+    _pendingMessages.removeWhere((m) => m.id == messageId);
+    _pendingMediaBytes.remove(messageId);
+    _removePendingFromCache(matches.first);
+    final localPath = matches.first.localMediaPath;
+    if (localPath != null) {
+      try {
+        await File(localPath).delete();
+      } catch (_) {}
+    }
+    _persistSoon();
+    _notifySummaryWatchers();
+  }
+
   void _schedulePendingRetry() {
     _pendingRetryTimer?.cancel();
     _pendingRetryTimer = null;
-    if (_pendingMessages.isEmpty) return;
+    if (!_pendingMessages.any((m) => !m.failed)) return;
     _pendingRetryTimer = Timer(const Duration(seconds: 15), () {
       unawaited(flushPending());
     });
@@ -639,14 +1063,16 @@ class ChatService {
   void _removePendingFromCache(ChatMessage message) {
     final cached = _cachedMessagesByConv[message.conversationId];
     if (cached != null) {
-      _cachedMessagesByConv[message.conversationId] =
-          cached.where((m) => m.id != message.id).toList();
+      _cachedMessagesByConv[message.conversationId] = cached
+          .where((m) => m.id != message.id)
+          .toList();
     }
     // Reyaji diskisyon an si l louvri: menm chemen ak yon mesaj sèvè.
     final receivers = _localMessageReceivers[message.conversationId];
     if (receivers != null) {
-      for (final cb
-          in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+      for (final cb in List<void Function(Map<String, dynamic>)>.from(
+        receivers,
+      )) {
         cb({'id': message.id, '_pending_removed': true});
       }
     }
@@ -655,42 +1081,65 @@ class ChatService {
   /// Mete yon mesaj an atant nan kach la + diskisyon louvri a +
   /// lis Akèy la, epi sove l sou telefòn lan touswit.
   void _queuePending(ChatMessage message) {
-    _pendingMessages.add(message);
+    if (!_pendingMessages.any((m) => m.id == message.id)) {
+      _pendingMessages.add(message);
+    }
     final cached = _cachedMessagesByConv[message.conversationId];
     if (cached != null && !cached.any((m) => m.id == message.id)) {
       _cachedMessagesByConv[message.conversationId] = [...cached, message]
-        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        ..sort(compareChatMessages);
     }
     final receivers = _localMessageReceivers[message.conversationId];
     if (receivers != null) {
-      for (final cb
-          in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+      for (final cb in List<void Function(Map<String, dynamic>)>.from(
+        receivers,
+      )) {
         cb(message.toRow());
       }
     }
     _persistSoon();
-    _notifySummaryWatchers();
+    _summariesOnMessage?.call(message);
+    _supportOnMessage?.call(message);
     _schedulePendingRetry();
+  }
+
+  /// Pajinasyon: chaje 60 mesaj pi ansyen yo. Retounen true si
+  /// gen plis toujou apre sa.
+  Future<bool> loadOlderMessages(String conversationId) {
+    final loader = _olderLoaders[conversationId];
+    if (loader == null) return Future.value(false);
+    return loader();
+  }
+
+  bool hasMoreOlder(String conversationId) =>
+      _hasMoreOlderByConv[conversationId] ?? false;
+
+  /// Resinkronize diskisyon louvri yo (rekoneksyon / retou devan).
+  void resyncOpenChats() {
+    for (final cb in List<void Function()>.from(_chatResyncCallbacks.values)) {
+      cb();
+    }
   }
 
   /// Rezime yo ak mesaj an atant yo anlè si se yo ki pi resan yo.
   List<ConversationSummary> _withPendingSummaries(
-      List<ConversationSummary> summaries) {
+    List<ConversationSummary> summaries,
+  ) {
     if (_pendingMessages.isEmpty) return summaries;
-    final result = summaries.map((s) {
-      final pending = pendingFor(s.conversationId);
-      if (pending.isEmpty) return s;
-      final newest = pending.last;
-      if (s.lastMessage != null &&
-          !newest.createdAt.isAfter(s.lastMessage!.createdAt)) {
-        return s;
-      }
-      return s.withLastMessage(newest);
-    }).toList()
-      ..sort((a, b) {
-        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-        return b.lastMessageAt.compareTo(a.lastMessageAt);
-      });
+    final result =
+        summaries.map((s) {
+          final pending = pendingFor(s.conversationId);
+          if (pending.isEmpty) return s;
+          final newest = pending.last;
+          if (s.lastMessage != null &&
+              !newest.createdAt.isAfter(s.lastMessage!.createdAt)) {
+            return s;
+          }
+          return s.withLastMessage(newest);
+        }).toList()..sort((a, b) {
+          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+          return b.lastMessageAt.compareTo(a.lastMessageAt);
+        });
     return result;
   }
 
@@ -730,11 +1179,14 @@ class ChatService {
   }
 
   void _deliverLocalMessageRow(
-      String conversationId, Map<String, dynamic> row) {
+    String conversationId,
+    Map<String, dynamic> row,
+  ) {
     final receivers = _localMessageReceivers[conversationId];
     if (receivers != null) {
-      for (final cb
-          in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+      for (final cb in List<void Function(Map<String, dynamic>)>.from(
+        receivers,
+      )) {
         cb(row);
       }
     }
@@ -746,7 +1198,13 @@ class ChatService {
         } catch (_) {}
       }());
     }
-    _notifySummaryWatchers();
+    try {
+      final message = ChatMessage.fromRow(row);
+      _summariesOnMessage?.call(message);
+      _supportOnMessage?.call(message);
+    } catch (_) {
+      _notifySummaryWatchers();
+    }
     // Push FCM bay lòt moun lan si app li fèmen/background.
     final messageId = row['id']?.toString() ?? '';
     if (messageId.isNotEmpty && row['sender_id']?.toString() == myId) {
@@ -762,9 +1220,17 @@ class ChatService {
   Set<String> _onlineIds = const {};
 
   Set<String> get onlineIds => _onlineIds;
-  Stream<Set<String>> get onlineStream async* {
-    yield _onlineIds;
-    yield* _onlineController.stream;
+  /// Kreye l nan build() san danje: chak nouvo moun k ap koute
+  /// resevwa eta aktyèl la touswit (pa gen flash « Écrit... » /
+  /// online ki disparèt), san nouvo channel.
+  Stream<Set<String>> get onlineStream {
+    return Stream<Set<String>>.multi((multi) {
+      if (!multi.isClosed) multi.add(_onlineIds);
+      final sub = _onlineController.stream.listen((ids) {
+        if (!multi.isClosed) multi.add(ids);
+      });
+      multi.onCancel = () => sub.cancel();
+    });
   }
 
   bool isOnline(String userId) => _onlineIds.contains(userId);
@@ -804,15 +1270,25 @@ class ChatService {
         final sender = row['sender_id']?.toString();
         final conv = row['conversation_id']?.toString();
         if (sender != null && sender != uid && conv != null) {
-          unawaited(markDelivered(conv));
+          _scheduleMarkDelivered(conv);
         }
       },
     );
+    var firstSubscribe = true;
     channel.subscribe((status, _) async {
       if (status == RealtimeSubscribeStatus.subscribed) {
         try {
           await channel.track({'user_id': uid});
         } catch (_) {}
+        if (firstSubscribe) {
+          firstSubscribe = false;
+        } else {
+          // Rekoneksyon: evènman ki pase pandan koupe a pèdi,
+          // resinkronize lis la + diskisyon louvri yo.
+          _notifySummaryWatchers();
+          resyncOpenChats();
+          unawaited(flushPending());
+        }
       }
     });
   }
@@ -829,6 +1305,7 @@ class ChatService {
       } catch (_) {}
     }
     _notifySummaryWatchers();
+    resyncOpenChats();
     unawaited(flushPending());
   }
 
@@ -851,29 +1328,113 @@ class ChatService {
     final uid = myId;
     _ensureCacheOwner(uid);
     final cached = _cachedConvIdByOther[otherId];
-    if (cached != null) return cached;
-    final result = await _client.rpc(
-      'get_or_create_conversation',
-      params: {'other_id': otherId},
-    );
-    final convId = result.toString();
-    _cachedConvIdByOther[otherId] = convId;
+    if (cached != null && isUuid(cached)) return cached;
+    if (cached != null) _cachedConvIdByOther.remove(otherId);
+    final result = await _client
+        .rpc('get_or_create_conversation', params: {'other_id': otherId})
+        .timeout(const Duration(seconds: 15));
+    final convId = result?.toString();
+    if (!isUuid(convId)) {
+      throw StateError('Discussion introuvable. Réessayez.');
+    }
+    _cachedConvIdByOther[otherId] = convId!;
     _persistSoon();
     return convId;
   }
 
+  /// Lòt patisipan yon diskisyon, apati sèvè a (tap notifikasyon
+  /// san sender_id/sender_phone nan payload la).
+  Future<Map<String, dynamic>?> conversationOther(
+      String conversationId) async {
+    final uid = myId;
+    if (uid == null) return null;
+    try {
+      final rows = await _client
+          .from('conversations')
+          .select('user_low, user_high')
+          .eq('id', conversationId)
+          .limit(1)
+          .timeout(const Duration(seconds: 10));
+      if (rows.isEmpty) return null;
+      final low = rows.first['user_low'].toString();
+      final high = rows.first['user_high'].toString();
+      final otherId = low == uid ? high : low;
+      final profiles = await _client
+          .from('profiles')
+          .select('id, phone, photo_url')
+          .eq('id', otherId)
+          .limit(1)
+          .timeout(const Duration(seconds: 10));
+      if (profiles.isEmpty) return {'id': otherId};
+      return Map<String, dynamic>.from(profiles.first);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Lis diskisyon Akèy la an tan reyèl: dènye mesaj, badj non-li,
-  /// pi resan an premye.
+  /// pi resan an premye. Yon sèl abònman pataje (Akèy + Achive).
   Stream<List<ConversationSummary>> summariesStream() {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
     _ensureCacheOwner(uid);
+    return (_summariesShared ??= SharedStream<List<ConversationSummary>>(
+      () => _summariesSource(uid, kind: 'direct'),
+      onTeardown: () => _summariesShared = null,
+    ))
+        .stream;
+  }
+
+  /// Diskisyon paralèl admin lan (chan anvlòp la): mesaj moun ekri
+  /// admin lan rive isit la, apa de diskisyon nòmal yo. Admin sèlman
+  /// wè lis la (RLS patisipan); non moun lan klikab nan panel la.
+  /// Yon sèl abònman pataje, payload dirèk menm jan ak Akèy la.
+  Stream<List<ConversationSummary>> supportSummariesStream() {
+    final uid = myId;
+    if (uid == null) return Stream.value(const []);
+    _ensureCacheOwner(uid);
+    return (_supportShared ??= SharedStream<List<ConversationSummary>>(
+      () => _summariesSource(uid, kind: 'support'),
+      onTeardown: () => _supportShared = null,
+    ))
+        .stream;
+  }
+
+  /// Sous lis la: refresh konplè SÈLMAN premye chajman +
+  /// resinkronizasyon (rekoneksyon, retou devan, nouvo diskisyon).
+  /// Tout lòt chanjman yo pase pa payload realtime la dirèkteman:
+  /// mesaj, paramèt (achive/epingle/efase), kontak, efasman —
+  /// zewo requête anplis, lis la bouje enstantane.
+  Stream<List<ConversationSummary>> _summariesSource(
+    String uid, {
+    required String kind,
+  }) {
+    final isDirect = kind == 'direct';
     late StreamController<List<ConversationSummary>> controller;
     RealtimeChannel? channel;
     Timer? debounce;
     var closed = false;
     var refreshing = false;
     var refreshAgain = false;
+    List<ConversationSummary>? current =
+        isDirect ? _cachedSummaries : null;
+
+    void emit(List<ConversationSummary> summaries, {bool persist = true}) {
+      current = summaries;
+      if (!isDirect) {
+        _supportConvIds
+          ..clear()
+          ..addAll(summaries.map((s) => s.conversationId));
+      }
+      if (isDirect) {
+        _cachedSummaries = summaries;
+        for (final s in summaries) {
+          _cachedConvIdByOther[s.otherId] = s.conversationId;
+        }
+        if (persist) _persistSoon();
+      }
+      if (!closed) controller.add(_withPendingSummaries(summaries));
+    }
 
     Future<void> refresh() async {
       if (closed) return;
@@ -883,11 +1444,33 @@ class ChatService {
       }
       refreshing = true;
       try {
+        // Yon sèl RPC sèvè si SQL vag B a kouri: 1 requête, dènye
+        // mesaj pa diskisyon (pa gen bug limit 400 la ankò).
+        try {
+          final rows = await _client
+              .rpc('ken_summaries', params: {'p_kind': kind})
+              .timeout(const Duration(seconds: 15));
+          if (closed) return;
+          final list = (rows as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          final names = AuthService.instance.contactNamesNotifier.value;
+          final summaries = [
+            for (final row in list)
+              _summaryFromRpcRow(row, names),
+          ];
+          sortSummaries(summaries);
+          if (isDirect) _summariesSynced = true;
+          emit(summaries);
+          return;
+        } catch (_) {
+          // RPC a poko la (SQL poko kouri): ansyen chemen an anba a.
+        }
         final initial = await Future.wait<List<dynamic>>([
           _client
               .from('conversations')
               .select()
-              .eq('kind', 'direct')
+              .eq('kind', kind)
               .or('user_low.eq.$uid,user_high.eq.$uid')
               .order('last_message_at', ascending: false),
           _client
@@ -902,15 +1485,13 @@ class ChatService {
               .from('contacts')
               .select('contact_name, contact_phone')
               .eq('owner_id', uid),
-        ]);
+        ]).timeout(const Duration(seconds: 15));
         if (closed) return;
-
         final conversations =
             initial[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
         if (conversations.isEmpty) {
-          _cachedSummaries = const [];
-          _persistSoon();
-          if (!closed) controller.add(const []);
+          if (isDirect) _summariesSynced = true;
+          emit(const []);
           return;
         }
         final deletionRows =
@@ -919,64 +1500,57 @@ class ChatService {
             initial[2].map((e) => Map<String, dynamic>.from(e as Map)).toList();
         final contactRows =
             initial[3].map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        final namesByPhone = indexContactNamesByPhone(contactRows);
-
         final convIds = conversations.map((c) => c['id'].toString()).toList();
         final otherIds = conversations
-            .map((c) => c['user_low'].toString() == uid
-                ? c['user_high'].toString()
-                : c['user_low'].toString())
+            .map(
+              (c) => c['user_low'].toString() == uid
+                  ? c['user_high'].toString()
+                  : c['user_low'].toString(),
+            )
             .toSet()
             .toList();
-
+        _deletedForMeIds
+          ..clear()
+          ..addAll(deletionRows.map((r) => r['message_id'].toString()));
         final details = await Future.wait<List<dynamic>>([
           _client
               .from('messages')
               .select()
               .inFilter('conversation_id', convIds)
               .order('created_at', ascending: false)
-              .limit(400),
+              .limit(convIds.length * 30 < 400 ? 400 : convIds.length * 30),
           _client
               .from('profiles')
               .select('id, phone, photo_url')
               .inFilter('id', otherIds),
-        ]);
+        ]).timeout(const Duration(seconds: 15));
         if (closed) return;
-
-        final messageRows =
-            details[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        final profileRows =
-            details[1].map((e) => Map<String, dynamic>.from(e as Map)).toList();
-
         final summaries = buildSummaries(
           conversationRows: conversations,
-          messageRows: messageRows,
-          deletedForMeIds:
-              deletionRows.map((r) => r['message_id'].toString()).toSet(),
+          messageRows: details[0]
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList(),
+          deletedForMeIds: Set<String>.from(_deletedForMeIds),
           profilesById: {
-            for (final p in profileRows) p['id'].toString(): p,
+            for (final p in details[1]
+                .map((e) => Map<String, dynamic>.from(e as Map)))
+              p['id'].toString(): p,
           },
           myId: uid,
           settingsByConversation: {
             for (final s in settingRows) s['conversation_id'].toString(): s,
           },
-          contactNamesByPhone: namesByPhone,
+          contactNamesByPhone: indexContactNamesByPhone(contactRows),
           adminIds: await AdminService.instance.loadAdminIds(),
         );
-
-        for (final s in summaries) {
-          _cachedConvIdByOther[s.otherId] = s.conversationId;
-        }
-        _cachedSummaries = summaries;
-        _persistSoon();
-        if (!closed) controller.add(_withPendingSummaries(summaries));
+        if (isDirect) _summariesSynced = true;
+        emit(summaries);
       } catch (error) {
-        // San net: kach pèsistan an rete afiche, san erè.
-        if (!closed && _cachedSummaries == null) {
+        if (!closed && current == null) {
           await _ensurePersistedLoaded(uid);
-          if (!closed && _cachedSummaries != null) {
-            controller.add(_withPendingSummaries(_cachedSummaries!));
-          } else if (!closed) {
+          if (!closed && isDirect && _cachedSummaries != null) {
+            emit(_cachedSummaries!, persist: false);
+          } else if (!closed && current == null) {
             controller.addError(error);
           }
         }
@@ -984,7 +1558,12 @@ class ChatService {
         refreshing = false;
         if (refreshAgain && !closed) {
           refreshAgain = false;
-          unawaited(refresh());
+          // Tann yon ti moman: rafale evènman yo kole nan yon sèl
+          // refresh anplis, pa yon chèn refresh san fen.
+          debounce?.cancel();
+          debounce = Timer(const Duration(milliseconds: 600), () {
+            if (!closed) unawaited(refresh());
+          });
         }
       }
     }
@@ -997,191 +1576,325 @@ class ChatService {
       });
     }
 
+    void applyMessage(ChatMessage message) {
+      if (_deletedForMeIds.contains(message.id)) return;
+      final list = current;
+      if (list == null) {
+        scheduleRefresh();
+        return;
+      }
+      final next = applyMessageToSummaries(
+        list,
+        message,
+        uid,
+        countUnread: !_openConversationIds.contains(message.conversationId),
+      );
+      if (next == null) {
+        // Nouvo diskisyon enkoni: yon refresh pou non/foto a.
+        // Lis support la inyore diskisyon dirèk yo (evènman
+        // conversations insert la rafrechi l pou nouvo support).
+        if (isDirect && !_supportConvIds.contains(message.conversationId)) {
+          scheduleRefresh();
+        }
+        return;
+      }
+      if (!identical(next, list)) emit(next);
+    }
+
+    void applyLocalChange() {
+      // Aksyon lokal yo (markRead, achive...) mete _cachedSummaries
+      // ajou anvan yo rele isit la: senkronize current la avè l.
+      if (isDirect && _cachedSummaries != null) {
+        current = _cachedSummaries;
+      }
+      final list = current;
+      if (list != null && !closed) {
+        controller.add(_withPendingSummaries(list));
+      }
+    }
+
+    void onContactNames() {
+      final list = current;
+      if (list == null) return;
+      final names = AuthService.instance.contactNamesNotifier.value;
+      var changed = false;
+      final next = [
+        for (final s in list)
+          () {
+            final resolved = resolveContactDisplayName(
+              savedContactName: names[s.otherPhone] ??
+                  names[KmConfig.normalizePhone(s.otherPhone)],
+              phone: s.otherPhone,
+            );
+            if (resolved != s.otherName) changed = true;
+            return resolved == s.otherName
+                ? s
+                : s.copyWith(otherName: resolved);
+          }(),
+      ];
+      if (changed) emit(next);
+    }
+
+    void onAdminIds() {
+      final list = current;
+      if (list == null) return;
+      final admins = AdminService.instance.adminIdsNotifier.value;
+      var changed = false;
+      final next = [
+        for (final s in list)
+          () {
+            final isAdmin = admins.contains(s.otherId);
+            if (isAdmin != s.otherIsAdmin) changed = true;
+            return isAdmin == s.otherIsAdmin
+                ? s
+                : s.copyWith(otherIsAdmin: isAdmin);
+          }(),
+      ];
+      if (changed) emit(next);
+    }
+
     controller = StreamController<List<ConversationSummary>>(
       onListen: () {
-        if (_cachedSummaries != null) {
-          controller.add(_withPendingSummaries(_cachedSummaries!));
-        } else {
-          // Relouvri san net: kach pèsistan an parèt touswit.
+        if (current != null) {
+          controller.add(_withPendingSummaries(current!));
+        } else if (isDirect) {
           unawaited(_ensurePersistedLoaded(uid).then((_) {
-            if (!closed && _cachedSummaries != null) {
-              controller.add(_withPendingSummaries(_cachedSummaries!));
+            if (!closed && current == null && _cachedSummaries != null) {
+              emit(_cachedSummaries!, persist: false);
             }
             unawaited(flushPending());
           }));
         }
-        _summaryRefreshCallbacks.add(scheduleRefresh);
-        AuthService.instance.contactNamesNotifier.addListener(scheduleRefresh);
+        if (isDirect) {
+          _summaryRefreshCallbacks.add(scheduleRefresh);
+          _summariesOnMessage = applyMessage;
+          _summariesOnLocalChange = applyLocalChange;
+        } else {
+          _supportOnMessage = applyMessage;
+          _supportOnLocalChange = applyLocalChange;
+        }
+        AuthService.instance.contactNamesNotifier.addListener(onContactNames);
+        AdminService.instance.adminIdsNotifier.addListener(onAdminIds);
         unawaited(refresh());
         channel = _client.channel(
-          'ken-summaries-$uid-${DateTime.now().microsecondsSinceEpoch}',
+          'ken-summaries-$kind-$uid-${DateTime.now().microsecondsSinceEpoch}',
         );
-        for (final table in const [
-          'conversations',
-          'messages',
-          'message_deletions',
-          'chat_settings',
-          'contacts',
-        ]) {
-          channel!.onPostgresChanges(
-            event: PostgresChangeEvent.all,
-            schema: 'public',
-            table: table,
-            callback: (_) => scheduleRefresh(),
-          );
-        }
-        channel!.subscribe();
-      },
-      onCancel: () {
-        closed = true;
-        debounce?.cancel();
-        _summaryRefreshCallbacks.remove(scheduleRefresh);
-        AuthService.instance.contactNamesNotifier
-            .removeListener(scheduleRefresh);
-        final ch = channel;
-        if (ch != null) unawaited(_client.removeChannel(ch));
-      },
-    );
-    return controller.stream;
-  }
-
-  /// Diskisyon paralèl admin lan (chan anvlòp la): mesaj moun ekri
-  /// admin lan rive isit la, apa de diskisyon nòmal yo. Admin sèlman
-  /// wè lis la (RLS patisipan); non moun lan klikab nan panel la.
-  Stream<List<ConversationSummary>> supportSummariesStream() {
-    final uid = myId;
-    if (uid == null) return Stream.value(const []);
-    late StreamController<List<ConversationSummary>> controller;
-    RealtimeChannel? channel;
-    Timer? debounce;
-    var closed = false;
-
-    Future<void> refresh() async {
-      try {
-        final convs = await _client
-            .from('conversations')
-            .select()
-            .eq('kind', 'support')
-            .or('user_low.eq.$uid,user_high.eq.$uid')
-            .order('last_message_at', ascending: false);
-        final conversations =
-            convs.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        if (conversations.isEmpty) {
-          if (!closed) controller.add(const []);
-          return;
-        }
-        final convIds = conversations.map((c) => c['id'].toString()).toList();
-        final otherIds = conversations
-            .map((c) => c['user_low'].toString() == uid
-                ? c['user_high'].toString()
-                : c['user_low'].toString())
-            .toSet()
-            .toList();
-        final details = await Future.wait<List<dynamic>>([
-          _client
-              .from('messages')
-              .select()
-              .inFilter('conversation_id', convIds)
-              .order('created_at', ascending: false)
-              .limit(400),
-          _client
-              .from('profiles')
-              .select('id, display_name, phone, photo_url')
-              .inFilter('id', otherIds),
-          _client
-              .from('contacts')
-              .select('contact_name, contact_phone')
-              .eq('owner_id', uid),
-        ]);
-        if (closed) return;
-        final messageRows =
-            details[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        final profileRows =
-            details[1].map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        final contactRows =
-            details[2].map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        final summaries = buildSummaries(
-          conversationRows: conversations,
-          messageRows: messageRows,
-          deletedForMeIds: const {},
-          profilesById: {
-            for (final p in profileRows) p['id'].toString(): p,
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'messages',
+          callback: (payload) {
+            if (payload.eventType == PostgresChangeEvent.delete) {
+              final oldId = payload.oldRecord['id']?.toString();
+              final list = current;
+              if (list != null &&
+                  oldId != null &&
+                  list.any((s) => s.lastMessage?.id == oldId)) {
+                scheduleRefresh();
+              }
+              return;
+            }
+            final row = _asStringMap(payload.newRecord);
+            if (row == null) return;
+            try {
+              applyMessage(ChatMessage.fromRow(row));
+            } catch (_) {
+              scheduleRefresh();
+            }
           },
-          myId: uid,
-          contactNamesByPhone: indexContactNamesByPhone(contactRows),
-          adminIds: await AdminService.instance.loadAdminIds(),
         );
-        if (!closed) controller.add(summaries);
-      } catch (_) {
-        if (!closed) controller.add(const []);
-      }
-    }
-
-    void schedule() {
-      debounce?.cancel();
-      debounce = Timer(const Duration(milliseconds: 250), () {
-        if (!closed) unawaited(refresh());
-      });
-    }
-
-    controller = StreamController<List<ConversationSummary>>(
-      onListen: () {
-        unawaited(refresh());
-        channel = _client
-            .channel(
-                'ken-support-list-$uid-${DateTime.now().microsecondsSinceEpoch}')
-            .onPostgresChanges(
-              event: PostgresChangeEvent.all,
-              schema: 'public',
-              table: 'messages',
-              callback: (_) => schedule(),
-            )
-            .onPostgresChanges(
-              event: PostgresChangeEvent.all,
-              schema: 'public',
-              table: 'conversations',
-              callback: (_) => schedule(),
-            )
-            .subscribe();
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'conversations',
+          callback: (payload) {
+            // Mizajou last_message_at la deja kouvri pa payload
+            // mesaj la; sèlman nouvo/efase diskisyon mande refresh.
+            if (payload.eventType != PostgresChangeEvent.update) {
+              scheduleRefresh();
+            }
+          },
+        );
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'chat_settings',
+          callback: (payload) {
+            final row = _asStringMap(payload.newRecord);
+            final list = current;
+            if (row == null || list == null) return;
+            if (row['user_id']?.toString() != uid) return;
+            final convId = row['conversation_id']?.toString();
+            final index =
+                list.indexWhere((s) => s.conversationId == convId);
+            if (index < 0) return;
+            final deletedRaw = row['deleted_at']?.toString();
+            final deletedAt = deletedRaw == null
+                ? null
+                : DateTime.tryParse(deletedRaw)?.toLocal();
+            final next = List<ConversationSummary>.from(list);
+            next[index] = list[index].copyWith(
+              archived: row['archived'] == true,
+              pinned: row['pinned'] == true,
+              deleted: deletedAt != null &&
+                  !list[index].lastMessageAt.isAfter(deletedAt),
+            );
+            sortSummaries(next);
+            emit(next);
+          },
+        );
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'message_deletions',
+          callback: (payload) {
+            final row = _asStringMap(payload.newRecord);
+            final list = current;
+            if (row == null || list == null) return;
+            if (row['user_id']?.toString() != uid) return;
+            final msgId = row['message_id']?.toString();
+            if (msgId != null &&
+                list.any((s) => s.lastMessage?.id == msgId)) {
+              // Dènye mesaj la efase pou mwen: bezwen mesaj anvan an.
+              scheduleRefresh();
+            }
+          },
+        );
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'contacts',
+          callback: (_) {
+            // Non yo mete ajou lokalman apati notifier a; si kontak
+            // la chanje sou yon lòt aparèy, rafrechi non yo sèlman.
+            unawaited(AuthService.instance
+                .loadContactNamesByPhone(force: true)
+                .then((_) => onContactNames()));
+          },
+        );
+        var firstSubscribe = true;
+        channel!.subscribe((status, _) {
+          if (status != RealtimeSubscribeStatus.subscribed) return;
+          if (firstSubscribe) {
+            firstSubscribe = false;
+          } else {
+            scheduleRefresh();
+          }
+        });
       },
       onCancel: () {
         closed = true;
         debounce?.cancel();
+        if (isDirect) {
+          _summaryRefreshCallbacks.remove(scheduleRefresh);
+          if (_summariesOnMessage == applyMessage) _summariesOnMessage = null;
+          if (_summariesOnLocalChange == applyLocalChange) {
+            _summariesOnLocalChange = null;
+          }
+        } else {
+          if (_supportOnMessage == applyMessage) _supportOnMessage = null;
+          if (_supportOnLocalChange == applyLocalChange) {
+            _supportOnLocalChange = null;
+          }
+        }
+        AuthService.instance.contactNamesNotifier
+            .removeListener(onContactNames);
+        AdminService.instance.adminIdsNotifier.removeListener(onAdminIds);
         final ch = channel;
         if (ch != null) unawaited(_client.removeChannel(ch));
       },
     );
     return controller.stream;
   }
+
+  ConversationSummary _summaryFromRpcRow(
+    Map<String, dynamic> row,
+    Map<String, String> namesByPhone,
+  ) {
+    final phone = row['other_phone']?.toString() ?? '';
+    final contactName = row['contact_name']?.toString();
+    final lastRaw = row['last_message'];
+    final last = lastRaw is Map
+        ? ChatMessage.fromRow(Map<String, dynamic>.from(lastRaw))
+        : null;
+    final lastAtRaw = row['last_message_at']?.toString();
+    final lastAt = last?.createdAt ??
+        (lastAtRaw == null
+            ? DateTime.now()
+            : DateTime.parse(lastAtRaw).toLocal());
+    final deletedRaw = row['deleted_at']?.toString();
+    final deletedAt =
+        deletedRaw == null ? null : DateTime.tryParse(deletedRaw)?.toLocal();
+    return ConversationSummary(
+      conversationId: row['conversation_id'].toString(),
+      otherId: row['other_id'].toString(),
+      otherName: resolveContactDisplayName(
+        savedContactName: (contactName != null && contactName.isNotEmpty)
+            ? contactName
+            : namesByPhone[phone] ??
+                namesByPhone[KmConfig.normalizePhone(phone)],
+        phone: phone,
+      ),
+      otherPhone: phone,
+      otherPhotoUrl: row['other_photo_url']?.toString(),
+      lastMessage: last,
+      unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
+      lastMessageAt: lastAt,
+      archived: row['archived'] == true,
+      pinned: row['pinned'] == true,
+      deleted: deletedAt != null && !lastAt.isAfter(deletedAt),
+      otherIsAdmin: row['other_is_admin'] == true,
+    );
+  }
+
 
   /// Mesaj yon diskisyon an tan reyèl, ak reyaksyon yo,
-  /// san mesaj mwen efase pou mwen yo.
-  /// Mizajou incrémental san rafrechi tout lis la lè yon mesaj/tik/reyaksyon chanje.
+  /// san mesaj mwen efase pou mwen yo. Yon sèl abònman pataje
+  /// pa diskisyon; 60 dènye yo an premye, pi ansyen yo pa
+  /// pajinasyon lè yo defile monte (loadOlderMessages).
   Stream<List<ChatMessage>> messagesStream(String conversationId) {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
     _ensureCacheOwner(uid);
+    return (_messagesShared.putIfAbsent(
+      conversationId,
+      () => SharedStream<List<ChatMessage>>(
+        () => _messagesSource(uid, conversationId),
+        onTeardown: () => _messagesShared.remove(conversationId),
+      ),
+    ))
+        .stream;
+  }
+
+  Stream<List<ChatMessage>> _messagesSource(
+    String uid,
+    String conversationId,
+  ) {
+    const pageSize = 60;
     late StreamController<List<ChatMessage>> controller;
     RealtimeChannel? channel;
     Timer? debounce;
     var closed = false;
+    var loadingOlder = false;
 
     final byId = <String, ChatMessage>{};
-    final deletedIds = <String>{};
+    final deletedIds = Set<String>.from(_deletedForMeIds);
 
     void emitCurrent() {
       if (closed) return;
       final merged = <String, ChatMessage>{
         for (final m in byId.values) m.id: m,
       };
-      // Mesaj an atant yo rete nan bul la ak ti revèy la jous
-      // sèvè a konfime yo (menm id a, pa gen doublon).
+      // Mesaj an atant + bul optimiste yo rete ak ti revèy la
+      // jous sèvè a konfime yo (menm id a, pa gen doublon).
       for (final m in pendingFor(conversationId)) {
         merged.putIfAbsent(m.id, () => m);
       }
-      final list = merged.values.toList()
-        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-      _cachedMessagesByConv[conversationId] = list;
+      final list = merged.values
+          .where((m) => !deletedIds.contains(m.id))
+          .toList()
+        ..sort(compareChatMessages);
+      _cachedMessagesByConv[conversationId] = limitCachedMessages(list);
       _persistSoon();
       controller.add(list);
     }
@@ -1191,6 +1904,19 @@ class ChatService {
         if (row['_pending_removed'] == true) {
           byId.remove(row['id']?.toString());
           emitCurrent();
+          return;
+        }
+        if (row['_reactions_update'] is List) {
+          final msgId = row['id']?.toString();
+          final msg = msgId == null ? null : byId[msgId];
+          if (msg != null) {
+            byId[msgId!] = msg.withReactions([
+              for (final r in row['_reactions_update'] as List)
+                if (r is List && r.length == 2)
+                  (userId: r[0].toString(), emoji: r[1].toString()),
+            ]);
+            emitCurrent();
+          }
           return;
         }
         final parsed = ChatMessage.fromRow(row);
@@ -1203,59 +1929,87 @@ class ChatService {
       } catch (_) {}
     }
 
+    /// Reyaksyon + efasman pou mesaj chaje yo sèlman (pa tout tab la).
+    Future<({Map<String, List<({String userId, String emoji})>> reactions, Set<String> deleted})>
+        detailsFor(List<String> messageIds) async {
+      if (messageIds.isEmpty) {
+        return (
+          reactions: <String, List<({String userId, String emoji})>>{},
+          deleted: <String>{},
+        );
+      }
+      final res = await Future.wait<List<dynamic>>([
+        _client
+            .from('message_reactions')
+            .select()
+            .inFilter('message_id', messageIds),
+        _client
+            .from('message_deletions')
+            .select('message_id')
+            .eq('user_id', uid)
+            .inFilter('message_id', messageIds),
+      ]);
+      final reactionsByMessage =
+          <String, List<({String userId, String emoji})>>{};
+      for (final raw in res[0]) {
+        final row = raw as Map;
+        reactionsByMessage
+            .putIfAbsent(row['message_id'].toString(), () => [])
+            .add((
+          userId: row['user_id'].toString(),
+          emoji: row['emoji'].toString(),
+        ));
+      }
+      return (
+        reactions: reactionsByMessage,
+        deleted: res[1].map((r) => (r as Map)['message_id'].toString()).toSet(),
+      );
+    }
+
     Future<void> refresh() async {
       try {
-        final res = await Future.wait<List<dynamic>>([
-          _client
-              .from('messages')
-              .select()
-              .eq('conversation_id', conversationId)
-              .order('created_at', ascending: false)
-              .limit(500),
-          _client
-              .from('message_reactions')
-              .select()
-              .eq('conversation_id', conversationId),
-          _client
-              .from('message_deletions')
-              .select('message_id')
-              .eq('conversation_id', conversationId)
-              .eq('user_id', uid),
-        ]);
+        final messageRows = await _client
+            .from('messages')
+            .select()
+            .eq('conversation_id', conversationId)
+            .order('created_at', ascending: false)
+            .order('id', ascending: false)
+            .limit(pageSize)
+            .timeout(const Duration(seconds: 15));
         if (closed) return;
-
-        final messageRows = res[0];
-        final reactionRows = res[1];
-        final deletionRows = res[2];
-
-        deletedIds
-          ..clear()
-          ..addAll(
-              deletionRows.map((r) => (r as Map)['message_id'].toString()));
-
-        final reactionsByMessage =
-            <String, List<({String userId, String emoji})>>{};
-        for (final raw in reactionRows) {
-          final row = raw as Map;
-          reactionsByMessage
-              .putIfAbsent(row['message_id'].toString(), () => [])
-              .add((
-            userId: row['user_id'].toString(),
-            emoji: row['emoji'].toString(),
-          ));
-        }
-
-        final nextById = <String, ChatMessage>{};
-        for (final raw in messageRows.reversed) {
-          final row = Map<String, dynamic>.from(raw as Map);
+        final rows =
+            messageRows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _hasMoreOlderByConv[conversationId] = rows.length >= pageSize;
+        final details =
+            await detailsFor(rows.map((r) => r['id'].toString()).toList());
+        if (closed) return;
+        deletedIds.addAll(details.deleted);
+        _deletedForMeIds.addAll(details.deleted);
+        final fetchedIds = <String>{};
+        DateTime? oldestFetched;
+        for (final row in rows.reversed) {
           final msg = ChatMessage.fromRow(row);
-          if (deletedIds.contains(msg.id)) continue;
-          nextById[msg.id] =
-              msg.withReactions(reactionsByMessage[msg.id] ?? const []);
+          fetchedIds.add(msg.id);
+          if (oldestFetched == null ||
+              msg.createdAt.isBefore(oldestFetched)) {
+            oldestFetched = msg.createdAt;
+          }
+          if (deletedIds.contains(msg.id)) {
+            byId.remove(msg.id);
+            continue;
+          }
+          byId[msg.id] =
+              msg.withReactions(details.reactions[msg.id] ?? const []);
         }
-        byId
-          ..clear()
-          ..addAll(nextById);
+        // Rekonsilye fenèt la: mesaj kach nan fenèt 60 yo ki pa
+        // sou sèvè a ankò (efase pou tout moun) disparèt; sa ki
+        // pi ansyen pase fenèt la rete (pajinasyon/kach).
+        if (oldestFetched != null) {
+          byId.removeWhere((id, m) =>
+              !fetchedIds.contains(id) &&
+              !m.pending &&
+              !m.createdAt.isBefore(oldestFetched!));
+        }
         emitCurrent();
       } catch (error) {
         if (!closed && _cachedMessagesByConv[conversationId] == null) {
@@ -1269,6 +2023,50 @@ class ChatService {
       }
     }
 
+    Future<bool> loadOlder() async {
+      if (closed || loadingOlder) {
+        return _hasMoreOlderByConv[conversationId] ?? false;
+      }
+      final sorted = byId.values.toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      if (sorted.isEmpty) return false;
+      loadingOlder = true;
+      try {
+        final oldest = sorted.first;
+        final iso = oldest.createdAt.toUtc().toIso8601String();
+        final messageRows = await _client
+            .from('messages')
+            .select()
+            .eq('conversation_id', conversationId)
+            .or('created_at.lt.$iso,and(created_at.eq.$iso,id.lt.${oldest.id})')
+            .order('created_at', ascending: false)
+            .order('id', ascending: false)
+            .limit(pageSize);
+        if (closed) return false;
+        final rows =
+            messageRows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _hasMoreOlderByConv[conversationId] = rows.length >= pageSize;
+        final details =
+            await detailsFor(rows.map((r) => r['id'].toString()).toList());
+        if (closed) return false;
+        deletedIds.addAll(details.deleted);
+        for (final row in rows) {
+          final msg = ChatMessage.fromRow(row);
+          if (deletedIds.contains(msg.id)) continue;
+          byId.putIfAbsent(
+            msg.id,
+            () => msg.withReactions(details.reactions[msg.id] ?? const []),
+          );
+        }
+        emitCurrent();
+        return _hasMoreOlderByConv[conversationId] ?? false;
+      } catch (_) {
+        return _hasMoreOlderByConv[conversationId] ?? false;
+      } finally {
+        loadingOlder = false;
+      }
+    }
+
     void scheduleRefresh() {
       if (closed) return;
       debounce?.cancel();
@@ -1279,25 +2077,35 @@ class ChatService {
 
     controller = StreamController<List<ChatMessage>>(
       onListen: () {
+        _openConversationIds.add(conversationId);
+        _olderLoaders[conversationId] = loadOlder;
+        _chatResyncCallbacks[conversationId] = scheduleRefresh;
         final cached = _cachedMessagesByConv[conversationId];
         if (cached != null) {
           for (final m in cached) {
-            if (!m.pending) byId[m.id] = m;
+            if (!m.pending && !deletedIds.contains(m.id)) byId[m.id] = m;
           }
-          controller.add(cached);
+          _hasMoreOlderByConv[conversationId] =
+              cached.length >= pageSize;
+          controller.add(
+            cached.where((m) => !deletedIds.contains(m.id)).toList()
+              ..sort(compareChatMessages),
+          );
         } else {
           // Relouvri san net: mesaj kach pèsistan yo parèt touswit.
-          unawaited(_ensurePersistedLoaded(uid).then((_) {
-            if (closed) return;
-            final persisted = _cachedMessagesByConv[conversationId];
-            if (persisted != null && byId.isEmpty) {
-              for (final m in persisted) {
-                if (!m.pending) byId[m.id] = m;
+          unawaited(
+            _ensurePersistedLoaded(uid).then((_) {
+              if (closed) return;
+              final persisted = _cachedMessagesByConv[conversationId];
+              if (persisted != null && byId.isEmpty) {
+                for (final m in persisted) {
+                  if (!m.pending && !deletedIds.contains(m.id)) byId[m.id] = m;
+                }
+                emitCurrent();
               }
-              emitCurrent();
-            }
-            unawaited(flushPending());
-          }));
+              unawaited(flushPending());
+            }),
+          );
         }
         _localMessageReceivers
             .putIfAbsent(conversationId, () => {})
@@ -1305,7 +2113,9 @@ class ChatService {
 
         unawaited(refresh());
 
-        channel = _client.channel('ken-messages-$conversationId');
+        channel = _client.channel(
+          'ken-messages-$conversationId-${DateTime.now().microsecondsSinceEpoch}',
+        );
         _chatBroadcastChannels[conversationId] = channel!;
 
         channel!.onBroadcast(
@@ -1317,35 +2127,25 @@ class ChatService {
           },
         );
 
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'messages',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'conversation_id',
-            value: conversationId,
-          ),
-          callback: (payload) {
-            final row = _asStringMap(payload.newRecord);
-            if (row != null) mergeMessageRow(row);
-          },
-        );
-
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.update,
-          schema: 'public',
-          table: 'messages',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'conversation_id',
-            value: conversationId,
-          ),
-          callback: (payload) {
-            final row = _asStringMap(payload.newRecord);
-            if (row != null) mergeMessageRow(row);
-          },
-        );
+        for (final event in const [
+          PostgresChangeEvent.insert,
+          PostgresChangeEvent.update,
+        ]) {
+          channel!.onPostgresChanges(
+            event: event,
+            schema: 'public',
+            table: 'messages',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'conversation_id',
+              value: conversationId,
+            ),
+            callback: (payload) {
+              final row = _asStringMap(payload.newRecord);
+              if (row != null) mergeMessageRow(row);
+            },
+          );
+        }
 
         channel!.onPostgresChanges(
           event: PostgresChangeEvent.delete,
@@ -1384,28 +2184,29 @@ class ChatService {
               final emoji = row?['emoji']?.toString();
               final msg = msgId == null ? null : byId[msgId];
               if (msg != null && userId != null && emoji != null) {
-                final updated = msg.reactions
-                    .where((r) => r.userId != userId)
-                    .toList()
-                  ..add((userId: userId, emoji: emoji));
+                final updated =
+                    msg.reactions.where((r) => r.userId != userId).toList()
+                      ..add((userId: userId, emoji: emoji));
                 byId[msgId!] = msg.withReactions(updated);
                 emitCurrent();
                 return;
               }
+              return;
             } else if (payload.eventType == PostgresChangeEvent.delete) {
               final old = _asStringMap(payload.oldRecord);
               final msgId = old?['message_id']?.toString();
               final userId = old?['user_id']?.toString();
               final msg = msgId == null ? null : byId[msgId];
               if (msg != null && userId != null) {
-                final updated =
-                    msg.reactions.where((r) => r.userId != userId).toList();
+                final updated = msg.reactions
+                    .where((r) => r.userId != userId)
+                    .toList();
                 byId[msgId!] = msg.withReactions(updated);
                 emitCurrent();
                 return;
               }
+              return;
             }
-            scheduleRefresh();
           },
         );
 
@@ -1425,20 +2226,32 @@ class ChatService {
               final msgId = row?['message_id']?.toString();
               if (userId == uid && msgId != null) {
                 deletedIds.add(msgId);
+                _deletedForMeIds.add(msgId);
+                _persistSoon();
                 byId.remove(msgId);
                 emitCurrent();
-                return;
               }
             }
-            scheduleRefresh();
           },
         );
 
-        channel!.subscribe();
+        var firstSubscribe = true;
+        channel!.subscribe((status, _) {
+          if (status != RealtimeSubscribeStatus.subscribed) return;
+          if (firstSubscribe) {
+            firstSubscribe = false;
+          } else {
+            // Rekoneksyon: mesaj ki pase pandan koupe a resinkronize.
+            scheduleRefresh();
+          }
+        });
       },
       onCancel: () {
         closed = true;
         debounce?.cancel();
+        _openConversationIds.remove(conversationId);
+        _olderLoaders.remove(conversationId);
+        _chatResyncCallbacks.remove(conversationId);
         _localMessageReceivers[conversationId]?.remove(mergeMessageRow);
         if (_localMessageReceivers[conversationId]?.isEmpty ?? false) {
           _localMessageReceivers.remove(conversationId);
@@ -1448,18 +2261,26 @@ class ChatService {
           if (identical(_chatBroadcastChannels[conversationId], ch)) {
             _chatBroadcastChannels.remove(conversationId);
           }
-          if (!_localMessageReceivers.containsKey(conversationId)) {
-            unawaited(_client.removeChannel(ch));
-          }
+          unawaited(_client.removeChannel(ch));
         }
       },
     );
     return controller.stream;
   }
 
+
   // --------------------------------------------------------------------------
   // Voye mesaj
   // --------------------------------------------------------------------------
+  /// Limit gwosè upload yo: san plugin transkodaj lou, yon videyo
+  /// 200 MB pa dwe monte antye pou 15 segond. Pi gwo pase limit
+  /// la = erè klè anvan upload la kòmanse (pa apre minit tann).
+  static const int maxVideoBytes = 25 * 1024 * 1024;
+  static const int maxPhotoBytes = 10 * 1024 * 1024;
+
+  /// Voye tèks: bul la parèt TOUSWIT (ti revèy), sèvè a konfime
+  /// an background ak menm UUID a. San net / rezo fèb: li rete an
+  /// atant epi li pati otomatikman; refi sèvè a = bul « pa voye ».
   Future<void> sendText(
     String conversationId,
     String body, {
@@ -1469,13 +2290,19 @@ class ChatService {
     String? statusText,
     String? statusMediaUrl,
     String? statusOwnerId,
+    String? messageId,
   }) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
+    final id = messageId ?? _newMessageId();
+    if (_pendingMessages.any((m) => m.id == id)) {
+      unawaited(flushPending());
+      return;
+    }
     final message = ChatMessage(
-      id: _newMessageId(),
+      id: id,
       conversationId: conversationId,
       senderId: uid,
       kind: 'text',
@@ -1494,32 +2321,91 @@ class ChatService {
       createdAt: DateTime.now(),
       pending: true,
     );
-    // Bon siyal: mesaj la ale sou sèvè a touswit, tik yo parèt
-    // dirèkteman, ti revèy la pa janm parèt. San net sèlman li
-    // antre an atant ak ti revèy la epi li pati otomatikman apre.
-    final row = await _trySendPending(message);
-    if (row != null) {
-      _deliverLocalMessageRow(conversationId, row);
-      unawaited(flushPending());
-      return;
-    }
     _queuePending(message);
+    unawaited(flushPending());
+  }
+
+  /// Sove medya an atant la sou telefòn lan (dosye prive app la)
+  /// pou l pa pèdi si app la fèmen / san net. Retounen chemen an,
+  /// oswa null si ekriti a echwe (bytes yo rete an memwa).
+  Future<String?> _savePendingMediaFile(
+    String messageId,
+    String extension,
+    List<int> bytes,
+  ) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final mediaDir = Directory('${dir.path}/pending_media');
+      await mediaDir.create(recursive: true);
+      final file = File('${mediaDir.path}/$messageId.$extension');
+      await file.writeAsBytes(bytes, flush: true);
+      return file.path;
+    } catch (_) {
+      _pendingMediaBytes[messageId] = bytes;
+      return null;
+    }
+  }
+
+  Future<void> _sendMedia(
+    String conversationId, {
+    required String kind,
+    required List<int> bytes,
+    required String extension,
+    required String body,
+    required int mediaStartMs,
+    required int durationMs,
+    String? replyToId,
+    String? localMediaPath,
+  }) async {
+    final uid = myId;
+    if (uid == null) throw const AuthException('Non connecté.');
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final id = _newMessageId();
+    // Kopi prive a se sous la (fichye picker a ka disparèt); si
+    // kopi a echwe, chemen picker a rete kòm rezèv afichaj.
+    final localPath =
+        await _savePendingMediaFile(id, extension, bytes) ?? localMediaPath;
+    final message = ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: uid,
+      kind: kind,
+      body: body.trim(),
+      mediaUrl: null,
+      mediaStartMs: mediaStartMs,
+      durationMs: durationMs,
+      replyToId: replyToId,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+      localMediaPath: localPath,
+      mediaExtension: extension,
+    );
+    _queuePending(message);
+    unawaited(flushPending());
   }
 
   Future<String> _uploadMedia(
     List<int> bytes,
     String extension,
-    String contentType,
-  ) async {
+    String contentType, {
+    String? messageId,
+  }) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    final stamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '$uid/$stamp.$extension';
-    await _client.storage.from('chat-media').uploadBinary(
+    // Chemen ak UUID mesaj la: pa gen kolizyon timestamp, re-esè a
+    // re-monte sou menm fichye a (upsert), pa gen doublon.
+    final path = '$uid/${messageId ?? _newMessageId()}.$extension';
+    await _client.storage
+        .from('chat-media')
+        .uploadBinary(
           path,
           Uint8List.fromList(bytes),
-          fileOptions: FileOptions(contentType: contentType),
-        );
+          fileOptions: FileOptions(contentType: contentType, upsert: true),
+        )
+        .timeout(const Duration(seconds: 120));
     return _client.storage.from('chat-media').getPublicUrl(path);
   }
 
@@ -1529,25 +2415,21 @@ class ChatService {
     required String extension,
     required String caption,
     String? replyToId,
+    String? localMediaPath,
   }) async {
-    final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
-    final url = await _uploadMedia(bytes, extension, 'image/jpeg');
-    final inserted = await _client
-        .from('messages')
-        .insert({
-          'conversation_id': conversationId,
-          'sender_id': uid,
-          'kind': 'photo',
-          'body': caption.trim(),
-          'media_url': url,
-          'reply_to': replyToId,
-        })
-        .select()
-        .single();
-    _deliverLocalMessageRow(
+    if (bytes.length > maxPhotoBytes) {
+      throw const FormatException('photoTooLarge');
+    }
+    await _sendMedia(
       conversationId,
-      Map<String, dynamic>.from(inserted),
+      kind: 'photo',
+      bytes: bytes,
+      extension: extension,
+      body: caption,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: replyToId,
+      localMediaPath: localMediaPath,
     );
   }
 
@@ -1558,27 +2440,21 @@ class ChatService {
     required String caption,
     required int startMs,
     String? replyToId,
+    String? localMediaPath,
   }) async {
-    final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
-    final url = await _uploadMedia(bytes, extension, 'video/mp4');
-    final inserted = await _client
-        .from('messages')
-        .insert({
-          'conversation_id': conversationId,
-          'sender_id': uid,
-          'kind': 'video',
-          'body': caption.trim(),
-          'media_url': url,
-          'media_start_ms': startMs,
-          'duration_ms': 15000,
-          'reply_to': replyToId,
-        })
-        .select()
-        .single();
-    _deliverLocalMessageRow(
+    if (bytes.length > maxVideoBytes) {
+      throw const FormatException('videoTooLarge');
+    }
+    await _sendMedia(
       conversationId,
-      Map<String, dynamic>.from(inserted),
+      kind: 'video',
+      bytes: bytes,
+      extension: extension,
+      body: caption,
+      mediaStartMs: startMs,
+      durationMs: 15000,
+      replyToId: replyToId,
+      localMediaPath: localMediaPath,
     );
   }
 
@@ -1587,76 +2463,183 @@ class ChatService {
     required List<int> bytes,
     required int durationMs,
     String? replyToId,
-  }) async {
-    final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
-    final url = await _uploadMedia(bytes, 'm4a', 'audio/mp4');
-    final inserted = await _client
-        .from('messages')
-        .insert({
-          'conversation_id': conversationId,
-          'sender_id': uid,
-          'kind': 'voice',
-          'media_url': url,
-          'duration_ms': durationMs,
-          'reply_to': replyToId,
-        })
-        .select()
-        .single();
-    _deliverLocalMessageRow(
-      conversationId,
-      Map<String, dynamic>.from(inserted),
-    );
-  }
+  }) => _sendMedia(
+    conversationId,
+    kind: 'voice',
+    bytes: bytes,
+    extension: 'm4a',
+    body: '',
+    mediaStartMs: 0,
+    durationMs: durationMs,
+    replyToId: replyToId,
+  );
 
   // --------------------------------------------------------------------------
   // Tik, reyaksyon, efase
   // --------------------------------------------------------------------------
+
+  /// Delivered an pakè: yon rafale mesaj = yon sèl RPC apre
+  /// 700 ms silans, pa yon RPC pa mesaj. Tik la rete onèt.
+  void _scheduleMarkDelivered(String conversationId) {
+    _deliveredTimers[conversationId]?.cancel();
+    _deliveredTimers[conversationId] =
+        Timer(const Duration(milliseconds: 700), () {
+      _deliveredTimers.remove(conversationId);
+      unawaited(markDelivered(conversationId));
+    });
+  }
+
   Future<void> markDelivered(String conversationId) async {
     try {
-      await _client.rpc(
-        'mark_messages_delivered',
-        params: {'conv': conversationId},
-      );
+      await _client
+          .rpc('mark_messages_delivered', params: {'conv': conversationId})
+          .timeout(const Duration(seconds: 10));
     } catch (_) {
       // Tik la pa bloke mesaj yo.
     }
   }
 
-  Future<void> markRead(String conversationId) async {
+  /// Make li yon sèl fwa pa dènye mesaj non-li a; sou echèk, tann
+  /// 10 segond anvan re-esè a (pa gen bouk RPC nan build la).
+  /// Badj non-li a disparèt lokalman touswit, san refresh lis la;
+  /// sou echèk sèvè, refresh la remete verite a.
+  Future<void> markRead(String conversationId, {String? upToMessageId}) async {
+    if (upToMessageId != null &&
+        _markReadDoneFor[conversationId] == upToMessageId) {
+      return;
+    }
+    final failedAt = _markReadFailedAt[conversationId];
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < const Duration(seconds: 10)) {
+      return;
+    }
+    if (_markingReadConvs.contains(conversationId)) return;
+    _markingReadConvs.add(conversationId);
+    if (upToMessageId != null) {
+      _markReadDoneFor[conversationId] = upToMessageId;
+    }
+    final summaries = _cachedSummaries;
+    if (summaries != null) {
+      final index =
+          summaries.indexWhere((s) => s.conversationId == conversationId);
+      if (index >= 0 && summaries[index].unreadCount != 0) {
+        final next = List<ConversationSummary>.from(summaries);
+        next[index] = summaries[index].copyWith(unreadCount: 0);
+        _cachedSummaries = next;
+        _summariesOnLocalChange?.call();
+        _persistSoon();
+      }
+    }
     try {
-      await _client.rpc(
-        'mark_messages_read',
-        params: {'conv': conversationId},
-      );
-      _notifySummaryWatchers();
+      await _client
+          .rpc('mark_messages_read', params: {'conv': conversationId})
+          .timeout(const Duration(seconds: 10));
+      _markReadFailedAt.remove(conversationId);
     } catch (_) {
-      // Tik la pa bloke mesaj yo.
+      _markReadFailedAt[conversationId] = DateTime.now();
+      if (upToMessageId != null &&
+          _markReadDoneFor[conversationId] == upToMessageId) {
+        _markReadDoneFor.remove(conversationId);
+      }
+      _notifySummaryWatchers();
+    } finally {
+      _markingReadConvs.remove(conversationId);
     }
   }
 
   /// Reyaji ak yon emoji; menm emoji a ankò retire reyaksyon an.
+  /// Bul la mete ajou optimisteman; RPC sèvè a toggle atomikman;
+  /// gad kliyan an anpeche doub tap la. Sou erè, resinkronizasyon.
   Future<void> toggleReaction(ChatMessage message, String emoji) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
+    final key = '${message.id}|$emoji';
+    if (!_reactionInFlight.add(key)) return;
     final mine = message.reactions.where((r) => r.userId == uid).toList();
-    if (mine.isNotEmpty && mine.first.emoji == emoji) {
+    final removing = mine.isNotEmpty && mine.first.emoji == emoji;
+    final nextReactions = [
+      for (final r in message.reactions)
+        if (r.userId != uid) r,
+      if (!removing) (userId: uid, emoji: emoji),
+    ];
+    final receivers = _localMessageReceivers[message.conversationId];
+    if (receivers != null) {
+      for (final cb
+          in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+        cb({
+          'id': message.id,
+          '_reactions_update': [
+            for (final r in nextReactions) [r.userId, r.emoji],
+          ],
+        });
+      }
+    }
+    try {
+      try {
+        await _client
+            .rpc(
+              'toggle_reaction',
+              params: {'p_message_id': message.id, 'p_emoji': emoji},
+            )
+            .timeout(const Duration(seconds: 15));
+        return;
+      } catch (error) {
+        final raw = error.toString().toLowerCase();
+        final missing =
+            raw.contains('toggle_reaction') &&
+            (raw.contains('does not exist') ||
+                raw.contains('could not find') ||
+                raw.contains('pgrst202'));
+        if (!missing) rethrow;
+        // SQL poko kouri: ansyen chemen an, ak gad la toujou.
+      }
+      if (removing) {
+        await _client
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', message.id)
+            .eq('user_id', uid)
+            .timeout(const Duration(seconds: 15));
+        return;
+      }
       await _client
           .from('message_reactions')
-          .delete()
-          .eq('message_id', message.id)
-          .eq('user_id', uid);
-      return;
+          .upsert({
+            'message_id': message.id,
+            'conversation_id': message.conversationId,
+            'user_id': uid,
+            'emoji': emoji,
+          }, onConflict: 'message_id,user_id')
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      _chatResyncCallbacks[message.conversationId]?.call();
+      rethrow;
+    } finally {
+      _reactionInFlight.remove(key);
     }
-    await _client.from('message_reactions').upsert(
-      {
-        'message_id': message.id,
-        'conversation_id': message.conversationId,
-        'user_id': uid,
-        'emoji': emoji,
-      },
-      onConflict: 'message_id,user_id',
-    );
+  }
+
+  void _removeMessageLocally(ChatMessage message) {
+    final cached = _cachedMessagesByConv[message.conversationId];
+    if (cached != null) {
+      _cachedMessagesByConv[message.conversationId] =
+          cached.where((m) => m.id != message.id).toList();
+    }
+    final receivers = _localMessageReceivers[message.conversationId];
+    if (receivers != null) {
+      for (final cb
+          in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+        cb({'id': message.id, '_pending_removed': true});
+      }
+    }
+    _persistSoon();
+    // Si se te dènye mesaj lis la, refresh la jwenn mesaj anvan an;
+    // sinon lis la pa bezwen bouje ditou.
+    final summaries = _cachedSummaries;
+    if (summaries != null &&
+        summaries.any((s) => s.lastMessage?.id == message.id)) {
+      _notifySummaryWatchers();
+    }
   }
 
   /// Efase pou mwen sèlman: lòt moun lan kontinye wè l.
@@ -1664,47 +2647,46 @@ class ChatService {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     if (message.pending) {
-      _pendingMessages.removeWhere((m) => m.id == message.id);
-      _removePendingFromCache(message);
-      _persistSoon();
-      _notifySummaryWatchers();
+      await discardPending(message.id);
       return;
     }
-    await _client.from('message_deletions').upsert(
-      {
-        'message_id': message.id,
-        'conversation_id': message.conversationId,
-        'user_id': uid,
-      },
-      onConflict: 'message_id,user_id',
-    );
-    final cached = _cachedMessagesByConv[message.conversationId];
-    if (cached != null) {
-      _cachedMessagesByConv[message.conversationId] =
-          cached.where((m) => m.id != message.id).toList();
+    // Sèvè a konfime anvan (0 liy = refi, erè klè, mesaj la rete);
+    // apre sa retire l lokalman touswit.
+    final rows = await _client
+        .from('message_deletions')
+        .upsert({
+          'message_id': message.id,
+          'conversation_id': message.conversationId,
+          'user_id': uid,
+        }, onConflict: 'message_id,user_id')
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError('Suppression refusée par le serveur.');
     }
-    _persistSoon();
-    _notifySummaryWatchers();
+    _deletedForMeIds.add(message.id);
+    _removeMessageLocally(message);
   }
 
   /// Efase pou tout moun: liy la ale nèt sou sèvè a, fichye medya a tou.
   /// Sèlman moun ki voye l la ka fè sa (RLS la veye sa tou).
   Future<void> deleteForEveryone(ChatMessage message) async {
     if (message.pending) {
-      _pendingMessages.removeWhere((m) => m.id == message.id);
-      _removePendingFromCache(message);
-      _persistSoon();
-      _notifySummaryWatchers();
+      await discardPending(message.id);
       return;
     }
-    await _client.from('messages').delete().eq('id', message.id);
-    final cached = _cachedMessagesByConv[message.conversationId];
-    if (cached != null) {
-      _cachedMessagesByConv[message.conversationId] =
-          cached.where((m) => m.id != message.id).toList();
+    // Verifye liy la efase vre anvan retire kach/medya a: si RLS
+    // la refize an silans (0 liy), erè a parèt, mesaj la rete.
+    final rows = await _client
+        .from('messages')
+        .delete()
+        .eq('id', message.id)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError('Suppression refusée par le serveur.');
     }
-    _persistSoon();
-    _notifySummaryWatchers();
+    _removeMessageLocally(message);
     final url = message.mediaUrl;
     if (url != null && url.contains('/chat-media/')) {
       try {
@@ -1715,6 +2697,7 @@ class ChatService {
       }
     }
   }
+
 
   // --------------------------------------------------------------------------
   // Paramèt: fond d'écran, blokaj, verrouillage
@@ -1731,7 +2714,8 @@ class ChatService {
           .select('wallpaper')
           .eq('user_id', uid)
           .eq('conversation_id', conversationId)
-          .limit(1);
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
       final value = rows.isEmpty
           ? 'default'
           : (rows.first['wallpaper']?.toString()) ?? 'default';
@@ -1747,15 +2731,17 @@ class ChatService {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     _ensureCacheOwner(uid);
-    await _client.from('chat_settings').upsert(
-      {
-        'user_id': uid,
-        'conversation_id': conversationId,
-        'wallpaper': value,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      },
-      onConflict: 'user_id,conversation_id',
-    );
+    final rows = await _client
+        .from('chat_settings')
+        .upsert({
+          'user_id': uid,
+          'conversation_id': conversationId,
+          'wallpaper': value,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'user_id,conversation_id')
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Enregistrement refusé.');
     _cachedWallpaperByConv[conversationId] = value;
     _persistSoon();
   }
@@ -1766,16 +2752,37 @@ class ChatService {
   ) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    await _client.from('chat_settings').upsert(
-      {
-        'user_id': uid,
-        'conversation_id': conversationId,
-        ...values,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      },
-      onConflict: 'user_id,conversation_id',
-    );
-    _notifySummaryWatchers();
+    final rows = await _client
+        .from('chat_settings')
+        .upsert({
+          'user_id': uid,
+          'conversation_id': conversationId,
+          ...values,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'user_id,conversation_id')
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Enregistrement refusé.');
+    // Aplike l lokalman touswit (payload la ap konfime l): zewo
+    // reta vizib, zewo refresh lis la.
+    final summaries = _cachedSummaries;
+    if (summaries != null) {
+      final index =
+          summaries.indexWhere((s) => s.conversationId == conversationId);
+      if (index >= 0) {
+        final next = List<ConversationSummary>.from(summaries);
+        next[index] = summaries[index].copyWith(
+          archived: values['archived'] as bool?,
+          pinned: values['pinned'] as bool?,
+          deleted: values.containsKey('deleted_at') ? true : null,
+        );
+        sortSummaries(next);
+        _cachedSummaries = next;
+        _summariesOnLocalChange?.call();
+        _supportOnLocalChange?.call();
+        _persistSoon();
+      }
+    }
   }
 
   /// Achive / dezachive diskisyon an pou mwen (sou sèvè a).
@@ -1789,13 +2796,14 @@ class ChatService {
   /// Efase diskisyon an pou mwen sèlman: li disparèt nan lis mwen,
   /// lòt moun lan kenbe pa l la. Yon nouvo mesaj fè l reparèt.
   Future<void> deleteConversationForMe(String conversationId) async {
-    _cachedMessagesByConv.remove(conversationId);
-    _persistSoon();
+    // Sèvè a konfime anvan: si l refize, kach la rete antye.
     await _setChatFlag(conversationId, {
       'deleted_at': DateTime.now().toUtc().toIso8601String(),
       'archived': false,
       'pinned': false,
     });
+    _cachedMessagesByConv.remove(conversationId);
+    _persistSoon();
   }
 
   /// Èske moun lan deja di « Ne pas enregistrer » pou diskisyon sa a?
@@ -1803,23 +2811,89 @@ class ChatService {
   Future<bool> contactBannerDismissed(String conversationId) async {
     final uid = myId;
     if (uid == null) return false;
+    _ensureCacheOwner(uid);
     try {
       final rows = await _client
           .from('chat_settings')
           .select('contact_banner_dismissed')
           .eq('user_id', uid)
           .eq('conversation_id', conversationId)
-          .limit(1);
-      if (rows.isEmpty) return false;
-      return rows.first['contact_banner_dismissed'] == true;
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
+      final dismissed =
+          rows.isNotEmpty && rows.first['contact_banner_dismissed'] == true;
+      _cachedBannerByConv[conversationId] = dismissed;
+      _persistSoon();
+      return dismissed;
     } catch (_) {
-      return false;
+      return _cachedBannerByConv[conversationId] ?? false;
     }
   }
 
+  bool? cachedBannerDismissed(String conversationId) {
+    _ensureCacheOwner(myId);
+    return _cachedBannerByConv[conversationId];
+  }
+
+  /// Paramèt ouvèti diskisyon an an 3 requête paralèl olye 5:
+  /// wallpaper + banyè nan menm liy chat_settings la, blokaj,
+  /// verrouillage. Pwofil lòt moun lan soti nan kach Auth la.
+  Future<({String wallpaper, bool blocked, bool hasLock, bool bannerDismissed})>
+      chatOpenSettings(String conversationId, String otherId,
+          {Future<bool>? hasLockFuture}) async {
+    final uid = myId;
+    if (uid == null) {
+      return (
+        wallpaper: 'default',
+        blocked: false,
+        hasLock: false,
+        bannerDismissed: false,
+      );
+    }
+    _ensureCacheOwner(uid);
+    final results = await Future.wait<dynamic>([
+      () async {
+        try {
+          final rows = await _client
+              .from('chat_settings')
+              .select('wallpaper, contact_banner_dismissed')
+              .eq('user_id', uid)
+              .eq('conversation_id', conversationId)
+              .limit(1)
+              .timeout(const Duration(seconds: 15));
+          if (rows.isEmpty) return null;
+          return Map<String, dynamic>.from(rows.first);
+        } catch (_) {
+          return null;
+        }
+      }(),
+      isBlockedByMe(otherId),
+      hasLockFuture ?? hasLock(conversationId),
+    ]);
+    final settings = results[0] as Map<String, dynamic>?;
+    final wallpaper = settings?['wallpaper']?.toString() ??
+        _cachedWallpaperByConv[conversationId] ??
+        'default';
+    final banner = settings == null
+        ? (_cachedBannerByConv[conversationId] ?? false)
+        : settings['contact_banner_dismissed'] == true;
+    _cachedWallpaperByConv[conversationId] = wallpaper;
+    _cachedBannerByConv[conversationId] = banner;
+    _persistSoon();
+    return (
+      wallpaper: wallpaper,
+      blocked: results[1] as bool,
+      hasLock: results[2] as bool,
+      bannerDismissed: banner,
+    );
+  }
+
   /// « Ne pas enregistrer »: kache ti chan an pou diskisyon sa a, sou sèvè a.
-  Future<void> dismissContactBanner(String conversationId) =>
-      _setChatFlag(conversationId, {'contact_banner_dismissed': true});
+  Future<void> dismissContactBanner(String conversationId) async {
+    _cachedBannerByConv[conversationId] = true;
+    _persistSoon();
+    await _setChatFlag(conversationId, {'contact_banner_dismissed': true});
+  }
 
   /// Monte yon foto fond d'écran sou sèvè a, retounen URL li.
   Future<String> uploadWallpaperPhoto(List<int> bytes, String extension) {
@@ -1837,7 +2911,8 @@ class ChatService {
           .select('blocked_id')
           .eq('blocker_id', uid)
           .eq('blocked_id', otherId)
-          .limit(1);
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
       final blocked = rows.isNotEmpty;
       _cachedBlockedByOther[otherId] = blocked;
       _persistSoon();
@@ -1850,10 +2925,15 @@ class ChatService {
   Future<void> block(String otherId) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    await _client.from('chat_blocks').upsert(
-      {'blocker_id': uid, 'blocked_id': otherId},
-      onConflict: 'blocker_id,blocked_id',
-    );
+    final rows = await _client
+        .from('chat_blocks')
+        .upsert({
+          'blocker_id': uid,
+          'blocked_id': otherId,
+        }, onConflict: 'blocker_id,blocked_id')
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Blocage refusé par le serveur.');
     _cachedBlockedByOther[otherId] = true;
     _persistSoon();
   }
@@ -1861,30 +2941,32 @@ class ChatService {
   Future<void> unblock(String otherId) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    await _client
+    final rows = await _client
         .from('chat_blocks')
         .delete()
         .eq('blocker_id', uid)
-        .eq('blocked_id', otherId);
+        .eq('blocked_id', otherId)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty && _cachedBlockedByOther[otherId] == true) {
+      throw StateError('Déblocage refusé par le serveur.');
+    }
     _cachedBlockedByOther[otherId] = false;
     _persistSoon();
   }
 
   /// Verrouillage: modpas + mo kle, hash sou sèvè a sèlman.
+  /// Kadna a apati sèvè a sèlman. Sou erè (san net), erè a monte:
+  /// eta enkoni pa janm trete kòm « pa gen kadna ».
   Future<bool> hasLock(String conversationId) async {
     _ensureCacheOwner(myId);
-    try {
-      final result = await _client.rpc(
-        'has_chat_lock',
-        params: {'conv': conversationId},
-      );
-      final locked = result == true;
-      _cachedLockByConv[conversationId] = locked;
-      _persistSoon();
-      return locked;
-    } catch (_) {
-      return _cachedLockByConv[conversationId] ?? false;
-    }
+    final result = await _client
+        .rpc('has_chat_lock', params: {'conv': conversationId})
+        .timeout(const Duration(seconds: 15));
+    final locked = result == true;
+    _cachedLockByConv[conversationId] = locked;
+    _persistSoon();
+    return locked;
   }
 
   Future<void> setLock(
@@ -1892,14 +2974,16 @@ class ChatService {
     required String password,
     required String keyword,
   }) async {
-    await _client.rpc(
-      'set_chat_lock',
-      params: {
-        'conv': conversationId,
-        'new_password': password,
-        'new_keyword': keyword,
-      },
-    );
+    await _client
+        .rpc(
+          'set_chat_lock',
+          params: {
+            'conv': conversationId,
+            'new_password': password,
+            'new_keyword': keyword,
+          },
+        )
+        .timeout(const Duration(seconds: 15));
     _cachedLockByConv[conversationId] = true;
     _persistSoon();
   }
@@ -1907,10 +2991,12 @@ class ChatService {
   /// Verifye modpas la OSWA mo kle a sou sèvè a.
   Future<bool> verifyLock(String conversationId, String secret) async {
     try {
-      final result = await _client.rpc(
-        'verify_chat_lock',
-        params: {'conv': conversationId, 'secret': secret},
-      );
+      final result = await _client
+          .rpc(
+            'verify_chat_lock',
+            params: {'conv': conversationId, 'secret': secret},
+          )
+          .timeout(const Duration(seconds: 15));
       return result == true;
     } catch (_) {
       return false;
@@ -1919,10 +3005,12 @@ class ChatService {
 
   Future<bool> removeLock(String conversationId, String secret) async {
     try {
-      final result = await _client.rpc(
-        'remove_chat_lock',
-        params: {'conv': conversationId, 'secret': secret},
-      );
+      final result = await _client
+          .rpc(
+            'remove_chat_lock',
+            params: {'conv': conversationId, 'secret': secret},
+          )
+          .timeout(const Duration(seconds: 15));
       final removed = result == true;
       if (removed) {
         _cachedLockByConv[conversationId] = false;
@@ -1936,6 +3024,9 @@ class ChatService {
 }
 
 /// « Écrit... » / vokal an tan reyèl nan yon diskisyon (prezans).
+/// Payload la gen timestamp; reseptè a ekspire l apre 4 segond san
+/// mizajou, epi emetè a re-track chak 2 segond pandan l aktif:
+/// « Écrit... » pa janm rete kole, li pa janm disparèt an silans.
 class ChatPresence {
   ChatPresence(this.conversationId);
 
@@ -1945,33 +3036,73 @@ class ChatPresence {
       StreamController<({bool typing, bool recording})>.broadcast();
   bool _typing = false;
   bool _recording = false;
+  String? _myId;
+  Timer? _retrackTimer;
+  Timer? _expiryTimer;
+  DateTime? _otherTypingAt;
+  DateTime? _otherRecordingAt;
 
-  Stream<({bool typing, bool recording})> get stream async* {
-    yield (typing: false, recording: false);
-    yield* _controller.stream;
+  bool get _otherTyping =>
+      _otherTypingAt != null &&
+      DateTime.now().difference(_otherTypingAt!) <
+          const Duration(seconds: 4);
+  bool get _otherRecording =>
+      _otherRecordingAt != null &&
+      DateTime.now().difference(_otherRecordingAt!) <
+          const Duration(seconds: 4);
+
+  /// Eta aktyèl la touswit pou chak nouvo moun k ap koute:
+  /// « Écrit... » pa flache disparèt sou rebuild antèt la.
+  Stream<({bool typing, bool recording})> get stream {
+    return Stream<({bool typing, bool recording})>.multi((multi) {
+      if (!multi.isClosed) {
+        multi.add((typing: _otherTyping, recording: _otherRecording));
+      }
+      final sub = _controller.stream.listen((value) {
+        if (!multi.isClosed) multi.add(value);
+      });
+      multi.onCancel = () => sub.cancel();
+    });
+  }
+
+  void _emit() {
+    if (_controller.isClosed) return;
+    final now = DateTime.now();
+    bool fresh(DateTime? at) =>
+        at != null && now.difference(at) < const Duration(seconds: 4);
+    _controller.add((
+      typing: fresh(_otherTypingAt),
+      recording: fresh(_otherRecordingAt),
+    ));
   }
 
   void start(String myId) {
     if (_channel != null) return;
+    _myId = myId;
     final channel = Supabase.instance.client.channel(
       'ken-chat-$conversationId',
       opts: RealtimeChannelConfig(key: myId),
     );
     _channel = channel;
     channel.onPresenceSync((_) {
-      var typing = false;
-      var recording = false;
+      DateTime? typingAt;
+      DateTime? recordingAt;
       for (final state in channel.presenceState()) {
         for (final presence in state.presences) {
           if (presence.payload['user_id'] == myId) continue;
-          if (presence.payload['typing'] == true) typing = true;
-          if (presence.payload['recording'] == true) recording = true;
+          final ts = presence.payload['ts'];
+          final at = ts is num
+              ? DateTime.fromMillisecondsSinceEpoch(ts.toInt())
+              : DateTime.now();
+          if (presence.payload['typing'] == true) typingAt = at;
+          if (presence.payload['recording'] == true) recordingAt = at;
         }
       }
-      if (!_controller.isClosed) {
-        _controller.add((typing: typing, recording: recording));
-      }
+      _otherTypingAt = typingAt;
+      _otherRecordingAt = recordingAt;
+      _emit();
     });
+    _expiryTimer = Timer.periodic(const Duration(seconds: 1), (_) => _emit());
     channel.subscribe((status, _) async {
       if (status == RealtimeSubscribeStatus.subscribed) {
         await _track(myId);
@@ -1987,27 +3118,44 @@ class ChatPresence {
         'user_id': myId,
         'typing': _typing,
         'recording': _recording,
+        'ts': DateTime.now().millisecondsSinceEpoch,
       });
     } catch (_) {
-      // Prezans la pa bloke diskisyon an.
+      // Prezans la pa bloke diskisyon an; re-track la ap re-eseye.
     }
   }
 
+  void _scheduleRetrack() {
+    _retrackTimer?.cancel();
+    _retrackTimer = null;
+    if (!_typing && !_recording) return;
+    _retrackTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      final id = _myId;
+      if (id != null) unawaited(_track(id));
+    });
+  }
+
   void setTyping(String myId, bool value) {
+    _myId = myId;
     if (_typing == value) return;
     _typing = value;
     unawaited(_track(myId));
+    _scheduleRetrack();
   }
 
   void setRecording(String myId, bool value) {
+    _myId = myId;
     if (_recording == value) return;
     _recording = value;
     unawaited(_track(myId));
+    _scheduleRetrack();
   }
 
   void dispose() {
     _typing = false;
     _recording = false;
+    _retrackTimer?.cancel();
+    _expiryTimer?.cancel();
     final channel = _channel;
     _channel = null;
     if (channel != null) {

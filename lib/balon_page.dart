@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'app_settings.dart';
+import 'cached_image.dart';
 import 'balon_service.dart';
 import 'game_service.dart';
 
@@ -109,10 +110,14 @@ class _BalonTableState extends State<BalonTable>
     }
   }
 
+  /// Lè sèvè a (offset mezire sou server_now): revèy telefòn lan
+  /// pa deside balon yo ni fen pati a.
+  DateTime _serverNow() => _state?.serverNow() ?? DateTime.now();
+
   void _maybeFinish() {
     final st = _state;
     if (st == null || !s.isActive) return;
-    final now = DateTime.now();
+    final now = _serverNow();
     if (now.isAfter(st.endsAt) &&
         now.difference(_lastFinishTry).inSeconds >= 2) {
       _lastFinishTry = now;
@@ -149,23 +154,23 @@ class _BalonTableState extends State<BalonTable>
 
   void _shoot(Offset target, Size size) {
     final st = _state;
-    final now = DateTime.now();
+    final now = _serverNow();
     if (st == null || !s.isActive) return;
     if (now.isBefore(st.startsAt) || now.isAfter(st.endsAt)) return;
-    if (now.difference(_lastShot).inMilliseconds < 320) return;
-    _lastShot = now;
+    final localNow = DateTime.now();
+    if (localNow.difference(_lastShot).inMilliseconds < 320) return;
+    _lastShot = localNow;
     final from = Offset(size.width / 2, size.height - 54);
     // Direksyon an pwolonje jous flèch la soti nan sèn lan.
     final dir = target - from;
     final dist = dir.distance == 0 ? 1.0 : dir.distance;
     final to = from + dir / dist * (size.height + 120);
-    setState(() => _arrow = _Arrow(from, to, now));
+    setState(() => _arrow = _Arrow(from, to, localNow));
     // Tès frape a nan moman flèch la pase: balon ki pi pre
     // trajectoire a, nan reyon li + yon ti maj.
     Timer(const Duration(milliseconds: _Arrow.flightMs), () {
       if (!mounted) return;
-      final at = DateTime.now();
-      final balloons = _balloons(st, size, at);
+      final balloons = _balloons(st, size, _serverNow());
       ({int id, Offset center, double radius, int points, Color color})? hit;
       var best = double.infinity;
       for (final b in balloons) {
@@ -239,9 +244,8 @@ class _BalonTableState extends State<BalonTable>
     return CircleAvatar(
       radius: 17,
       backgroundColor: Colors.white.withValues(alpha: 0.25),
-      backgroundImage: has ? NetworkImage(url) : null,
       child: has
-          ? null
+          ? ClipOval(child: CachedNetImage(url: url, width: 34, height: 34, cacheWidth: 102))
           : Text(
               name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
               style: const TextStyle(
@@ -255,7 +259,7 @@ class _BalonTableState extends State<BalonTable>
 
   /// Foto + non + pwen + balon pete, toude bò; tan an nan mitan.
   Widget _scoreBar(BalonState st) {
-    final now = DateTime.now();
+    final now = st.serverNow();
     final remainMs = st.endsAt
         .difference(now)
         .inMilliseconds
@@ -400,8 +404,9 @@ class _BalonTableState extends State<BalonTable>
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, 520);
         final now = DateTime.now();
-        final balloons = _balloons(st, size, now);
-        final countdownMs = st.startsAt.difference(now).inMilliseconds;
+        final balloons = _balloons(st, size, st.serverNow());
+        final countdownMs =
+            st.startsAt.difference(st.serverNow()).inMilliseconds;
         final finished = s.isFinished || s.status == 'abandoned';
         return ClipRRect(
           borderRadius: BorderRadius.circular(28),

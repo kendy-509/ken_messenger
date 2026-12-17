@@ -1,13 +1,16 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
+import 'balon_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
+import 'game_service.dart';
+import 'kat_service.dart';
 import 'push_service.dart';
+import 'shared_stream.dart';
 
 /// Sèvis otantifikasyon reyèl Supabase: nimewo + modpas.
 /// Okenn OTP, okenn demo, okenn done lokal: tout pase pa sèvè a.
@@ -39,29 +42,62 @@ class AuthService {
   List<Map<String, dynamic>>? _cachedContacts;
   final Map<String, String> _cachedNamesByPhone = {};
   final Map<String, String> _cachedNamesByProfileId = {};
+  Future<Map<String, String>>? _contactsLoading;
+  String? _contactsLoadingUid;
+  final Map<String, (DateTime, Map<String, dynamic>)> _profileByPhoneCache = {};
+
+  /// Notifye sèlman si map la chanje vre: yon nouvo map idantik
+  /// pa dwe reveye refresh Akèy la ni rebuild chat la.
+  void _publishContactNames() {
+    final next = Map<String, String>.unmodifiable(_cachedNamesByPhone);
+    final current = contactNamesNotifier.value;
+    if (current.length == next.length &&
+        next.entries.every((e) => current[e.key] == e.value)) {
+      return;
+    }
+    contactNamesNotifier.value = next;
+  }
+
+  /// Pwofil mwen an nan kach la (si l deja chaje): statut/repons
+  /// pa bezwen yon requête anplis pou non/foto mwen.
+  Map<String, dynamic>? get cachedMyProfile =>
+      _cachedProfileUserId == _tryUserId() ? _cachedProfile : null;
 
   void _updateContactNameIndexes(
     String uid,
-    List<Map<String, dynamic>> contacts,
-  ) {
+    List<Map<String, dynamic>> contacts, {
+    bool cacheContacts = true,
+  }) {
     _cachedContactsUserId = uid;
     _contactsLoaded = true;
-    _cachedContacts = contacts;
+    final byPhone = indexContactNamesByPhone(contacts);
     _cachedNamesByPhone
       ..clear()
-      ..addAll(indexContactNamesByPhone(contacts));
+      ..addAll(byPhone);
+    // Endèks profileId a rebati nèt chak fwa (C22): yon kontak
+    // siprime pa rete parèt ak non an. Lè ranje yo pa gen
+    // profile_id (loadContactNamesByPhone), nou derive l apati
+    // kontak anrichi yo ki nan kach la, filtre sou nouvo lis la.
+    var byProfileId = indexContactNamesByProfileId(contacts);
+    if (byProfileId.isEmpty && _cachedContacts != null) {
+      byProfileId = {};
+      for (final c in _cachedContacts!) {
+        final phone = c['contact_phone']?.toString() ?? '';
+        final pid = c['profile_id']?.toString() ?? '';
+        final name = byPhone[phone] ?? byPhone[KmConfig.normalizePhone(phone)];
+        if (pid.isNotEmpty && name != null && name.isNotEmpty) {
+          byProfileId[pid] = name;
+        }
+      }
+    }
     _cachedNamesByProfileId
       ..clear()
-      ..addAll(indexContactNamesByProfileId(contacts));
-    contactNamesNotifier.value = Map<String, String>.unmodifiable(
-      _cachedNamesByPhone,
-    );
+      ..addAll(byProfileId);
+    if (cacheContacts) _cachedContacts = contacts;
+    _publishContactNames();
   }
 
-  String? savedContactNameFor({
-    required String phone,
-    String? profileId,
-  }) {
+  String? savedContactNameFor({required String phone, String? profileId}) {
     final uid = _tryUserId();
     if (uid == null || _cachedContactsUserId != uid) return null;
     final cleanPhone = phone.trim();
@@ -83,10 +119,7 @@ class AuthService {
   /// Résout le nom à afficher depuis le cache des contacts enregistrés :
   /// - Contact enregistré : son nom enregistré.
   /// - Non enregistré : toujours son numéro (jamais son display_name public).
-  String resolveCachedDisplayName({
-    required String phone,
-    String? profileId,
-  }) {
+  String resolveCachedDisplayName({required String phone, String? profileId}) {
     return resolveContactDisplayName(
       savedContactName: savedContactNameFor(phone: phone, profileId: profileId),
       phone: phone,
@@ -107,69 +140,251 @@ class AuthService {
     return resolveCachedDisplayName(phone: phone, profileId: profileId);
   }
 
-  /// Charge la table `contacts` (numéro normalisé -> nom enregistré) depuis Supabase.
-  Future<Map<String, String>> loadContactNamesByPhone() async {
+  /// Charge la table `contacts` (numéro normalisé -> nom enregistré)
+  /// depuis Supabase. Gad kach: si l deja chaje pou kont sa a, oswa
+  /// yon chajman ap kouri, retounen kach la san requête epi san
+  /// notifye — contactsStream (realtime) kenbe l ajou apre sa.
+  Future<Map<String, String>> loadContactNamesByPhone({bool force = false}) {
     User? user;
     try {
       user = currentUser;
     } catch (_) {
-      return const {};
+      return Future.value(const {});
     }
-    if (user == null) return const {};
-    try {
-      final rows = await _client
-          .from('contacts')
-          .select('contact_name, contact_phone')
-          .eq('owner_id', user.id);
-      final map = indexContactNamesByPhone(
-        rows.map((e) => Map<String, dynamic>.from(e as Map)),
+    if (user == null) return Future.value(const {});
+    final uid = user.id;
+    if (!force && _cachedContactsUserId == uid && _contactsLoaded) {
+      return Future.value(
+        Map<String, String>.unmodifiable(_cachedNamesByPhone),
       );
-      _cachedContactsUserId = user.id;
-      _contactsLoaded = true;
-      _cachedNamesByPhone
-        ..clear()
-        ..addAll(map);
-      contactNamesNotifier.value = Map<String, String>.unmodifiable(map);
-      return map;
-    } catch (_) {
-      return _cachedContactsUserId == user.id
-          ? Map<String, String>.unmodifiable(_cachedNamesByPhone)
-          : const {};
     }
+    final inFlight = _contactsLoading;
+    if (inFlight != null && _contactsLoadingUid == uid) return inFlight;
+    _contactsLoadingUid = uid;
+    return _contactsLoading = () async {
+      try {
+        final rows = await _client
+            .from('contacts')
+            .select('contact_name, contact_phone')
+            .eq('owner_id', uid)
+            .timeout(const Duration(seconds: 15));
+        final contacts = rows
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        // Ranje pasyèl yo pa dwe ekraze kach kontak anrichi a.
+        _updateContactNameIndexes(uid, contacts, cacheContacts: false);
+        return Map<String, String>.unmodifiable(_cachedNamesByPhone);
+      } catch (_) {
+        return _cachedContactsUserId == uid
+            ? Map<String, String>.unmodifiable(_cachedNamesByPhone)
+            : const <String, String>{};
+      } finally {
+        if (_contactsLoadingUid == uid) {
+          _contactsLoading = null;
+          _contactsLoadingUid = null;
+        }
+      }
+    }();
   }
 
+  /// Kesyon sekirite pou rekiperasyon modpas la (san OTP).
+  /// Moun lan chwazi yon kesyon nan enskripsyon an, repons lan
+  /// hashe sou sèvè a (SQL vag A). PWOPOZE pou Kendy konfime.
+  static const List<String> recoveryQuestions = [
+    'Quel est le nom de votre première école ?',
+    'Dans quelle ville êtes-vous né(e) ?',
+    'Quel est le prénom de votre mère ?',
+    'Quel est le nom de votre meilleur ami d\'enfance ?',
+    'Quel est votre plat préféré ?',
+    'Quel est le nom de votre premier animal ?',
+  ];
+
+  static const Duration _authTimeout = Duration(seconds: 20);
+
   Future<void> signIn({required String phone, required String password}) async {
-    await _client.auth.signInWithPassword(
-      email: KmConfig.emailFromPhone(KmConfig.normalizePhone(phone)),
-      password: password,
-    );
+    await _client.auth
+        .signInWithPassword(
+          email: KmConfig.emailFromPhone(KmConfig.normalizePhone(phone)),
+          password: password,
+        )
+        .timeout(_authTimeout);
+    // Reparasyon: si pwofil la manke (enskripsyon ki te koupe
+    // nan mitan), nou kreye l an silans apati metadata kont lan.
+    await ensureProfile();
   }
 
   Future<void> signUp({
     required String name,
     required String phone,
     required String password,
+    String? recoveryQuestion,
+    String? recoveryAnswer,
   }) async {
     final normalized = KmConfig.normalizePhone(phone);
-    final response = await _client.auth.signUp(
-      email: KmConfig.emailFromPhone(normalized),
-      password: password,
-      data: {'display_name': name.trim(), 'phone': normalized},
-    );
+    final response = await _client.auth
+        .signUp(
+          email: KmConfig.emailFromPhone(normalized),
+          password: password,
+          data: {'display_name': name.trim(), 'phone': normalized},
+        )
+        .timeout(_authTimeout);
     final user = response.user;
     if (user == null) {
       throw const AuthException('Inscription impossible. Réessayez.');
     }
-    // Pwofil la sou sèvè a: foto, non, nimewo sèlman (pa gen bio).
-    await _client.from('profiles').upsert({
-      'id': user.id,
-      'display_name': name.trim(),
-      'phone': normalized,
-    });
+    if (response.session == null) {
+      // Konfimasyon email aktive sou sèvè a: pa gen sesyon, nou
+      // pa ka kreye pwofil la. Mesaj klè olye erè jenerik.
+      throw const AuthException(
+        'Compte créé, mais la connexion est bloquée par le serveur. '
+        'Contactez le support Ken Messenger.',
+        code: 'email_not_confirmed',
+      );
+    }
+    // Pwofil la: trigger sèvè a kreye l nan menm tranzaksyon ak
+    // kont lan (SQL vag A); upsert sa a se filet sekirite si
+    // trigger a poko deplwaye. Foto, non, nimewo sèlman (pa bio).
+    final profileRows = await _client
+        .from('profiles')
+        .upsert({
+          'id': user.id,
+          'display_name': name.trim(),
+          'phone': normalized,
+        })
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (profileRows.isEmpty) {
+      throw const AuthException('Inscription impossible. Réessayez.');
+    }
+    // Kesyon sekirite a: si l echwe (SQL poko deplwaye), kont lan
+    // kreye kanmenm; moun lan ka mete l nan Profil > Mot de passe.
+    final question = recoveryQuestion?.trim() ?? '';
+    final answer = recoveryAnswer?.trim() ?? '';
+    if (question.isNotEmpty && answer.isNotEmpty) {
+      try {
+        await setRecoveryQuestion(question: question, answer: answer);
+      } catch (_) {}
+    }
+  }
+
+  /// Verifye pwofil la egziste sou sèvè a; si l manke oswa non/
+  /// nimewo a vid, repare l apati metadata kont lan. Pa janm
+  /// bloke login lan: si reparasyon an echwe, pwochen login lan
+  /// re-eseye.
+  Future<void> ensureProfile() async {
+    final user = currentUser;
+    if (user == null) return;
+    try {
+      final rows = await _client
+          .from('profiles')
+          .select('id, display_name, phone')
+          .eq('id', user.id)
+          .limit(1)
+          .timeout(const Duration(seconds: 10));
+      final meta = user.userMetadata ?? const {};
+      final metaName = (meta['display_name'] as String?)?.trim() ?? '';
+      var metaPhone = (meta['phone'] as String?)?.trim() ?? '';
+      if (metaPhone.isEmpty) {
+        // Email sekrè a se chif nimewo a: +chif yo.
+        final emailDigits = (user.email ?? '')
+            .split('@')
+            .first
+            .replaceAll(RegExp(r'[^0-9]'), '');
+        if (emailDigits.isNotEmpty) metaPhone = '+$emailDigits';
+      }
+      if (rows.isEmpty) {
+        if (metaPhone.isEmpty) return;
+        await _client
+            .from('profiles')
+            .upsert({
+              'id': user.id,
+              'display_name': metaName.isEmpty ? 'Ken Messenger' : metaName,
+              'phone': KmConfig.normalizePhone(metaPhone),
+            })
+            .timeout(const Duration(seconds: 10));
+        return;
+      }
+      final profile = Map<String, dynamic>.from(rows.first);
+      final name = (profile['display_name'] as String?)?.trim() ?? '';
+      final phone = (profile['phone'] as String?)?.trim() ?? '';
+      final patch = <String, dynamic>{};
+      if ((name.isEmpty || name == 'Ken Messenger') && metaName.isNotEmpty) {
+        patch['display_name'] = metaName;
+      }
+      if (phone.isEmpty && metaPhone.isNotEmpty) {
+        patch['phone'] = KmConfig.normalizePhone(metaPhone);
+      }
+      if (patch.isNotEmpty) {
+        await _client
+            .from('profiles')
+            .update(patch)
+            .eq('id', user.id)
+            .timeout(const Duration(seconds: 10));
+      }
+    } catch (_) {
+      // Reparasyon an pa bloke antre a.
+    }
+  }
+
+  /// Mete/chaje kesyon sekirite rekiperasyon an (repons hashe
+  /// sou sèvè a, janm an klè).
+  Future<void> setRecoveryQuestion({
+    required String question,
+    required String answer,
+  }) async {
+    await _client
+        .rpc(
+          'set_password_recovery',
+          params: {'p_question': question.trim(), 'p_answer': answer},
+        )
+        .timeout(const Duration(seconds: 15));
+  }
+
+  /// Kesyon sekirite kont nimewo sa a, oswa null si l pa mete
+  /// kesyon / kont lan pa egziste.
+  Future<String?> recoveryQuestionForPhone(String phone) async {
+    final result = await _client
+        .rpc(
+          'get_password_recovery_question',
+          params: {'p_phone': KmConfig.normalizePhone(phone)},
+        )
+        .timeout(const Duration(seconds: 15));
+    final question = result?.toString().trim() ?? '';
+    return question.isEmpty ? null : question;
+  }
+
+  /// Reyinisyalize modpas la ak repons kesyon sekirite a.
+  /// Retounen true si l reyisi; false si repons lan pa bon oswa
+  /// kont lan bloke tanporèman apre twòp esè.
+  Future<bool> resetPasswordWithRecovery({
+    required String phone,
+    required String answer,
+    required String newPassword,
+  }) async {
+    final result = await _client
+        .rpc(
+          'reset_password_with_recovery',
+          params: {
+            'p_phone': KmConfig.normalizePhone(phone),
+            'p_answer': answer,
+            'p_new_password': newPassword,
+          },
+        )
+        .timeout(_authTimeout);
+    return result == true;
   }
 
   Future<void> signOut() async {
-    await PushService.instance.unregister();
+    // Retire token push la anvan (ak timeout: rezo pann pa dwe
+    // bloke dekoneksyon an).
+    try {
+      await PushService.instance.unregister().timeout(
+        const Duration(seconds: 5),
+      );
+    } catch (_) {}
+    GameService.clearAllFeeds();
+    KatService.clearAllFeeds();
+    BalonService.clearAllFeeds();
     _cachedProfileUserId = null;
     _cachedProfile = null;
     _cachedContactsUserId = null;
@@ -177,70 +392,114 @@ class AuthService {
     _cachedContacts = null;
     _cachedNamesByPhone.clear();
     _cachedNamesByProfileId.clear();
+    _contactsLoading = null;
+    _contactsLoadingUid = null;
+    _profileByPhoneCache.clear();
+    _profileShared?.reset();
+    _profileShared = null;
+    _profileSharedUid = null;
+    _contactsShared?.reset();
+    _contactsShared = null;
+    _contactsSharedUid = null;
     contactNamesNotifier.value = const {};
-    await _client.auth.signOut();
+    try {
+      await _client.auth.signOut().timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Sèvè a pa reponn: dekoneksyon lokal la fèt kanmenm,
+      // sesyon an efase sou telefòn lan.
+      try {
+        await _client.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {}
+    }
   }
 
+  SharedStream<Map<String, dynamic>?>? _profileShared;
+  String? _profileSharedUid;
+
   /// Pwofil an tan reyèl depi sèvè a (realtime, san reta).
+  /// Yon sèl abònman pataje (sèk statut + tab Profil): kreye l nan
+  /// build() pa janm re-lanse yon SELECT ni yon channel ankò.
   /// Kach la parèt anvan, apre kouran sèvè a mete l ajou.
-  Stream<Map<String, dynamic>?> myProfileStream() async* {
+  Stream<Map<String, dynamic>?> myProfileStream() {
     User? user;
     try {
       user = currentUser;
     } catch (_) {
-      yield null;
-      return;
+      return Stream.value(null);
     }
-    if (user == null) {
-      yield null;
-      return;
-    }
+    if (user == null) return Stream.value(null);
     final uid = user.id;
-    if (_cachedProfileUserId == uid && _cachedProfile != null) {
-      yield _cachedProfile;
+    if (_profileShared == null || _profileSharedUid != uid) {
+      _profileShared?.reset();
+      _profileSharedUid = uid;
+      _profileShared = SharedStream<Map<String, dynamic>?>(() async* {
+        if (_cachedProfileUserId == uid && _cachedProfile != null) {
+          yield _cachedProfile;
+        }
+        yield* _client
+            .from('profiles')
+            .stream(primaryKey: ['id'])
+            .eq('id', uid)
+            .map((rows) {
+              final profile = rows.isEmpty ? null : rows.first;
+              if (profile != null) {
+                _cachedProfileUserId = uid;
+                _cachedProfile = profile;
+              }
+              return profile;
+            });
+      });
     }
-    yield* _client
-        .from('profiles')
-        .stream(primaryKey: ['id'])
-        .eq('id', uid)
-        .map((rows) {
-          final profile = rows.isEmpty ? null : rows.first;
-          if (profile != null) {
-            _cachedProfileUserId = uid;
-            _cachedProfile = profile;
-          }
-          return profile;
-        });
+    return _profileShared!.stream;
   }
 
   /// Chanje non an sou sèvè a.
   Future<void> updateName(String name) async {
     final user = currentUser;
-    if (user == null) return;
-    await _client
+    if (user == null) throw const AuthException('Non connecté.');
+    final rows = await _client
         .from('profiles')
-        .update({'display_name': name.trim()}).eq('id', user.id);
+        .update({'display_name': name.trim()})
+        .eq('id', user.id)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Profil introuvable.');
+    if (_cachedProfileUserId == user.id && _cachedProfile != null) {
+      _cachedProfile = {..._cachedProfile!, 'display_name': name.trim()};
+    }
   }
 
   /// Monte nouvo foto pwofil la sou sèvè a (bucket avatars).
   Future<void> uploadAvatar(List<int> bytes, String extension) async {
     final user = currentUser;
-    if (user == null) return;
+    if (user == null) throw const AuthException('Non connecté.');
     final path = '${user.id}/avatar.$extension';
-    await _client.storage.from('avatars').uploadBinary(
+    await _client.storage
+        .from('avatars')
+        .uploadBinary(
           path,
           Uint8List.fromList(bytes),
           fileOptions: const FileOptions(upsert: true),
-        );
+        )
+        .timeout(const Duration(seconds: 60));
     final url = _client.storage.from('avatars').getPublicUrl(path);
-    await _client.from('profiles').update({
-      'photo_url': '$url?v=${DateTime.now().millisecondsSinceEpoch}'
-    }).eq('id', user.id);
+    final photoUrl = '$url?v=${DateTime.now().millisecondsSinceEpoch}';
+    final rows = await _client
+        .from('profiles')
+        .update({'photo_url': photoUrl})
+        .eq('id', user.id)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Profil introuvable.');
+    if (_cachedProfileUserId == user.id && _cachedProfile != null) {
+      _cachedProfile = {..._cachedProfile!, 'photo_url': photoUrl};
+    }
   }
 
   /// Chanje modpas la sou sèvè a.
-  Future<void> changePassword(String password) =>
-      _client.auth.updateUser(UserAttributes(password: password));
+  Future<void> changePassword(String password) => _client.auth
+      .updateUser(UserAttributes(password: password))
+      .timeout(const Duration(seconds: 15));
 
   /// Paramèt (lang, tèm, notifikasyon) sou sèvè a, nan metadata kont lan.
   Map<String, dynamic> get settings {
@@ -251,26 +510,70 @@ class AuthService {
     }
   }
 
-  Future<void> saveSettings(Map<String, dynamic> values) async {
-    final merged = {...settings, ...values};
-    await _client.auth.updateUser(UserAttributes(data: merged));
+  Future<void> _settingsQueue = Future<void>.value();
+
+  /// Ekriti paramèt yo an seri: de chanjman rapid pa efase youn lòt
+  /// (chak ekriti li metadata aktyèl la apre presedan an fini).
+  Future<void> saveSettings(Map<String, dynamic> values) {
+    final run = _settingsQueue.then((_) async {
+      final merged = {...settings, ...values};
+      await _client.auth
+          .updateUser(UserAttributes(data: merged))
+          .timeout(const Duration(seconds: 15));
+    });
+    _settingsQueue = run.catchError((_) {});
+    return run;
   }
 
   /// Chèche yon kont Ken Messenger pa nimewo, sou sèvè a.
+  /// Kach kout (5 minit) pa nimewo: ouvèti chat/dialer repete yo
+  /// pa re-requête menm pwofil la; foto/non an rafrechi apre delè a.
   Future<Map<String, dynamic>?> findProfileByPhone(String phone) async {
     final normalized = KmConfig.normalizePhone(phone);
+    final cached = _profileByPhoneCache[normalized];
+    if (cached != null &&
+        DateTime.now().difference(cached.$1) < const Duration(minutes: 5)) {
+      return Map<String, dynamic>.from(cached.$2);
+    }
     final rows = await _client
         .from('profiles')
         .select()
         .eq('phone', normalized)
-        .limit(1);
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) return null;
-    return Map<String, dynamic>.from(rows.first);
+    final profile = Map<String, dynamic>.from(rows.first);
+    _profileByPhoneCache[normalized] = (DateTime.now(), profile);
+    return Map<String, dynamic>.from(profile);
   }
 
   /// Kontak sove yo, an tan reyèl depi sèvè a (tab contacts).
   /// Chak kontak anrichi ak foto pwofil la si nimewo a gen kont.
-  Stream<List<Map<String, dynamic>>> contactsStream() async* {
+  SharedStream<List<Map<String, dynamic>>>? _contactsShared;
+  String? _contactsSharedUid;
+
+  /// Yon sèl abònman kontak pataje (Akèy + paj Kontak + maske
+  /// statut): kreye l nan build() pa re-lanse SELECT/channel ankò.
+  Stream<List<Map<String, dynamic>>> contactsStream() {
+    User? user;
+    try {
+      user = currentUser;
+    } catch (_) {
+      return Stream.value(const []);
+    }
+    if (user == null) return Stream.value(const []);
+    final uid = user.id;
+    if (_contactsShared == null || _contactsSharedUid != uid) {
+      _contactsShared?.reset();
+      _contactsSharedUid = uid;
+      _contactsShared = SharedStream<List<Map<String, dynamic>>>(
+        _contactsStreamSource,
+      );
+    }
+    return _contactsShared!.stream;
+  }
+
+  Stream<List<Map<String, dynamic>>> _contactsStreamSource() async* {
     User? user;
     try {
       user = currentUser;
@@ -298,15 +601,15 @@ class AuthService {
             return contacts;
           }
           try {
-            final phones =
-                contacts.map((c) => c['contact_phone'] as String).toList();
+            final phones = contacts
+                .map((c) => c['contact_phone'] as String)
+                .toList();
             final profiles = await _client
                 .from('profiles')
                 .select('id, phone, photo_url')
-                .inFilter('phone', phones);
-            final byPhone = {
-              for (final p in profiles) p['phone'] as String: p,
-            };
+                .inFilter('phone', phones)
+                .timeout(const Duration(seconds: 15));
+            final byPhone = {for (final p in profiles) p['phone'] as String: p};
             final adminIds = await AdminService.instance.loadAdminIds();
             for (final c in contacts) {
               final p = byPhone[c['contact_phone']];
@@ -333,14 +636,23 @@ class AuthService {
     if (user == null) throw const AuthException('Non connecté.');
     final cleanName = name.trim();
     final normalizedPhone = KmConfig.normalizePhone(phone);
-    await _client.from('contacts').upsert(
-      {
-        'owner_id': user.id,
-        'contact_name': cleanName,
-        'contact_phone': normalizedPhone,
-      },
-      onConflict: 'owner_id,contact_phone',
+    final myPhone = KmConfig.normalizePhone(
+      (settings['phone']?.toString()) ?? '',
     );
+    if (normalizedPhone.isEmpty ||
+        (myPhone.isNotEmpty && normalizedPhone == myPhone)) {
+      throw const AuthException('ownNumber');
+    }
+    final rows = await _client
+        .from('contacts')
+        .upsert({
+          'owner_id': user.id,
+          'contact_name': cleanName,
+          'contact_phone': normalizedPhone,
+        }, onConflict: 'owner_id,contact_phone')
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Contact non enregistré.');
     // Met à jour immédiatement les index en mémoire pour répercussion instantanée.
     _cachedContactsUserId = user.id;
     _contactsLoaded = true;
@@ -363,14 +675,14 @@ class AuthService {
           'contact_phone': normalizedPhone,
         });
       }
-      updated.sort((a, b) => ((a['contact_name'] as String?) ?? '')
-          .toLowerCase()
-          .compareTo(((b['contact_name'] as String?) ?? '').toLowerCase()));
+      updated.sort(
+        (a, b) => ((a['contact_name'] as String?) ?? '')
+            .toLowerCase()
+            .compareTo(((b['contact_name'] as String?) ?? '').toLowerCase()),
+      );
       _cachedContacts = updated;
     }
-    contactNamesNotifier.value = Map<String, String>.unmodifiable(
-      _cachedNamesByPhone,
-    );
+    _publishContactNames();
   }
 
   /// Siprime yon kontak anrejistre sou sèvè a (lis kontak yo / pwofil la).
@@ -379,11 +691,16 @@ class AuthService {
     final user = currentUser;
     if (user == null) throw const AuthException('Non connecté.');
     final normalizedPhone = KmConfig.normalizePhone(phone);
-    await _client
+    final rows = await _client
         .from('contacts')
         .delete()
         .eq('owner_id', user.id)
-        .eq('contact_phone', normalizedPhone);
+        .eq('contact_phone', normalizedPhone)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError('Suppression refusée par le serveur.');
+    }
     _cachedNamesByPhone.remove(normalizedPhone);
     for (final c in _cachedContacts ?? const <Map<String, dynamic>>[]) {
       if (c['contact_phone']?.toString() == normalizedPhone) {
@@ -396,9 +713,7 @@ class AuthService {
           .where((c) => c['contact_phone']?.toString() != normalizedPhone)
           .toList();
     }
-    contactNamesNotifier.value = Map<String, String>.unmodifiable(
-      _cachedNamesByPhone,
-    );
+    _publishContactNames();
   }
 
   /// Chèche moun ki nimewo yo kòmanse ak sa moun lan konpoze a,
@@ -417,7 +732,8 @@ class AuthService {
           .select('id, phone, photo_url')
           .ilike('phone', pattern)
           .order('phone')
-          .limit(20);
+          .limit(20)
+          .timeout(const Duration(seconds: 15));
       for (final row in rows) {
         final profile = Map<String, dynamic>.from(row);
         found[profile['phone'] as String] = profile;
@@ -426,13 +742,62 @@ class AuthService {
     final myPhone = settings['phone'] as String?;
     found.remove(myPhone);
     final list = found.values.toList()
-      ..sort((a, b) => ((a['phone'] as String?) ?? '')
-          .compareTo((b['phone'] as String?) ?? ''));
+      ..sort(
+        (a, b) => ((a['phone'] as String?) ?? '').compareTo(
+          (b['phone'] as String?) ?? '',
+        ),
+      );
     return list;
   }
 
   static String friendlyError(Object error) {
+    if (error is TimeoutException || error is AuthRetryableFetchException) {
+      return 'Pas de connexion. Vérifiez votre internet et réessayez.';
+    }
+    if (error is AuthException) {
+      final code = error.code ?? '';
+      if (code == 'invalid_credentials' ||
+          error.message.toLowerCase().contains('invalid login credentials')) {
+        return 'Numéro ou mot de passe incorrect.';
+      }
+      if (code == 'user_already_exists' ||
+          code == 'email_exists' ||
+          error.message.toLowerCase().contains('already registered') ||
+          error.message.toLowerCase().contains('already exists')) {
+        return 'Ce numéro a déjà un compte. Connectez-vous.';
+      }
+      if (code == 'weak_password') {
+        return 'Mot de passe trop court (6 caractères minimum).';
+      }
+      if (code == 'over_request_rate_limit' ||
+          code == 'over_email_send_rate_limit' ||
+          error.statusCode == '429') {
+        return 'Trop de tentatives. Attendez un moment et réessayez.';
+      }
+      if (code == 'email_not_confirmed') {
+        return 'Connexion bloquée par le serveur. '
+            'Contactez le support Ken Messenger.';
+      }
+      if (code == 'user_banned') {
+        return 'Ce compte est bloqué. Contactez le support Ken Messenger.';
+      }
+    }
     final message = error.toString().toLowerCase();
+    // Rezo an premye: yon erè rezo ka gen mo "password" ladan l
+    // san se pa modpas la ki pwoblèm lan.
+    if (message.contains('failed host lookup') ||
+        message.contains('socketexception') ||
+        message.contains('socket') ||
+        message.contains('network') ||
+        message.contains('connection closed') ||
+        message.contains('connection refused') ||
+        message.contains('connection reset') ||
+        message.contains('clientexception') ||
+        message.contains('handshake') ||
+        message.contains('timed out') ||
+        message.contains('timeout')) {
+      return 'Pas de connexion internet. Réessayez.';
+    }
     if (message.contains('invalid login credentials')) {
       return 'Numéro ou mot de passe incorrect.';
     }
@@ -440,11 +805,13 @@ class AuthService {
         message.contains('already exists')) {
       return 'Ce numéro a déjà un compte. Connectez-vous.';
     }
-    if (message.contains('password')) {
+    if (message.contains('weak password') ||
+        message.contains('password should be') ||
+        message.contains('password is too short')) {
       return 'Mot de passe trop court (6 caractères minimum).';
     }
-    if (message.contains('socket') || message.contains('network')) {
-      return 'Pas de connexion internet. Réessayez.';
+    if (message.contains('rate limit') || message.contains('too many')) {
+      return 'Trop de tentatives. Attendez un moment et réessayez.';
     }
     return 'Une erreur est survenue. Réessayez.';
   }

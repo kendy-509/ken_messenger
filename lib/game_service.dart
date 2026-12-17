@@ -55,6 +55,8 @@ class GameSession {
     required this.scoreX,
     required this.scoreO,
     required this.draws,
+    this.createdAt,
+    this.updatedAt,
   });
 
   final String id;
@@ -82,6 +84,20 @@ class GameSession {
   final int scoreX;
   final int scoreO;
   final int draws;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  /// Envitasyon ki pase 24 èdtan: li ekspire, hub la pa bloke sou li.
+  bool get isStaleInvite =>
+      isInvited &&
+      createdAt != null &&
+      DateTime.now().difference(createdAt!) > const Duration(hours: 24);
+
+  /// Sesyon aktif ki abandone depi plis pase 24 èdtan san mouvman.
+  bool get isStaleActive =>
+      isActive &&
+      updatedAt != null &&
+      DateTime.now().difference(updatedAt!) > const Duration(hours: 24);
 
   bool get isInvited => status == 'invited';
   bool get isActive => status == 'active';
@@ -103,7 +119,7 @@ class GameSession {
       xPlayerId: (row['x_player_id'] ?? '').toString(),
       oPlayerId: (row['o_player_id'] ?? '').toString(),
       turnId: row['turn_id']?.toString(),
-      board: (row['board'] ?? '.........').toString(),
+      board: _sanitizeBoard((row['board'] ?? '.........').toString()),
       winnerId: row['winner_id']?.toString(),
       winningLine: rawLine is List
           ? rawLine.map((e) => (e as num).toInt()).toList()
@@ -113,7 +129,19 @@ class GameSession {
       scoreX: (row['score_x'] as num?)?.toInt() ?? 0,
       scoreO: (row['score_o'] as num?)?.toInt() ?? 0,
       draws: (row['draws'] as num?)?.toInt() ?? 0,
+      createdAt: row['created_at'] == null
+          ? null
+          : DateTime.tryParse(row['created_at'].toString())?.toLocal(),
+      updatedAt: row['updated_at'] == null
+          ? null
+          : DateTime.tryParse(row['updated_at'].toString())?.toLocal(),
     );
+  }
+
+  /// Tablo a toujou 9 kaz X/O/. : done kase pa krache paj la.
+  static String _sanitizeBoard(String raw) {
+    if (raw.length != 9) return '.........';
+    return raw.split('').map((c) => 'XO.'.contains(c) ? c : '.').join();
   }
 }
 
@@ -130,7 +158,8 @@ class GameService {
         .select()
         .eq('conversation_id', conversationId)
         .order('created_at', ascending: false)
-        .limit(1);
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) return null;
     return GameSession.fromRow(Map<String, dynamic>.from(rows.first));
   }
@@ -153,6 +182,21 @@ class GameService {
     _feeds[session.conversationId]?.emit(session);
   }
 
+  /// Dekoneksyon: tout feed yo fèmen, okenn done ansyen kont rete.
+  static void clearAllFeeds() {
+    for (final feed in _feeds.values.toList()) {
+      feed.dispose();
+    }
+    _feeds.clear();
+  }
+
+  static void _releaseFeed(String conversationId, _SessionFeed feed) {
+    if (identical(_feeds[conversationId], feed)) {
+      _feeds.remove(conversationId);
+    }
+    feed.dispose();
+  }
+
   /// Resinkronizasyon silansye: yon sèl SELECT, san rafrechi,
   /// lè paj jwèt la louvri oswa app la retounen devan. Si yon
   /// evènman realtime te pèdi (rezo koupe, app an aryèplan),
@@ -163,7 +207,9 @@ class GameService {
   }
 
   Future<GameSession> _rpc(String name, Map<String, dynamic> params) async {
-    final result = await _client.rpc(name, params: params);
+    final result = await _client
+        .rpc(name, params: params)
+        .timeout(const Duration(seconds: 15));
     final session =
         GameSession.fromRow(Map<String, dynamic>.from(result as Map));
     // Echo lokal imedyat: ekran moun ki aji a mete ajou touswit ak
@@ -218,13 +264,35 @@ class _SessionFeed {
   String? _signature;
   bool _started = false;
   bool _hasValue = false;
+  int _listeners = 0;
+  RealtimeChannel? _channel;
+  bool _disposed = false;
 
   Stream<GameSession?> get stream => Stream.multi((multi) {
+        _listeners++;
         _start();
         if (_hasValue) multi.add(_current);
         final sub = _controller.stream.listen(multi.add);
-        multi.onCancel = () => sub.cancel();
+        multi.onCancel = () async {
+          await sub.cancel();
+          _listeners--;
+          // Dènye paj la fèmen: kanal la fèmen, feed la disparèt.
+          if (_listeners <= 0 && !_disposed) {
+            GameService._releaseFeed(conversationId, this);
+          }
+        };
       });
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    final channel = _channel;
+    _channel = null;
+    if (channel != null) {
+      unawaited(_client.removeChannel(channel));
+    }
+    unawaited(_controller.close());
+  }
 
   static String _sig(GameSession? s) => s == null
       ? 'null'
@@ -242,18 +310,27 @@ class _SessionFeed {
   }
 
   bool _refetching = false;
+  bool _refetchAgain = false;
 
   Future<void> refetch() async {
-    if (_refetching) return;
+    if (_disposed) return;
+    if (_refetching) {
+      _refetchAgain = true;
+      return;
+    }
     _refetching = true;
     final before = _current;
     try {
       final session = await _loadLatest(conversationId);
       // Pa kouvri yon eta ki pi resan ki rive pandan SELECT la.
-      if (identical(_current, before)) emit(session);
+      if (!_disposed && identical(_current, before)) emit(session);
     } catch (_) {
     } finally {
       _refetching = false;
+      if (_refetchAgain && !_disposed) {
+        _refetchAgain = false;
+        unawaited(refetch());
+      }
     }
   }
 
@@ -261,7 +338,7 @@ class _SessionFeed {
     if (_started) return;
     _started = true;
     unawaited(refetch());
-    _client
+    _channel = _client
         .channel('ken-game-$conversationId')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,

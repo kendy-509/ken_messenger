@@ -1,3 +1,5 @@
+import 'config.dart';
+
 /// Utilitaires purs pour l'affichage WhatsApp des contacts :
 /// - Un contact enregistré s'affiche avec le nom choisi par l'utilisateur.
 /// - Un contact NON enregistré s'affiche toujours avec son NUMÉRO, jamais
@@ -26,6 +28,8 @@ Map<String, String> indexContactNamesByPhone(
     final name = (c['contact_name']?.toString() ?? '').trim();
     if (phone.isNotEmpty && name.isNotEmpty) {
       map[phone] = name;
+      final normalized = KmConfig.normalizePhone(phone);
+      if (normalized.isNotEmpty) map[normalized] = name;
     }
   }
   return map;

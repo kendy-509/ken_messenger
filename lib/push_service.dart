@@ -21,8 +21,7 @@ Future<void> kenMessengerBackgroundHandler(RemoteMessage message) async {
   try {
     if (Firebase.apps.isEmpty) await Firebase.initializeApp();
   } catch (_) {}
-  final data =
-      message.data.map((k, v) => MapEntry(k, v?.toString() ?? ''));
+  final data = message.data.map((k, v) => MapEntry(k, v?.toString() ?? ''));
   if (data['type'] != 'call') return;
   try {
     await PushService.showIncomingCallNotification(data);
@@ -40,13 +39,33 @@ class PushService {
   static const String ringtoneUri = 'content://settings/system/ringtone';
   static const int incomingCallNotificationId = 9001;
 
-  /// Diskisyon ki louvri kounya a: pa montre notifikasyon pou li menm.
-  static String? activeConversationId;
+  /// Pil diskisyon ki louvri yo: pa montre notifikasyon pou sa ki
+  /// anlè a. Louvri A, apre B anlè l, retounen nan A: A rete aktif.
+  static final List<String> _activeStack = [];
+
+  static String? get activeConversationId =>
+      _activeStack.isEmpty ? null : _activeStack.last;
+
+  static void pushActiveConversation(String? conversationId) {
+    if (conversationId == null || conversationId.isEmpty) return;
+    _activeStack.remove(conversationId);
+    _activeStack.add(conversationId);
+  }
+
+  static void removeActiveConversation(String? conversationId) {
+    if (conversationId == null) return;
+    _activeStack.remove(conversationId);
+  }
 
   final FlutterLocalNotificationsPlugin _local =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  bool _listenersAttached = false;
+  bool _initializing = false;
   String? _token;
+  String? _savedTokenKey;
+  String? _lastTapKey;
+  DateTime? _lastTapAt;
 
   void Function(Map<String, String> data)? _onOpenChat;
   void Function(Map<String, String> data)? _onOpenCall;
@@ -61,13 +80,15 @@ class PushService {
   }) async {
     _onOpenChat = onOpenChat;
     _onOpenCall = onOpenCall;
-    if (_initialized) {
+    if (_initialized || _initializing) {
       await _registerToken();
       return;
     }
+    _initializing = true;
     try {
       if (Firebase.apps.isEmpty) await Firebase.initializeApp();
     } catch (_) {
+      _initializing = false;
       return;
     }
     try {
@@ -80,21 +101,30 @@ class PushService {
         badge: false,
         sound: false,
       );
-      FirebaseMessaging.onMessage.listen(_onForegroundMessage);
-      FirebaseMessaging.onMessageOpenedApp.listen(
-        (message) => _handleTap(_stringData(message.data)),
-      );
+      // Listeners yo ajoute yon sèl fwa, menm si yon etap apre yo
+      // echwe epi init() rele ankò: pa gen notifikasyon doub.
+      if (!_listenersAttached) {
+        _listenersAttached = true;
+        FirebaseMessaging.onMessage.listen(_onForegroundMessage);
+        FirebaseMessaging.onMessageOpenedApp.listen(
+          (message) => _handleTap(_stringData(message.data)),
+        );
+        messaging.onTokenRefresh.listen((token) => _saveToken(token));
+      }
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
         // Tann premye ekran an monte anvan navigasyon an.
-        Timer(const Duration(milliseconds: 600),
-            () => _handleTap(_stringData(initial.data)));
+        Timer(
+          const Duration(milliseconds: 600),
+          () => _handleTap(_stringData(initial.data)),
+        );
       }
-      messaging.onTokenRefresh.listen((token) => _saveToken(token));
       _initialized = true;
       await _registerToken();
     } catch (_) {
       // FCM pa dwe janm bloke app la.
+    } finally {
+      _initializing = false;
     }
   }
 
@@ -107,14 +137,14 @@ class PushService {
         if (payload == null || payload.isEmpty) return;
         try {
           final decoded = jsonDecode(payload) as Map<String, dynamic>;
-          _handleTap(
-            decoded.map((k, v) => MapEntry(k, v?.toString() ?? '')),
-          );
+          _handleTap(decoded.map((k, v) => MapEntry(k, v?.toString() ?? '')));
         } catch (_) {}
       },
     );
-    final android = _local.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final android = _local
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     await android?.createNotificationChannel(
       const AndroidNotificationChannel(
         messagesChannelId,
@@ -151,8 +181,10 @@ class PushService {
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       ),
     );
-    final android = local.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final android = local
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     await android?.createNotificationChannel(
       const AndroidNotificationChannel(
         callsChannelId,
@@ -168,9 +200,7 @@ class PushService {
     await local.show(
       id: incomingCallNotificationId,
       title: (data['title'] ?? '').isEmpty ? 'Ken Messenger' : data['title'],
-      body: (data['body'] ?? '').isEmpty
-          ? 'Appel entrant'
-          : data['body'],
+      body: (data['body'] ?? '').isEmpty ? 'Appel entrant' : data['body'],
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           callsChannelId,
@@ -203,6 +233,17 @@ class PushService {
       data.map((k, v) => MapEntry(k, v?.toString() ?? ''));
 
   void _handleTap(Map<String, String> data) {
+    // Doub tap / onMessageOpenedApp + getInitialMessage: yon sèl paj.
+    final key =
+        '${data['type']}|${data['conversation_id']}|${data['call_id']}|${data['message_id']}';
+    final now = DateTime.now();
+    if (_lastTapKey == key &&
+        _lastTapAt != null &&
+        now.difference(_lastTapAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastTapKey = key;
+    _lastTapAt = now;
     if (data['type'] == 'call') {
       unawaited(cancelIncomingCallNotification());
       _onOpenCall?.call(data);
@@ -258,16 +299,45 @@ class PushService {
     _token = token;
     final user = _client.auth.currentUser;
     if (user == null) return;
+    // Token an monte sou sèvè a sèlman si l chanje (oswa kont lan
+    // chanje): demaraj la pa fè yon upsert initil chak fwa.
+    final key = '${user.id}:$token';
+    if (_savedTokenKey == key) return;
     try {
-      await _client.from('push_tokens').upsert(
-        {
-          'user_id': user.id,
-          'token': token,
-          'platform': defaultTargetPlatform.name,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        onConflict: 'user_id,token',
-      );
+      // Yon token = yon sèl kont: RPC sèvè a retire liy ansyen kont
+      // lan sou telefòn sa a epi anrejistre pa mwen an.
+      await _client
+          .rpc(
+            'claim_push_token',
+            params: {
+              'p_token': token,
+              'p_platform': defaultTargetPlatform.name,
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+      _savedTokenKey = key;
+      return;
+    } catch (_) {
+      // SQL poko kouri: ansyen chemen an kòm rezèv.
+    }
+    try {
+      await _client
+          .from('push_tokens')
+          .delete()
+          .eq('token', token)
+          .neq('user_id', user.id);
+    } catch (_) {}
+    try {
+      await _client
+          .from('push_tokens')
+          .upsert({
+            'user_id': user.id,
+            'token': token,
+            'platform': defaultTargetPlatform.name,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }, onConflict: 'user_id,token')
+          .timeout(const Duration(seconds: 15));
+      _savedTokenKey = key;
     } catch (_) {}
   }
 
@@ -275,14 +345,27 @@ class PushService {
   Future<void> unregister() async {
     final user = _client.auth.currentUser;
     final token = _token;
+    _savedTokenKey = null;
     if (user == null || token == null) return;
-    try {
-      await _client
-          .from('push_tokens')
-          .delete()
-          .eq('user_id', user.id)
-          .eq('token', token);
-    } catch (_) {}
+    // Verifye efasman an, re-eseye yon fwa. Si l echwe kanmenm
+    // (san net), claim_push_token pwochen kont lan retire liy lan.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final rows = await _client
+            .from('push_tokens')
+            .delete()
+            .eq('user_id', user.id)
+            .eq('token', token)
+            .select()
+            .timeout(const Duration(seconds: 10));
+        if (rows.isNotEmpty) return;
+        // 0 liy: deja efase, oswa RLS refize an silans: re-eseye.
+        if (attempt == 1) return;
+      } catch (_) {
+        if (attempt == 1) return;
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+    }
   }
 
   /// Mande sèvè a voye push mesaj la bay lòt moun lan (Edge Function).
@@ -301,13 +384,20 @@ class PushService {
   }
 
   static Future<void> _invoke(Map<String, String> body) async {
-    try {
-      await Supabase.instance.client.functions.invoke(
-        'send-push',
-        body: body,
-      );
-    } catch (_) {
-      // Push la pa dwe janm kraze voye mesaj/apèl la.
+    // Mesaj/jwèt: yon re-esè apre 2 segond si Edge Function la
+    // echwe. Apèl: yon sèl esè (lojik apèl la jele, pa touche).
+    final attempts = body['type'] == 'call' ? 1 : 2;
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      try {
+        await Supabase.instance.client.functions
+            .invoke('send-push', body: body)
+            .timeout(const Duration(seconds: 10));
+        return;
+      } catch (_) {
+        if (attempt + 1 < attempts) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+        }
+      }
     }
   }
 }

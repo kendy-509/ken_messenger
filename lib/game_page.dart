@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
+import 'cached_image.dart';
 import 'balon_page.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
+import 'nav.dart';
 
 /// Jwèt nan diskisyon an: kategori Amis / Couple, Tic-Tac-Toe an
 /// tan reyèl ant 2 moun diskisyon an. Envitasyon foto + non +
@@ -45,6 +47,7 @@ class _GamePageState extends State<GamePage>
   int _category = 0; // 0 Amis, 1 Couple
   bool _forceHub = false;
   String? _liveSessionId;
+  String? _expiredSessionId;
 
   String get _myId => GameService.instance.myId ?? '';
   String Function(String) get t => AppSettings.instance.t;
@@ -98,12 +101,28 @@ class _GamePageState extends State<GamePage>
       builder: (context, snap) {
         final session = snap.data;
         final Widget body;
-        if (session != null && session.isLive) {
-          if (_liveSessionId != session.id) {
-            _liveSessionId = session.id;
+        // Envitasyon/sesyon ekspire (24 èdtan): hub la libere, epi
+        // nou fèmen ansyen sesyon an sou sèvè a yon sèl fwa.
+        if (session != null &&
+            (session.isStaleInvite || session.isStaleActive) &&
+            _expiredSessionId != session.id) {
+          _expiredSessionId = session.id;
+          unawaited(
+            GameService.instance.leave(session.id).catchError((_) => session),
+          );
+        }
+        final liveSession = session != null &&
+                session.isLive &&
+                !session.isStaleInvite &&
+                !session.isStaleActive
+            ? session
+            : null;
+        if (liveSession != null) {
+          if (_liveSessionId != liveSession.id) {
+            _liveSessionId = liveSession.id;
             _forceHub = false;
           }
-          body = _buildSession(session);
+          body = _buildSession(liveSession);
         } else {
           // Apre jwèt la fini: peze ikon jwèt la montre ekran
           // prensipal Jeux la, pa antre dirèk nan ansyen pati a.
@@ -125,7 +144,7 @@ class _GamePageState extends State<GamePage>
             scrolledUnderElevation: 0,
             foregroundColor: _fg,
             leading: IconButton(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () => safePop(context),
               icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 22),
             ),
             title: Text(t('games'),
@@ -134,14 +153,14 @@ class _GamePageState extends State<GamePage>
             actions: [
               // Bouton Kite anlè bò Jeux la, toujou aksesib
               // pandan pati a ap jwe, san defile anba.
-              if (session != null && session.isLive)
+              if (liveSession != null)
                 Padding(
                   padding: const EdgeInsets.only(right: 14),
                   child: TextButton.icon(
                     onPressed: _busy
                         ? null
-                        : () => _run(
-                            () => GameService.instance.leave(session.id)),
+                        : () => _run(() =>
+                            GameService.instance.leave(liveSession.id)),
                     icon: const Icon(Icons.flag_rounded, size: 18),
                     label: Text(t('gameLeave'),
                         style: const TextStyle(
@@ -342,6 +361,7 @@ class _GamePageState extends State<GamePage>
         if (s.isBalon &&
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           BalonTable(
+            key: ValueKey('balon-${s.id}'),
             session: s,
             myId: _myId,
             otherId: widget.otherId,
@@ -353,6 +373,7 @@ class _GamePageState extends State<GamePage>
         else if (s.isKat &&
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           KatTable(
+            key: ValueKey('kat-${s.id}'),
             dark: widget.dark,
             session: s,
             myId: _myId,
@@ -382,9 +403,8 @@ class _GamePageState extends State<GamePage>
     return CircleAvatar(
       radius: size / 2,
       backgroundColor: _blue.withValues(alpha: 0.15),
-      backgroundImage: has ? NetworkImage(url) : null,
       child: has
-          ? null
+          ? ClipOval(child: CachedNetImage(url: url, width: size, height: size, cacheWidth: (size * 3).round()))
           : Text(
               name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
               style: TextStyle(

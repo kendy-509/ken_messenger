@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'chat_service.dart' show isUuid;
+import 'offline_cache.dart';
+import 'shared_stream.dart';
+
 /// Admin Ken Messenger: wòl la sou sèvè a sèlman (tab admin_users,
 /// okenn policy ekriti pou kliyan an: sèl dashboard/SQL ka mete admin).
 /// Sèl Kendy admin. Tout bagay an tan reyèl, okenn demo, okenn local:
@@ -25,13 +29,21 @@ class Announcement {
   final String body;
   final DateTime createdAt;
 
+  Map<String, dynamic> toRow() => {
+    'id': id,
+    'author_id': authorId,
+    'title': title,
+    'body': body,
+    'created_at': createdAt.toUtc().toIso8601String(),
+  };
+
   factory Announcement.fromRow(Map<String, dynamic> row) => Announcement(
-        id: row['id'].toString(),
-        authorId: (row['author_id'] ?? '').toString(),
-        title: (row['title'] ?? '').toString(),
-        body: (row['body'] ?? '').toString(),
-        createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
-      );
+    id: row['id'].toString(),
+    authorId: (row['author_id'] ?? '').toString(),
+    title: (row['title'] ?? '').toString(),
+    body: (row['body'] ?? '').toString(),
+    createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
+  );
 }
 
 class UserReport {
@@ -157,20 +169,63 @@ class AdminService {
   Future<Set<String>> loadAdminIds() {
     if (_adminIdsLoaded) return Future.value(adminIdsNotifier.value);
     return _adminIdsFuture ??= () async {
+      // Kach senkronize a anvan: admin lan rekonèt tèt li menm san
+      // net (Support la louvri panel la, pa chan an ak tèt li).
+      // Sèvè a rete verite a: RLS la pwoteje tout aksyon admin yo.
       try {
-        final rows = await _client.from('admin_users').select('user_id');
+        final cached = await OfflineCache.instance.load('admin-ids');
+        final ids = cached?['ids'];
+        if (ids is List && adminIdsNotifier.value.isEmpty) {
+          adminIdsNotifier.value = ids.map((e) => e.toString()).toSet();
+        }
+      } catch (_) {}
+      try {
+        final rows = await _client
+            .from('admin_users')
+            .select('user_id')
+            .timeout(const Duration(seconds: 15));
         final ids = rows.map((r) => r['user_id'].toString()).toSet();
         adminIdsNotifier.value = ids;
         _adminIdsLoaded = true;
+        unawaited(
+          OfflineCache.instance.save('admin-ids', {
+            'owner': 'admin-ids',
+            'ids': ids.toList(),
+          }),
+        );
         _listenAdminChanges();
         return ids;
       } catch (_) {
-        // San net oswa SQL poko kouri: pa gen badj, app la kontinye.
+        // San net: kach la rete, app la kontinye.
         return adminIdsNotifier.value;
       } finally {
         _adminIdsFuture = null;
       }
     }();
+  }
+
+  /// Èske kont mwen an bloke sou sèvè a? (ekran kont bloke a)
+  Future<bool> amIBanned() async {
+    final uid = myId;
+    if (uid == null) return false;
+    try {
+      final result = await _client
+          .rpc('am_i_banned')
+          .timeout(const Duration(seconds: 10));
+      return result == true;
+    } catch (_) {
+      try {
+        final rows = await _client
+            .from('user_bans')
+            .select('user_id')
+            .eq('user_id', uid)
+            .limit(1)
+            .timeout(const Duration(seconds: 10));
+        return rows.isNotEmpty;
+      } catch (_) {
+        return false;
+      }
+    }
   }
 
   void _listenAdminChanges() {
@@ -199,7 +254,8 @@ class AdminService {
         .from('profiles')
         .select('id, display_name, phone, photo_url')
         .inFilter('id', ids.toList())
-        .limit(1);
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) return null;
     return Map<String, dynamic>.from(rows.first);
   }
@@ -214,7 +270,8 @@ class AdminService {
           .from('conversations')
           .select('kind')
           .eq('id', conversationId)
-          .limit(1);
+          .limit(1)
+          .timeout(const Duration(seconds: 10));
       if (rows.isEmpty) return null;
       return rows.first['kind']?.toString();
     } catch (_) {
@@ -223,8 +280,14 @@ class AdminService {
   }
 
   Future<String> supportConversationId() async {
-    final result = await _client.rpc('get_or_create_support_conversation');
-    return result.toString();
+    final result = await _client
+        .rpc('get_or_create_support_conversation')
+        .timeout(const Duration(seconds: 15));
+    final id = result?.toString();
+    if (!isUuid(id)) {
+      throw StateError('Discussion support introuvable. Réessayez.');
+    }
+    return id!;
   }
 
   // ------------------------------------------------------------------------
@@ -233,7 +296,17 @@ class AdminService {
   String? _unreadOwnerId;
   int? _cachedSupportUnread;
 
+  SharedStream<int>? _supportUnreadShared;
+
   Stream<int> supportUnreadStream() {
+    if (myId == null) return Stream.value(0);
+    return (_supportUnreadShared ??= SharedStream<int>(
+      _supportUnreadSource,
+      onTeardown: () => _supportUnreadShared = null,
+    )).stream;
+  }
+
+  Stream<int> _supportUnreadSource() {
     final uid = myId;
     if (uid == null) return Stream.value(0);
     if (_unreadOwnerId != uid) {
@@ -251,17 +324,20 @@ class AdminService {
             .from('conversations')
             .select('id')
             .eq('kind', 'support')
-            .or('user_low.eq.$uid,user_high.eq.$uid');
+            .or('user_low.eq.$uid,user_high.eq.$uid')
+            .timeout(const Duration(seconds: 15));
         final ids = convs.map((c) => c['id'].toString()).toList();
         var count = 0;
         if (ids.isNotEmpty) {
-          final rows = await _client
+          final response = await _client
               .from('messages')
               .select('id')
               .inFilter('conversation_id', ids)
               .neq('sender_id', uid)
-              .isFilter('read_at', null);
-          count = rows.length;
+              .isFilter('read_at', null)
+              .count(CountOption.exact)
+              .timeout(const Duration(seconds: 15));
+          count = response.count;
         }
         _cachedSupportUnread = count;
         if (!closed) controller.add(count);
@@ -288,20 +364,24 @@ class AdminService {
         unawaited(refresh());
         channel = _client
             .channel(
-                'ken-support-unread-$uid-${DateTime.now().microsecondsSinceEpoch}')
+              'ken-support-unread-$uid-${DateTime.now().microsecondsSinceEpoch}',
+            )
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',
               table: 'messages',
-              callback: (_) => schedule(),
+              callback: (payload) {
+                final sender = payload.newRecord['sender_id']?.toString();
+                if (sender == uid &&
+                    payload.eventType == PostgresChangeEvent.insert) {
+                  return;
+                }
+                schedule();
+              },
             )
-            .onPostgresChanges(
-              event: PostgresChangeEvent.all,
-              schema: 'public',
-              table: 'conversations',
-              callback: (_) => schedule(),
-            )
-            .subscribe();
+            .subscribe((status, _) {
+              if (status == RealtimeSubscribeStatus.subscribed) schedule();
+            });
       },
       onCancel: () {
         closed = true;
@@ -317,28 +397,86 @@ class AdminService {
   // Anons ofisyèl: sèl admin pibliye/siprime, tout moun li.
   // Siprime = efase sou sèvè a pou tout moun, enstantane.
   // ------------------------------------------------------------------------
+  SharedStream<List<Announcement>>? _announcementsShared;
+  List<Announcement>? _cachedAnnouncements;
+  String? _announcementsSignature;
+
+  /// Yon sèl abònman anons pataje + kach pèsistan: banyè a
+  /// parèt enstantane apre relouvri, san pouse lis la desann.
   Stream<List<Announcement>> announcementsStream() {
-    if (myId == null) return Stream.value(const []);
-    return _client
+    final uid = myId;
+    if (uid == null) return Stream.value(const []);
+    return (_announcementsShared ??= SharedStream<List<Announcement>>(
+      () => _announcementsSource(uid),
+      onTeardown: () => _announcementsShared = null,
+    )).stream;
+  }
+
+  Stream<List<Announcement>> _announcementsSource(String uid) async* {
+    if (_cachedAnnouncements != null) {
+      yield _cachedAnnouncements!;
+    } else {
+      try {
+        final data = await OfflineCache.instance.load(uid);
+        final rows = data?['announcements'];
+        if (rows is List && rows.isNotEmpty) {
+          _cachedAnnouncements = [
+            for (final r in rows)
+              if (r is Map) Announcement.fromRow(Map<String, dynamic>.from(r)),
+          ];
+          yield _cachedAnnouncements!;
+        }
+      } catch (_) {}
+    }
+    yield* _client
         .from('announcements')
         .stream(primaryKey: ['id'])
         .order('created_at', ascending: false)
-        .map((rows) => rows
-            .map((r) => Announcement.fromRow(Map<String, dynamic>.from(r)))
-            .toList());
+        .limit(100)
+        .map((rows) {
+          final list = rows
+              .take(100)
+              .map((r) => Announcement.fromRow(Map<String, dynamic>.from(r)))
+              .toList();
+          _cachedAnnouncements = list;
+          final signature = list.map((a) => a.id).join(',');
+          if (signature != _announcementsSignature) {
+            _announcementsSignature = signature;
+            unawaited(
+              OfflineCache.instance.saveMerged(uid, {
+                'announcements': [for (final a in list) a.toRow()],
+              }),
+            );
+          }
+          return list;
+        });
   }
 
+  SharedStream<AnnouncementBannerData>? _bannerShared;
+
   Stream<AnnouncementBannerData> announcementBannerStream() {
+    if (myId == null) {
+      return Stream.value((latest: null, unread: 0));
+    }
+    return (_bannerShared ??= SharedStream<AnnouncementBannerData>(
+      _announcementBannerSource,
+      onTeardown: () => _bannerShared = null,
+    )).stream;
+  }
+
+  Stream<AnnouncementBannerData> _announcementBannerSource() {
     final uid = myId;
     late StreamController<AnnouncementBannerData> controller;
     StreamSubscription<List<Announcement>>? sub;
     RealtimeChannel? channel;
     var announcements = const <Announcement>[];
     var readIds = const <String>{};
+    var readsLoaded = false;
     var closed = false;
 
     void emit() {
-      if (closed) return;
+      // Pa janm emèt anvan readIds yo chaje: badj la pa flache fo.
+      if (closed || !readsLoaded) return;
       final unread = announcements.where((a) => !readIds.contains(a.id)).length;
       controller.add((
         latest: announcements.isEmpty ? null : announcements.first,
@@ -346,43 +484,103 @@ class AdminService {
       ));
     }
 
+    Timer? readsDebounce;
     Future<void> refreshReads() async {
-      if (uid == null) return;
+      if (uid == null) {
+        readsLoaded = true;
+        emit();
+        return;
+      }
       try {
         final rows = await _client
             .from('announcement_reads')
             .select('announcement_id')
-            .eq('user_id', uid);
+            .eq('user_id', uid)
+            .timeout(const Duration(seconds: 15));
         readIds = rows.map((r) => r['announcement_id'].toString()).toSet();
-        emit();
-      } catch (_) {}
+        unawaited(
+          OfflineCache.instance.saveMerged(uid, {
+            'announcement_reads': readIds.toList(),
+          }),
+        );
+      } catch (_) {
+        // San net: badj la rete 0 olye fo chif; pwochen evènman an
+        // re-eseye chaje readIds yo. Si kach la te bay readIds deja,
+        // nou kenbe yo (kopi senkronize a) olye nou efase yo.
+        if (readsLoaded) return;
+        if (readIds.isEmpty) {
+          readIds = announcements.map((a) => a.id).toSet();
+        }
+      }
+      readsLoaded = true;
+      emit();
+    }
+
+    void scheduleReads() {
+      readsDebounce?.cancel();
+      readsDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!closed) unawaited(refreshReads());
+      });
     }
 
     controller = StreamController<AnnouncementBannerData>(
       onListen: () {
-        sub = announcementsStream().listen(
-          (list) {
-            announcements = list;
-            emit();
-          },
-          onError: (_) {},
-        );
+        sub = announcementsStream().listen((list) {
+          announcements = list;
+          emit();
+        }, onError: (_) {});
+        // Kach reads la anvan, apre senkronizasyon sèvè a.
+        if (uid != null) {
+          unawaited(
+            OfflineCache.instance.load(uid).then((data) {
+              final rows = data?['announcement_reads'];
+              if (!closed && rows is List && readIds.isEmpty) {
+                readIds = rows.map((e) => e.toString()).toSet();
+                emit();
+              }
+            }),
+          );
+        }
         unawaited(refreshReads());
         if (uid != null) {
           channel = _client
               .channel(
-                  'ken-announcement-reads-$uid-${DateTime.now().microsecondsSinceEpoch}')
+                'ken-announcement-reads-$uid-${DateTime.now().microsecondsSinceEpoch}',
+              )
               .onPostgresChanges(
                 event: PostgresChangeEvent.all,
                 schema: 'public',
                 table: 'announcement_reads',
-                callback: (_) => unawaited(refreshReads()),
+                filter: PostgresChangeFilter(
+                  type: PostgresChangeFilterType.eq,
+                  column: 'user_id',
+                  value: uid,
+                ),
+                callback: (payload) {
+                  // Payload dirèk: ajoute id a lokalman, zewo requête.
+                  final row = payload.newRecord;
+                  final annId = row['announcement_id']?.toString();
+                  if (payload.eventType == PostgresChangeEvent.insert &&
+                      annId != null) {
+                    if (!readIds.contains(annId)) {
+                      readIds = {...readIds, annId};
+                      emit();
+                    }
+                    return;
+                  }
+                  scheduleReads();
+                },
               )
-              .subscribe();
+              .subscribe((status, _) {
+                if (status == RealtimeSubscribeStatus.subscribed) {
+                  scheduleReads();
+                }
+              });
         }
       },
       onCancel: () {
         closed = true;
+        readsDebounce?.cancel();
         unawaited(sub?.cancel() ?? Future<void>.value());
         final ch = channel;
         if (ch != null) unawaited(_client.removeChannel(ch));
@@ -391,32 +589,56 @@ class AdminService {
     return controller.stream;
   }
 
+  bool _publishing = false;
+
   Future<void> publishAnnouncement({
     required String title,
     required String body,
   }) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    await _client.from('announcements').insert({
-      'author_id': uid,
-      'title': title.trim(),
-      'body': body.trim(),
-    });
+    if (title.trim().isEmpty || body.trim().isEmpty) {
+      throw const AuthException('Titre et texte requis.');
+    }
+    if (_publishing) return;
+    _publishing = true;
+    try {
+      final rows = await _client
+          .from('announcements')
+          .insert({
+            'author_id': uid,
+            'title': title.trim(),
+            'body': body.trim(),
+          })
+          .select()
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) throw StateError('Publication refusée.');
+    } finally {
+      _publishing = false;
+    }
   }
 
   Future<void> deleteAnnouncement(String id) async {
-    await _client.from('announcements').delete().eq('id', id);
+    final rows = await _client
+        .from('announcements')
+        .delete()
+        .eq('id', id)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError('Suppression refusée par le serveur.');
+    }
   }
 
   Future<void> markAnnouncementsRead(List<Announcement> list) async {
     final uid = myId;
     if (uid == null || list.isEmpty) return;
-    await _client.from('announcement_reads').upsert(
-      [
-        for (final a in list) {'user_id': uid, 'announcement_id': a.id},
-      ],
-      onConflict: 'user_id,announcement_id',
-    );
+    await _client
+        .from('announcement_reads')
+        .upsert([
+          for (final a in list) {'user_id': uid, 'announcement_id': a.id},
+        ], onConflict: 'user_id,announcement_id')
+        .timeout(const Duration(seconds: 15));
   }
 
   // ------------------------------------------------------------------------
@@ -429,11 +651,27 @@ class AdminService {
   }) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    await _client.from('user_reports').insert({
-      'reporter_id': uid,
-      'reported_id': reportedId,
-      'reason': reason.trim(),
-    });
+    // Yon sèl rapò ouvè pa (reporter, reported): spam lan bloke
+    // isit la epi ak endèks inik sèvè a.
+    final existing = await _client
+        .from('user_reports')
+        .select('id')
+        .eq('reporter_id', uid)
+        .eq('reported_id', reportedId)
+        .eq('status', 'open')
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
+    if (existing.isNotEmpty) return;
+    final rows = await _client
+        .from('user_reports')
+        .insert({
+          'reporter_id': uid,
+          'reported_id': reportedId,
+          'reason': reason.trim(),
+        })
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Signalement refusé.');
   }
 
   Stream<List<UserReport>> reportsStream() {
@@ -442,9 +680,11 @@ class AdminService {
         .from('user_reports')
         .stream(primaryKey: ['id'])
         .order('created_at', ascending: false)
+        .limit(200)
         .asyncMap((rows) async {
-          final reports =
-              rows.map((r) => Map<String, dynamic>.from(r)).toList();
+          final reports = rows
+              .map((r) => Map<String, dynamic>.from(r))
+              .toList();
           if (reports.isEmpty) return const <UserReport>[];
           final ids = <String>{
             for (final r in reports) r['reporter_id'].toString(),
@@ -455,7 +695,8 @@ class AdminService {
             final profiles = await _client
                 .from('profiles')
                 .select('id, display_name, phone, photo_url')
-                .inFilter('id', ids);
+                .inFilter('id', ids)
+                .timeout(const Duration(seconds: 15));
             profilesById = {
               for (final p in profiles)
                 p['id'].toString(): Map<String, dynamic>.from(p),
@@ -470,35 +711,43 @@ class AdminService {
                 reason: (r['reason'] ?? '').toString(),
                 status: (r['status'] ?? 'open').toString(),
                 createdAt: DateTime.parse(r['created_at'].toString()).toLocal(),
-                reporterName: (profilesById[r['reporter_id'].toString()]
-                            ?['display_name'] ??
-                        '')
-                    .toString(),
+                reporterName:
+                    (profilesById[r['reporter_id']
+                                .toString()]?['display_name'] ??
+                            '')
+                        .toString(),
                 reporterPhone:
                     (profilesById[r['reporter_id'].toString()]?['phone'] ?? '')
                         .toString(),
-                reporterPhotoUrl: profilesById[r['reporter_id'].toString()]
-                        ?['photo_url']
-                    ?.toString(),
-                reportedName: (profilesById[r['reported_id'].toString()]
-                            ?['display_name'] ??
-                        '')
-                    .toString(),
+                reporterPhotoUrl:
+                    profilesById[r['reporter_id'].toString()]?['photo_url']
+                        ?.toString(),
+                reportedName:
+                    (profilesById[r['reported_id']
+                                .toString()]?['display_name'] ??
+                            '')
+                        .toString(),
                 reportedPhone:
                     (profilesById[r['reported_id'].toString()]?['phone'] ?? '')
                         .toString(),
-                reportedPhotoUrl: profilesById[r['reported_id'].toString()]
-                        ?['photo_url']
-                    ?.toString(),
+                reportedPhotoUrl:
+                    profilesById[r['reported_id'].toString()]?['photo_url']
+                        ?.toString(),
               ),
           ];
         });
   }
 
   Future<void> resolveReport(String id) async {
-    await _client
+    final rows = await _client
         .from('user_reports')
-        .update({'status': 'resolved'}).eq('id', id);
+        .update({'status': 'resolved'})
+        .eq('id', id)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError('Mise à jour refusée par le serveur.');
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -507,18 +756,19 @@ class AdminService {
   // ------------------------------------------------------------------------
   List<AdminUserRow>? _cachedUsers;
 
-  Future<List<AdminUserRow>> users() async {
+  Future<List<AdminUserRow>> users({int limit = 500, int offset = 0}) async {
     final results = await Future.wait<List<dynamic>>([
       _client
           .from('profiles')
           .select('id, display_name, phone, photo_url, created_at')
           .order('created_at', ascending: false)
-          .limit(500),
-      _client.from('user_bans').select('user_id'),
-      _client.from('user_reports').select('reported_id'),
-    ]);
-    final bannedIds =
-        results[1].map((r) => (r as Map)['user_id'].toString()).toSet();
+          .range(offset, offset + limit - 1),
+      _client.from('user_bans').select('user_id').limit(1000),
+      _client.from('user_reports').select('reported_id').limit(1000),
+    ]).timeout(const Duration(seconds: 20));
+    final bannedIds = results[1]
+        .map((r) => (r as Map)['user_id'].toString())
+        .toSet();
     final reportCounts = <String, int>{};
     for (final r in results[2]) {
       final id = (r as Map)['reported_id'].toString();
@@ -551,11 +801,11 @@ class AdminService {
   /// Lis itilizatè yo an tan reyèl: nouvo kont, blokaj, rapò oswa
   /// chanjman wòl parèt pou kont yo, san rafrechi manyèl.
   Stream<List<AdminUserRow>> usersStream() => _liveStream(
-        channelName: 'ken-admin-users-list',
-        tables: const ['profiles', 'user_bans', 'user_reports', 'admin_users'],
-        fetch: users,
-        cached: () => _cachedUsers,
-      );
+    channelName: 'ken-admin-users-list',
+    tables: const ['profiles', 'user_bans', 'user_reports', 'admin_users'],
+    fetch: users,
+    cached: () => _cachedUsers,
+  );
 
   /// Bloke/debloke yon moun ki fè dezòd: RPC sèvè a verifye se admin
   /// vre, epi admin lan pa ka bloke tèt li ni yon lòt admin.
@@ -564,17 +814,19 @@ class AdminService {
     required bool banned,
     String reason = '',
   }) async {
-    await _client.rpc('admin_set_ban', params: {
-      'target_id': userId,
-      'banned': banned,
-      'ban_reason': reason,
-    });
+    await _client
+        .rpc(
+          'admin_set_ban',
+          params: {'target_id': userId, 'banned': banned, 'ban_reason': reason},
+        )
+        .timeout(const Duration(seconds: 15));
   }
 
   Future<AdminStats> stats() async {
-    final result = await _client.rpc('admin_stats');
-    final value =
-        AdminStats.fromJson(Map<String, dynamic>.from(result as Map));
+    final result = await _client
+        .rpc('admin_stats')
+        .timeout(const Duration(seconds: 15));
+    final value = AdminStats.fromJson(Map<String, dynamic>.from(result as Map));
     _cachedStats = value;
     return value;
   }
@@ -587,17 +839,17 @@ class AdminService {
   AdminStats? _cachedStats;
 
   Stream<AdminStats> statsStream() => _liveStream(
-        channelName: 'ken-admin-stats',
-        tables: const [
-          'profiles',
-          'user_reports',
-          'user_bans',
-          'announcements',
-          'conversations',
-        ],
-        fetch: stats,
-        cached: () => _cachedStats,
-      );
+    channelName: 'ken-admin-stats',
+    tables: const [
+      'profiles',
+      'user_reports',
+      'user_bans',
+      'announcements',
+      'conversations',
+    ],
+    fetch: stats,
+    cached: () => _cachedStats,
+  );
 
   /// Kouran an tan reyèl: nenpòt chanjman sou tab yo relanse kalkil
   /// sèvè a touswit (debounce 250 ms), san rafrechi manyèl.
@@ -637,7 +889,8 @@ class AdminService {
         unawaited(refresh());
         final uid = myId ?? 'admin';
         var ch = _client.channel(
-            '$channelName-$uid-${DateTime.now().microsecondsSinceEpoch}');
+          '$channelName-$uid-${DateTime.now().microsecondsSinceEpoch}',
+        );
         for (final table in tables) {
           ch = ch.onPostgresChanges(
             event: PostgresChangeEvent.all,

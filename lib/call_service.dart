@@ -10,6 +10,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_page.dart';
 import 'call_tone_player.dart';
+import 'nav.dart';
 import 'push_service.dart';
 
 /// Service temps réel des appels vocaux et vidéo Ken Messenger.
@@ -1470,11 +1471,10 @@ class CallService {
     final nav = navigatorKey.currentState;
     if (nav != null && route != null && route.isActive) {
       nav.removeRoute(route);
-      return;
     }
-    if (nav != null && nav.canPop()) {
-      nav.pop();
-    }
+    // Pa gen fallback pop: si wout apèl la pa aktif ankò, nou pa
+    // fèmen paj ki anlè a (li ka yon dialog, yon chat, oswa rasin
+    // lan) — se te yon kòz ekran nwa (rapò B9).
   }
 
   Future<Map<String, dynamic>> _loadMyProfile(User user) async {
@@ -1523,7 +1523,7 @@ class CallService {
 
     if (!context.mounted) return false;
     final t = AppSettings.instance.t;
-    await showDialog<void>(
+    await safeShowDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(t('permissionTitle')),
@@ -1532,13 +1532,13 @@ class CallService {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => safePop(ctx),
             child: Text(t('cancel')),
           ),
           if (permanentlyDenied)
             FilledButton(
               onPressed: () {
-                Navigator.of(ctx).pop();
+                if (!safePop(ctx)) return;
                 unawaited(openAppSettings());
               },
               child: Text(t('openSettings')),

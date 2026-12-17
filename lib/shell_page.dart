@@ -11,9 +11,12 @@ import 'call_service.dart';
 import 'chat_page.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
+import 'nav.dart';
 import 'profile_page.dart';
 import 'push_service.dart';
 import 'status_page.dart';
+import 'status_service.dart';
+import 'welcome_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
 /// « + New Chat » nan mitan, pwofil adwat) + paj pwofil la.
@@ -27,6 +30,15 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   int _tab = 0; // 0 = Akèy, 1 = Pwofil
+  bool _profileVisited = false;
+  bool _banned = false;
+
+  Future<void> _checkBanned() async {
+    final banned = await AdminService.instance.amIBanned();
+    if (mounted && banned && !_banned) {
+      setState(() => _banned = true);
+    }
+  }
 
   @override
   void initState() {
@@ -41,21 +53,52 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     AppSettings.instance.dark.value = s['dark'] == true;
     CallService.instance.startListening();
     ChatService.instance.startGlobal();
+    _checkBanned();
     PushService.instance.init(
       onOpenChat: (data) async {
-        final otherId = data['sender_id'] ?? '';
-        final phone = data['sender_phone'] ?? '';
-        if (otherId.isEmpty || phone.isEmpty || !mounted) return;
-        final photoUrl =
-            (data['sender_photo'] ?? '').isEmpty ? null : data['sender_photo'];
-        // Mesaj chan admin lan: louvri diskisyon paralèl la dirèkteman.
+        if (!mounted) return;
+        var otherId = data['sender_id'] ?? '';
+        var phone = data['sender_phone'] ?? '';
+        var photoUrl = (data['sender_photo'] ?? '').isEmpty
+            ? null
+            : data['sender_photo'];
         final convId = data['conversation_id'] ?? '';
-        if (convId.isNotEmpty &&
-            await AdminService.instance.conversationKind(convId) == 'support') {
+        // Kalite diskisyon an deside chan an: si l enkoni (san net),
+        // nou pa devine — mesaj support pa janm louvri kòm diskisyon
+        // nòmal, envitasyon jwèt pa mouri an silans.
+        String? kind;
+        if (convId.isNotEmpty) {
+          kind = await AdminService.instance.conversationKind(convId);
           if (!mounted) return;
+          if (kind == null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(AppSettings.instance.t('error'))),
+            );
+            return;
+          }
+        }
+        if (otherId.isEmpty || phone.isEmpty) {
+          // Chèche lòt moun lan sou sèvè a apati diskisyon an.
+          final other = convId.isEmpty
+              ? null
+              : await ChatService.instance.conversationOther(convId);
+          if (!mounted) return;
+          if (other == null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(AppSettings.instance.t('error'))),
+            );
+            return;
+          }
+          otherId = other['id']?.toString() ?? '';
+          phone = other['phone']?.toString() ?? '';
+          photoUrl ??= other['photo_url']?.toString();
+          if (otherId.isEmpty) return;
+        }
+        if (kind == 'support') {
           final profile = await AdminService.instance.adminProfile();
           if (!mounted) return;
-          Navigator.of(context).push(
+          safePush(
+            context,
             MaterialPageRoute<void>(
               builder: (_) => ChatPage(
                 dark: AppSettings.instance.dark.value,
@@ -94,6 +137,11 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       CallService.instance.onAppResumed();
       ChatService.instance.onAppResumed();
+      StatusService.instance.resync();
+      _checkBanned();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      ChatService.instance.persistNow();
     }
   }
 
@@ -113,24 +161,114 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
         valueListenable: AppSettings.instance.dark,
         builder: (context, dark, __) {
           final bg = dark ? const Color(0xFF0B0B0D) : Colors.white;
-          return Scaffold(
-            backgroundColor: bg,
-            // Tab bar la flote pou kont li sou kontni an, san fon anba l.
-            extendBody: true,
-            // Paj yo rete vivan: foto pwofil la pa rechaje, pa gen flache.
-            body: IndexedStack(
-              index: _tab,
-              children: [
-                _HomeTab(dark: dark),
-                ProfilePage(dark: dark),
-              ],
-            ),
-            bottomNavigationBar: _TabBar(
-              dark: dark,
-              tab: _tab,
-              onHome: () => setState(() => _tab = 0),
-              onProfile: () => setState(() => _tab = 1),
-              onNewChat: () => _showNewChatSheet(context, dark),
+          if (_banned) {
+            // Kont bloke sou sèvè a: ekran klè, sèlman dekonekte.
+            final t = AppSettings.instance.t;
+            final fg = dark ? Colors.white : const Color(0xFF111114);
+            final sub = dark
+                ? const Color(0xFF9A9AA2)
+                : const Color(0xFF8A8A93);
+            return RootPopScope(
+              child: Scaffold(
+                backgroundColor: bg,
+                body: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Icon(
+                          Icons.block_rounded,
+                          size: 64,
+                          color: Color(0xFFE5484D),
+                        ),
+                        const SizedBox(height: 20),
+                        Text(
+                          t('accountBanned'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          t('accountBannedText'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 15.5, color: sub),
+                        ),
+                        const SizedBox(height: 28),
+                        SizedBox(
+                          height: 54,
+                          child: FilledButton(
+                            onPressed: () async {
+                              try {
+                                await AuthService.instance.signOut();
+                              } catch (_) {}
+                              if (!context.mounted) return;
+                              Navigator.of(
+                                context,
+                                rootNavigator: true,
+                              ).pushAndRemoveUntil(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const WelcomePage(),
+                                ),
+                                (_) => false,
+                              );
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.black,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(27),
+                              ),
+                            ),
+                            child: Text(
+                              t('logout'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          return RootPopScope(
+            child: Scaffold(
+              backgroundColor: bg,
+              // Tab bar la flote pou kont li sou kontni an, san fon anba l.
+              extendBody: true,
+              // Paj yo rete vivan: foto pwofil la pa rechaje, pa gen flache.
+              body: IndexedStack(
+                index: _tab,
+                children: [
+                  _HomeTab(dark: dark),
+                  // Tab Profil la bati sèlman lè yo ale ladan l an
+                  // premye: demaraj la pa lanse stream pwofil la
+                  // an doub. Apre sa li rete vivan (pa gen flash).
+                  if (_profileVisited)
+                    ProfilePage(dark: dark)
+                  else
+                    const SizedBox.shrink(),
+                ],
+              ),
+              bottomNavigationBar: _TabBar(
+                dark: dark,
+                tab: _tab,
+                onHome: () => setState(() => _tab = 0),
+                onProfile: () => setState(() {
+                  _tab = 1;
+                  _profileVisited = true;
+                }),
+                onNewChat: () => _showNewChatSheet(context, dark),
+              ),
             ),
           );
         },
@@ -140,7 +278,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
 
   void _showNewChatSheet(BuildContext context, bool dark) {
     final t = AppSettings.instance.t;
-    showGeneralDialog<void>(
+    safeShowGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'new-chat',
@@ -148,8 +286,10 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
       transitionDuration: const Duration(milliseconds: 320),
       pageBuilder: (context, _, __) => const SizedBox.shrink(),
       transitionBuilder: (context, animation, _, __) {
-        final curved =
-            CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
         return BackdropFilter(
           filter: ImageFilter.blur(
             sigmaX: 14 * curved.value,
@@ -172,8 +312,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                       children: [
                         Container(
                           decoration: BoxDecoration(
-                            color:
-                                dark ? const Color(0xFF1C1C20) : Colors.white,
+                            color: dark
+                                ? const Color(0xFF1C1C20)
+                                : Colors.white,
                             borderRadius: BorderRadius.circular(26),
                             boxShadow: [
                               BoxShadow(
@@ -192,8 +333,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                 title: t('contacts'),
                                 subtitle: t('contactsSub'),
                                 onTap: () {
-                                  Navigator.of(context).pop();
-                                  Navigator.of(context).push(
+                                  if (!safePop(context)) return;
+                                  safePush(
+                                    context,
                                     MaterialPageRoute<void>(
                                       builder: (_) => NewChatPage(dark: dark),
                                     ),
@@ -206,8 +348,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                 title: t('newContact'),
                                 subtitle: t('newContactSub'),
                                 onTap: () {
-                                  Navigator.of(context).pop();
-                                  Navigator.of(context).push(
+                                  if (!safePop(context)) return;
+                                  safePush(
+                                    context,
                                     MaterialPageRoute<void>(
                                       builder: (_) =>
                                           NewContactPage(dark: dark),
@@ -221,8 +364,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                                 title: t('compose'),
                                 subtitle: t('composeSub'),
                                 onTap: () {
-                                  Navigator.of(context).pop();
-                                  Navigator.of(context).push(
+                                  if (!safePop(context)) return;
+                                  safePush(
+                                    context,
                                     MaterialPageRoute<void>(
                                       builder: (_) => DialerPage(dark: dark),
                                     ),
@@ -237,7 +381,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                           width: 190,
                           height: 54,
                           child: FilledButton(
-                            onPressed: () => Navigator.of(context).pop(),
+                            onPressed: () => safePop(context),
                             style: FilledButton.styleFrom(
                               backgroundColor: Colors.black,
                               foregroundColor: Colors.white,
@@ -416,10 +560,13 @@ class _HomeTab extends StatefulWidget {
 }
 
 class _HomeTabState extends State<_HomeTab> {
-  late final Stream<List<ConversationSummary>> _summariesStream =
-      ChatService.instance.summariesStream();
-  late final Stream<List<Map<String, dynamic>>> _contactsStream =
-      AuthService.instance.contactsStream();
+  late final Stream<List<ConversationSummary>> _summariesStream = ChatService
+      .instance
+      .summariesStream();
+  late final Stream<List<Map<String, dynamic>>> _contactsStream = AuthService
+      .instance
+      .contactsStream();
+  bool _openingAdminChannel = false;
 
   @override
   Widget build(BuildContext context) {
@@ -468,7 +615,8 @@ class _HomeTabState extends State<_HomeTab> {
                     // Separasyon klè: Support la pa kole ak rechèch la.
                     const SizedBox(width: 10),
                     IconButton(
-                      onPressed: () => Navigator.of(context).push(
+                      onPressed: () => safePush(
+                        context,
                         MaterialPageRoute<void>(
                           builder: (_) => NewChatPage(dark: dark),
                         ),
@@ -505,10 +653,12 @@ class _HomeTabState extends State<_HomeTab> {
                     stream: _summariesStream,
                     builder: (context, summarySnap) {
                       final all = summarySnap.data ?? const [];
-                      final summaries =
-                          all.where((s) => !s.archived && !s.deleted).toList();
-                      final archived =
-                          all.where((s) => s.archived && !s.deleted).toList();
+                      final summaries = all
+                          .where((s) => !s.archived && !s.deleted)
+                          .toList();
+                      final archived = all
+                          .where((s) => s.archived && !s.deleted)
+                          .toList();
                       return StreamBuilder<List<Map<String, dynamic>>>(
                         stream: _contactsStream,
                         builder: (context, contactSnap) {
@@ -516,7 +666,8 @@ class _HomeTabState extends State<_HomeTab> {
                           final inChatIds = all.map((s) => s.otherId).toSet();
                           final otherContacts = contacts
                               .where(
-                                  (c) => !inChatIds.contains(c['profile_id']))
+                                (c) => !inChatIds.contains(c['profile_id']),
+                              )
                               .toList();
                           if (!summarySnap.hasData) {
                             // Kach la parèt enstantane; pandan premye
@@ -526,7 +677,8 @@ class _HomeTabState extends State<_HomeTab> {
                           if (summaries.isEmpty &&
                               archived.isEmpty &&
                               otherContacts.isEmpty &&
-                              contactSnap.hasData) {
+                              contactSnap.hasData &&
+                              ChatService.instance.summariesSynced) {
                             return Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -537,8 +689,9 @@ class _HomeTabState extends State<_HomeTab> {
                                     decoration: BoxDecoration(
                                       color: dark
                                           ? const Color(0xFF1C1C20)
-                                          : Colors.white
-                                              .withValues(alpha: 0.75),
+                                          : Colors.white.withValues(
+                                              alpha: 0.75,
+                                            ),
                                       shape: BoxShape.circle,
                                     ),
                                     child: const Icon(
@@ -567,31 +720,45 @@ class _HomeTabState extends State<_HomeTab> {
                               ),
                             );
                           }
-                          return ListView(
+                          final archivedCount = archived.isEmpty ? 0 : 1;
+                          return ListView.builder(
                             padding: const EdgeInsets.only(bottom: 116),
-                            children: [
-                              if (archived.isNotEmpty)
-                                _ArchivedTile(
+                            itemCount:
+                                archivedCount +
+                                summaries.length +
+                                otherContacts.length,
+                            itemBuilder: (context, index) {
+                              if (archivedCount == 1 && index == 0) {
+                                return _ArchivedTile(
                                   dark: dark,
                                   count: archived.length,
-                                  onTap: () => Navigator.of(context).push(
+                                  onTap: () => safePush(
+                                    context,
                                     MaterialPageRoute<void>(
                                       builder: (_) => _ArchivedPage(dark: dark),
                                     ),
                                   ),
-                                ),
-                              for (final summary in summaries)
-                                _summaryTile(context, summary),
-                              for (final c in otherContacts)
-                                PersonTile(
-                                  dark: dark,
-                                  name: (c['contact_name'] as String?) ?? '',
-                                  phone: (c['contact_phone'] as String?) ?? '',
-                                  photoUrl: c['photo_url'] as String?,
-                                  calleeId: c['profile_id'] as String?,
-                                  isAdmin: c['is_admin'] == true,
-                                ),
-                            ],
+                                );
+                              }
+                              final i = index - archivedCount;
+                              if (i < summaries.length) {
+                                final summary = summaries[i];
+                                return KeyedSubtree(
+                                  key: ValueKey(summary.conversationId),
+                                  child: _summaryTile(context, summary),
+                                );
+                              }
+                              final c = otherContacts[i - summaries.length];
+                              return PersonTile(
+                                key: ValueKey('contact-${c['contact_phone']}'),
+                                dark: dark,
+                                name: (c['contact_name'] as String?) ?? '',
+                                phone: (c['contact_phone'] as String?) ?? '',
+                                photoUrl: c['photo_url'] as String?,
+                                calleeId: c['profile_id'] as String?,
+                                isAdmin: c['is_admin'] == true,
+                              );
+                            },
                           );
                         },
                       );
@@ -610,11 +777,22 @@ class _HomeTabState extends State<_HomeTab> {
   /// lan an tan reyèl (menm entèfas diskisyon an, tit/badj admin lan
   /// parèt); admin lan li menm antre nan panel diskisyon paralèl yo.
   Future<void> _openAdminChannel(BuildContext context) async {
+    if (_openingAdminChannel) return;
+    _openingAdminChannel = true;
+    try {
+      await _openAdminChannelOnce(context);
+    } finally {
+      _openingAdminChannel = false;
+    }
+  }
+
+  Future<void> _openAdminChannelOnce(BuildContext context) async {
     final dark = widget.dark;
     await AdminService.instance.loadAdminIds();
     if (!context.mounted) return;
     if (AdminService.instance.iAmAdmin) {
-      Navigator.of(context).push(
+      safePush(
+        context,
         MaterialPageRoute<void>(builder: (_) => AdminPanelPage(dark: dark)),
       );
       return;
@@ -627,8 +805,16 @@ class _HomeTabState extends State<_HomeTab> {
       if (!context.mounted) return;
       final profile = results[0] as Map<String, dynamic>?;
       final convId = results[1] as String;
-      if (profile == null) return;
-      Navigator.of(context).push(
+      if (profile == null) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppSettings.instance.t('error'))),
+          );
+        }
+        return;
+      }
+      safePush(
+        context,
         MaterialPageRoute<void>(
           builder: (_) => ChatPage(
             dark: dark,
@@ -665,7 +851,8 @@ class _HomeTabState extends State<_HomeTab> {
       badgeCount: summary.unreadCount,
       pinned: summary.pinned,
       isAdmin: summary.otherIsAdmin,
-      onTileTap: () => Navigator.of(context).push(
+      onTileTap: () => safePush(
+        context,
         MaterialPageRoute<void>(
           builder: (_) => ChatPage(
             dark: dark,
@@ -687,8 +874,9 @@ String chatPreview(ConversationSummary summary) {
   final t = AppSettings.instance.t;
   final m = summary.lastMessage;
   if (m == null) return summary.otherPhone;
-  final prefix =
-      m.senderId == ChatService.instance.myId ? '${t('you')} : ' : '';
+  final prefix = m.senderId == ChatService.instance.myId
+      ? '${t('you')} : '
+      : '';
   return switch (m.kind) {
     'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
     'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
@@ -792,8 +980,9 @@ class _ArchivedPage extends StatefulWidget {
 }
 
 class _ArchivedPageState extends State<_ArchivedPage> {
-  late final Stream<List<ConversationSummary>> _summariesStream =
-      ChatService.instance.summariesStream();
+  late final Stream<List<ConversationSummary>> _summariesStream = ChatService
+      .instance
+      .summariesStream();
 
   @override
   Widget build(BuildContext context) {
@@ -811,7 +1000,7 @@ class _ArchivedPageState extends State<_ArchivedPage> {
               Row(
                 children: [
                   IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: () => safePop(context),
                     icon: Icon(Icons.arrow_back_rounded, size: 26, color: fg),
                   ),
                   Expanded(
@@ -845,42 +1034,44 @@ class _ArchivedPageState extends State<_ArchivedPage> {
                         ),
                       );
                     }
-                    return ListView(
+                    return ListView.builder(
                       padding: const EdgeInsets.only(bottom: 24),
-                      children: [
-                        for (final summary in archived)
-                          PersonTile(
-                            dark: dark,
-                            name: summary.otherName,
-                            phone: summary.otherPhone,
-                            photoUrl: summary.otherPhotoUrl,
-                            calleeId: summary.otherId,
-                            subtitle: chatPreview(summary),
-                            trailingTime: summary.lastMessage == null
-                                ? null
-                                : formatChatTime(
-                                    summary.lastMessage!.createdAt),
-                            badgeCount: summary.unreadCount,
-                            pinned: summary.pinned,
-                            isAdmin: summary.otherIsAdmin,
-                            onTileTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => ChatPage(
-                                  dark: dark,
-                                  otherId: summary.otherId,
-                                  name: summary.otherName,
-                                  phone: summary.otherPhone,
-                                  photoUrl: summary.otherPhotoUrl,
-                                ),
+                      itemCount: archived.length,
+                      itemBuilder: (context, index) {
+                        final summary = archived[index];
+                        return PersonTile(
+                          key: ValueKey(summary.conversationId),
+                          dark: dark,
+                          name: summary.otherName,
+                          phone: summary.otherPhone,
+                          photoUrl: summary.otherPhotoUrl,
+                          calleeId: summary.otherId,
+                          subtitle: chatPreview(summary),
+                          trailingTime: summary.lastMessage == null
+                              ? null
+                              : formatChatTime(summary.lastMessage!.createdAt),
+                          badgeCount: summary.unreadCount,
+                          pinned: summary.pinned,
+                          isAdmin: summary.otherIsAdmin,
+                          onTileTap: () => safePush(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatPage(
+                                dark: dark,
+                                otherId: summary.otherId,
+                                name: summary.otherName,
+                                phone: summary.otherPhone,
+                                photoUrl: summary.otherPhotoUrl,
                               ),
                             ),
-                            onTileLongPress: () => showDiscussionOptions(
-                              context,
-                              dark: dark,
-                              summary: summary,
-                            ),
                           ),
-                      ],
+                          onTileLongPress: () => showDiscussionOptions(
+                            context,
+                            dark: dark,
+                            summary: summary,
+                          ),
+                        );
+                      },
                     );
                   },
                 ),
@@ -910,13 +1101,14 @@ void showDiscussionOptions(
     phone: summary.otherPhone,
     profileId: summary.otherId,
   );
-  final hasSaved = (savedName != null && savedName.trim().isNotEmpty) ||
+  final hasSaved =
+      (savedName != null && savedName.trim().isNotEmpty) ||
       (summary.otherName.trim().isNotEmpty &&
           summary.otherName.trim() != summary.otherPhone.trim());
   final savedDisplayName = (savedName != null && savedName.trim().isNotEmpty)
       ? savedName.trim()
       : summary.otherName.trim();
-  showGeneralDialog<void>(
+  safeShowGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'discussion-options',
@@ -924,8 +1116,10 @@ void showDiscussionOptions(
     transitionDuration: const Duration(milliseconds: 320),
     pageBuilder: (context, _, __) => const SizedBox.shrink(),
     transitionBuilder: (dialogContext, animation, _, __) {
-      final curved =
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
       return BackdropFilter(
         filter: ImageFilter.blur(
           sigmaX: 14 * curved.value,
@@ -971,16 +1165,18 @@ void showDiscussionOptions(
                                   : t('saveContactAction'),
                               subtitle: summary.otherName,
                               onTap: () {
-                                final navigator = Navigator.of(context);
-                                navigator.pop();
-                                navigator.push(
+                                if (!safePop(dialogContext)) return;
+                                safePush(
+                                  dialogContext,
                                   MaterialPageRoute<void>(
                                     builder: (_) => NewContactPage(
                                       dark: dark,
                                       initialPhone: summary.otherPhone,
-                                      initialName:
-                                          hasSaved ? savedDisplayName : null,
+                                      initialName: hasSaved
+                                          ? savedDisplayName
+                                          : null,
                                       popOnSave: true,
+                                      editing: hasSaved,
                                     ),
                                   ),
                                 );
@@ -995,12 +1191,20 @@ void showDiscussionOptions(
                                   ? t('unarchive')
                                   : t('archive'),
                               subtitle: summary.otherName,
-                              onTap: () {
-                                Navigator.of(dialogContext).pop();
-                                ChatService.instance.setArchived(
-                                  summary.conversationId,
-                                  !summary.archived,
-                                );
+                              onTap: () async {
+                                if (!safePop(dialogContext)) return;
+                                try {
+                                  await ChatService.instance.setArchived(
+                                    summary.conversationId,
+                                    !summary.archived,
+                                  );
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(t('error'))),
+                                    );
+                                  }
+                                }
                               },
                             ),
                             _SheetOption(
@@ -1010,12 +1214,20 @@ void showDiscussionOptions(
                                   : Icons.push_pin_rounded,
                               title: summary.pinned ? t('unpin') : t('pin'),
                               subtitle: summary.otherName,
-                              onTap: () {
-                                Navigator.of(dialogContext).pop();
-                                ChatService.instance.setPinned(
-                                  summary.conversationId,
-                                  !summary.pinned,
-                                );
+                              onTap: () async {
+                                if (!safePop(dialogContext)) return;
+                                try {
+                                  await ChatService.instance.setPinned(
+                                    summary.conversationId,
+                                    !summary.pinned,
+                                  );
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(t('error'))),
+                                    );
+                                  }
+                                }
                               },
                             ),
                             _SheetOption(
@@ -1024,8 +1236,8 @@ void showDiscussionOptions(
                               title: t('deleteDiscussion'),
                               subtitle: summary.otherName,
                               onTap: () async {
-                                Navigator.of(dialogContext).pop();
-                                final ok = await showDialog<bool>(
+                                if (!safePop(dialogContext)) return;
+                                final ok = await safeShowDialog<bool>(
                                   context: context,
                                   builder: (context) => AlertDialog(
                                     title: Text(t('deleteDiscussion')),
@@ -1033,15 +1245,15 @@ void showDiscussionOptions(
                                     actions: [
                                       TextButton(
                                         onPressed: () =>
-                                            Navigator.of(context).pop(false),
+                                            safePop(context, false),
                                         child: Text(t('cancel')),
                                       ),
                                       FilledButton(
-                                        onPressed: () =>
-                                            Navigator.of(context).pop(true),
+                                        onPressed: () => safePop(context, true),
                                         style: FilledButton.styleFrom(
-                                          backgroundColor:
-                                              const Color(0xFFD64545),
+                                          backgroundColor: const Color(
+                                            0xFFD64545,
+                                          ),
                                         ),
                                         child: Text(t('deleteDiscussion')),
                                       ),
@@ -1049,9 +1261,19 @@ void showDiscussionOptions(
                                   ),
                                 );
                                 if (ok == true) {
-                                  await ChatService.instance
-                                      .deleteConversationForMe(
-                                          summary.conversationId);
+                                  try {
+                                    await ChatService.instance
+                                        .deleteConversationForMe(
+                                          summary.conversationId,
+                                        );
+                                  } catch (_) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                            SnackBar(content: Text(t('error'))),
+                                          );
+                                    }
+                                  }
                                 }
                               },
                             ),
@@ -1063,7 +1285,7 @@ void showDiscussionOptions(
                         width: 190,
                         height: 54,
                         child: FilledButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          onPressed: () => safePop(dialogContext),
                           style: FilledButton.styleFrom(
                             backgroundColor: Colors.black,
                             foregroundColor: Colors.white,

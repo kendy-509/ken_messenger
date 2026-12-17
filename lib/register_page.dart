@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'auth_service.dart';
 import 'country_picker.dart';
 import 'home_page.dart';
+import 'nav.dart';
 
 /// Enskripsyon: non, nimewo, modpas. Pa gen bio.
 /// Foto anlè yo an stil panche menm jan ak premye paj la
@@ -23,6 +24,10 @@ class _RegisterPageState extends State<RegisterPage>
     with SingleTickerProviderStateMixin {
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _confirm = TextEditingController();
+  final _recoveryAnswer = TextEditingController();
+  String _recoveryQuestion = AuthService.recoveryQuestions.first;
+  bool _obscureConfirm = true;
   final _password = TextEditingController();
   late final AnimationController _anim;
   late final Animation<double> _float;
@@ -70,24 +75,56 @@ class _RegisterPageState extends State<RegisterPage>
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _confirm.dispose();
+    _recoveryAnswer.dispose();
     _password.dispose();
     _anim.dispose();
     super.dispose();
   }
 
   Future<void> _register() async {
-    if (_name.text.trim().length < 2) {
+    if (_loading) return;
+    final name = _name.text.trim();
+    if (name.length < 2) {
       setState(() => _error = 'Entrez votre nom.');
       return;
     }
-    if (_phone.text.replaceAll(RegExp(r'[^0-9]'), '').length < 6) {
-      setState(() => _error = 'Entrez votre numéro de téléphone.');
+    if (name.length > 60) {
+      setState(() => _error = 'Nom trop long (60 caractères maximum).');
+      return;
+    }
+    final phoneError = phoneValidationError(_country, _phone.text);
+    if (phoneError != null) {
+      setState(() => _error = phoneError);
       return;
     }
     if (_password.text.length < 6) {
       setState(() => _error = 'Mot de passe trop court (6 minimum).');
       return;
     }
+    if (_password.text.length > 72) {
+      setState(() => _error = 'Mot de passe trop long (72 maximum).');
+      return;
+    }
+    if (_password.text != _password.text.trim()) {
+      setState(
+        () => _error =
+            'Le mot de passe ne doit pas commencer ou finir par un espace.',
+      );
+      return;
+    }
+    if (_password.text != _confirm.text) {
+      setState(() => _error = 'Les mots de passe ne correspondent pas.');
+      return;
+    }
+    if (_recoveryAnswer.text.trim().length < 3) {
+      setState(
+        () => _error =
+            'Répondez à la question de sécurité (3 caractères minimum).',
+      );
+      return;
+    }
+    FocusScope.of(context).unfocus();
     setState(() {
       _loading = true;
       _error = null;
@@ -97,6 +134,8 @@ class _RegisterPageState extends State<RegisterPage>
         name: _name.text,
         phone: fullPhoneNumber(_country, _phone.text),
         password: _password.text,
+        recoveryQuestion: _recoveryQuestion,
+        recoveryAnswer: _recoveryAnswer.text,
       );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -113,7 +152,9 @@ class _RegisterPageState extends State<RegisterPage>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: !_loading,
+      child: Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
       body: Stack(
         fit: StackFit.expand,
@@ -143,7 +184,9 @@ class _RegisterPageState extends State<RegisterPage>
                           color: Colors.black.withValues(alpha: 0.35),
                           shape: const CircleBorder(),
                           child: IconButton(
-                            onPressed: () => Navigator.of(context).pop(),
+                            onPressed: _loading
+                                ? null
+                                : () => safePop(context),
                             icon: const Icon(
                               Icons.arrow_back,
                               size: 21,
@@ -204,13 +247,18 @@ class _RegisterPageState extends State<RegisterPage>
                             _name,
                             'Nom complet',
                             textInputAction: TextInputAction.next,
+                            enabled: !_loading,
+                            autofillHints: const [AutofillHints.name],
                           ),
                           const SizedBox(height: 12),
                           Row(
                             children: [
                               CountryCodeButton(
                                 country: _country,
-                                onChanged: (c) => setState(() => _country = c),
+                                onChanged: (c) {
+                                if (_loading) return;
+                                setState(() => _country = c);
+                              },
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -219,6 +267,10 @@ class _RegisterPageState extends State<RegisterPage>
                                   'Numéro de téléphone',
                                   keyboardType: TextInputType.phone,
                                   textInputAction: TextInputAction.next,
+                                  enabled: !_loading,
+                                  autofillHints: const [
+                                    AutofillHints.telephoneNumber,
+                                  ],
                                   formatters: [
                                     FilteringTextInputFormatter.digitsOnly,
                                     LengthLimitingTextInputFormatter(12),
@@ -232,6 +284,11 @@ class _RegisterPageState extends State<RegisterPage>
                             _password,
                             'Mot de passe',
                             obscure: _obscure,
+                            enabled: !_loading,
+                            textInputAction: TextInputAction.next,
+                            autofillHints: const [
+                              AutofillHints.newPassword,
+                            ],
                             suffix: IconButton(
                               onPressed: () =>
                                   setState(() => _obscure = !_obscure),
@@ -241,6 +298,103 @@ class _RegisterPageState extends State<RegisterPage>
                                     : Icons.visibility_outlined,
                                 size: 20,
                                 color: const Color(0xFF9A9AA2),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _field(
+                            _confirm,
+                            'Confirmer le mot de passe',
+                            obscure: _obscureConfirm,
+                            enabled: !_loading,
+                            textInputAction: TextInputAction.next,
+                            autofillHints: const [
+                              AutofillHints.newPassword,
+                            ],
+                            suffix: IconButton(
+                              onPressed: () => setState(
+                                () => _obscureConfirm = !_obscureConfirm,
+                              ),
+                              icon: Icon(
+                                _obscureConfirm
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 20,
+                                color: const Color(0xFF9A9AA2),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Question de sécurité',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF3A3A40),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1C1C20),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: _recoveryQuestion,
+                                isExpanded: true,
+                                dropdownColor: const Color(0xFF1C1C20),
+                                iconEnabledColor: const Color(0xFF9A9AA2),
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  color: Colors.white,
+                                ),
+                                items: [
+                                  for (final q
+                                      in AuthService.recoveryQuestions)
+                                    DropdownMenuItem<String>(
+                                      value: q,
+                                      child: Text(
+                                        q,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: _loading
+                                    ? null
+                                    : (q) {
+                                        if (q == null) return;
+                                        setState(
+                                          () => _recoveryQuestion = q,
+                                        );
+                                      },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _field(
+                            _recoveryAnswer,
+                            'Votre réponse',
+                            enabled: !_loading,
+                            textInputAction: TextInputAction.done,
+                          ),
+                          const SizedBox(height: 8),
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Retenez bien cette réponse : elle vous '
+                              'permettra de récupérer votre mot de passe '
+                              'si vous l\'oubliez.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.4,
+                                color: Color(0xFF3A3A40),
                               ),
                             ),
                           ),
@@ -299,7 +453,10 @@ class _RegisterPageState extends State<RegisterPage>
                                 ),
                               ),
                               GestureDetector(
-                                onTap: () => Navigator.of(context).pop(),
+                                onTap: () {
+                                  if (_loading) return;
+                                  safePop(context);
+                                },
                                 child: const Text(
                                   'Se connecter',
                                   style: TextStyle(
@@ -322,6 +479,7 @@ class _RegisterPageState extends State<RegisterPage>
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -333,6 +491,8 @@ class _RegisterPageState extends State<RegisterPage>
     List<TextInputFormatter>? formatters,
     bool obscure = false,
     Widget? suffix,
+    bool enabled = true,
+    List<String>? autofillHints,
   }) {
     return TextField(
       controller: controller,
@@ -340,6 +500,8 @@ class _RegisterPageState extends State<RegisterPage>
       textInputAction: textInputAction,
       inputFormatters: formatters,
       obscureText: obscure,
+      enabled: enabled,
+      autofillHints: autofillHints,
       style: const TextStyle(fontSize: 15, color: Colors.white),
       decoration: InputDecoration(
         hintText: hint,

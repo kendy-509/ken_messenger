@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'nav.dart';
+
 /// Yon peyi ak kòd telefòn li. Moun lan chwazi peyi l,
 /// kòd la chanje otomatikman (pa +509 sèlman ankò).
 class Country {
@@ -76,8 +78,94 @@ const List<Country> kCountries = [
 /// nou retire 0 a, jan yo ekri l an entènasyonal.
 String fullPhoneNumber(Country country, String localNumber) {
   var digits = localNumber.replaceAll(RegExp(r'[^0-9]'), '');
-  if (digits.startsWith('0')) digits = digits.substring(1);
+  // Itali: 0 devan an fè pati nimewo entènasyonal la, nou kenbe l.
+  if (digits.startsWith('0') && country.iso != 'IT') {
+    digits = digits.substring(1);
+  }
   return '${country.code}$digits';
+}
+
+/// Longè nimewo lokal la (san kòd peyi a, san 0 devan an) pou
+/// peyi nou konnen yo. Ayiti = 8 chif egzakteman.
+const Map<String, int> _localNumberLengths = {
+  'HT': 8,
+  'FR': 9,
+  'BE': 9,
+  'CH': 9,
+  'US': 10,
+  'CA': 10,
+  'DO': 10,
+  'BS': 7,
+  'JM': 7,
+  'CU': 8,
+  'GP': 9,
+  'GF': 9,
+  'MQ': 9,
+  'SN': 9,
+  'CI': 10,
+  'CM': 9,
+  'ML': 8,
+  'BF': 8,
+  'NE': 8,
+  'TD': 8,
+  'TG': 8,
+  'BJ': 8,
+  'GN': 9,
+  'MG': 9,
+  'MA': 9,
+  'DZ': 9,
+  'TN': 8,
+  'EG': 10,
+  'NG': 10,
+  'KE': 9,
+  'ZA': 9,
+  'AO': 9,
+  'CD': 9,
+  'CG': 9,
+  'GA': 8,
+  'GB': 10,
+  'DE': 10,
+  'IT': 10,
+  'ES': 9,
+  'PT': 9,
+  'NL': 9,
+  'TR': 10,
+  'IN': 10,
+  'CN': 11,
+  'BR': 11,
+  'AR': 10,
+  'MX': 10,
+  'SA': 9,
+  'AE': 9,
+};
+
+/// Mesaj erè si nimewo lokal la pa bon longè pou peyi a,
+/// sinon null. Mesaj la di egzakteman sa ki manke a.
+String? phoneValidationError(Country country, String localNumber) {
+  var digits = localNumber.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.startsWith('0') && country.iso != 'IT') {
+    digits = digits.substring(1);
+  }
+  if (digits.isEmpty) return 'Entrez votre numéro de téléphone.';
+  final expected = _localNumberLengths[country.iso];
+  if (expected != null) {
+    if (digits.length < expected) {
+      return 'Numéro incomplet : $expected chiffres attendus '
+          'pour ${country.name} (vous en avez ${digits.length}).';
+    }
+    if (digits.length > expected) {
+      return 'Numéro trop long : $expected chiffres attendus '
+          'pour ${country.name}.';
+    }
+    return null;
+  }
+  if (digits.length < 6) {
+    return 'Numéro incomplet : vérifiez votre numéro.';
+  }
+  if (digits.length > 12) {
+    return 'Numéro trop long : vérifiez votre numéro.';
+  }
+  return null;
 }
 
 /// Bouton kòd peyi a: drapo + kòd + ti flèch. Tape l louvri lis la.
@@ -92,7 +180,7 @@ class CountryCodeButton extends StatelessWidget {
   final ValueChanged<Country> onChanged;
 
   Future<void> _pick(BuildContext context) async {
-    final chosen = await showModalBottomSheet<Country>(
+    final chosen = await safeShowModalBottomSheet<Country>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF141417),
@@ -101,7 +189,7 @@ class CountryCodeButton extends StatelessWidget {
       ),
       builder: (_) => _CountrySheet(selected: country),
     );
-    if (chosen != null) onChanged(chosen);
+    if (chosen != null && context.mounted) onChanged(chosen);
   }
 
   @override
@@ -213,7 +301,7 @@ class _CountrySheetState extends State<_CountrySheet> {
                       ),
                     ),
                     IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => safePop(context),
                       icon: const Icon(
                         Icons.close,
                         size: 22,
@@ -290,7 +378,7 @@ class _CountrySheetState extends State<_CountrySheet> {
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(14),
                             child: InkWell(
-                              onTap: () => Navigator.of(context).pop(country),
+                              onTap: () => safePop(context, country),
                               borderRadius: BorderRadius.circular(14),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(

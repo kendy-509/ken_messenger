@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,6 +9,8 @@ import 'auth_service.dart';
 import 'chat_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
+import 'offline_cache.dart';
+import 'shared_stream.dart';
 
 /// Statut Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 local, 0 demo. Yon statut dire 24 èdtan, apre sa li disparèt.
@@ -49,6 +52,23 @@ class StatusItem {
   final DateTime expiresAt;
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
+
+  Map<String, dynamic> toRow() => {
+    'id': id,
+    'owner_id': ownerId,
+    'owner_name': ownerName,
+    'owner_phone': ownerPhone,
+    'owner_photo_url': ownerPhotoUrl,
+    'kind': kind,
+    'text_content': textContent,
+    'text_color': textColor,
+    'bg_index': bgIndex,
+    'media_url': mediaUrl,
+    'media_start_ms': mediaStartMs,
+    'duration_ms': durationMs,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'expires_at': expiresAt.toUtc().toIso8601String(),
+  };
 
   factory StatusItem.fromRow(Map<String, dynamic> row) {
     return StatusItem(
@@ -103,6 +123,7 @@ List<StatusGroup> groupStatuses(
   DateTime? now,
   Map<String, String>? contactNamesByPhone,
   Set<String> adminIds = const {},
+  Map<String, Map<String, dynamic>> profilesById = const {},
 }) {
   final at = now ?? DateTime.now();
   final byOwner = <String, List<StatusItem>>{};
@@ -114,20 +135,27 @@ List<StatusGroup> groupStatuses(
     final list = entry.value
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     final isMine = entry.key == myId;
-    final phone = list.first.ownerPhone;
+    // Pwofil an dirèk la gen priyorite sou snapshot statut la:
+    // foto/non/nimewo ajou parèt touswit.
+    final liveProfile = profilesById[entry.key];
+    final phone = (liveProfile?['phone']?.toString()) ?? list.first.ownerPhone;
     final ownerName = isMine
         ? list.first.ownerName
         : (contactNamesByPhone != null
-            ? resolveContactDisplayName(
-                savedContactName: contactNamesByPhone[phone] ??
-                    contactNamesByPhone[KmConfig.normalizePhone(phone)],
-                phone: phone,
-              )
-            : list.first.ownerName);
+              ? resolveContactDisplayName(
+                  savedContactName:
+                      contactNamesByPhone[phone] ??
+                      contactNamesByPhone[KmConfig.normalizePhone(phone)],
+                  phone: phone,
+                )
+              : list.first.ownerName);
     return StatusGroup(
       ownerId: entry.key,
-      ownerName: ownerName,
-      ownerPhotoUrl: list.first.ownerPhotoUrl,
+      ownerName: isMine
+          ? ((liveProfile?['display_name']?.toString()) ?? ownerName)
+          : ownerName,
+      ownerPhotoUrl:
+          (liveProfile?['photo_url']?.toString()) ?? list.first.ownerPhotoUrl,
       items: list,
       hasUnseen: list.any((i) => !seenIds.contains(i.id)),
       isMine: entry.key == myId,
@@ -183,17 +211,20 @@ List<StatusViewer> buildViewers(
     final phone = (profile?['phone'] as String?) ?? '';
     final name = contactNamesByPhone != null
         ? resolveContactDisplayName(
-            savedContactName: contactNamesByPhone[phone] ??
+            savedContactName:
+                contactNamesByPhone[phone] ??
                 contactNamesByPhone[KmConfig.normalizePhone(phone)],
             phone: phone,
           )
         : (profile?['display_name'] as String?) ?? '';
-    viewers.add(StatusViewer(
-      userId: viewerId,
-      name: name,
-      photoUrl: profile?['photo_url'] as String?,
-      viewedAt: DateTime.parse(row['viewed_at'] as String).toLocal(),
-    ));
+    viewers.add(
+      StatusViewer(
+        userId: viewerId,
+        name: name,
+        photoUrl: profile?['photo_url'] as String?,
+        viewedAt: DateTime.parse(row['viewed_at'] as String).toLocal(),
+      ),
+    );
   }
   viewers.sort((a, b) => b.viewedAt.compareTo(a.viewedAt));
   return viewers;
@@ -215,17 +246,20 @@ List<StatusViewer> buildLikers(
     final phone = (profile?['phone'] as String?) ?? '';
     final name = contactNamesByPhone != null
         ? resolveContactDisplayName(
-            savedContactName: contactNamesByPhone[phone] ??
+            savedContactName:
+                contactNamesByPhone[phone] ??
                 contactNamesByPhone[KmConfig.normalizePhone(phone)],
             phone: phone,
           )
         : (profile?['display_name'] as String?) ?? '';
-    likers.add(StatusViewer(
-      userId: userId,
-      name: name,
-      photoUrl: profile?['photo_url'] as String?,
-      viewedAt: DateTime.parse(row['created_at'] as String).toLocal(),
-    ));
+    likers.add(
+      StatusViewer(
+        userId: userId,
+        name: name,
+        photoUrl: profile?['photo_url'] as String?,
+        viewedAt: DateTime.parse(row['created_at'] as String).toLocal(),
+      ),
+    );
   }
   likers.sort((a, b) => b.viewedAt.compareTo(a.viewedAt));
   return likers;
@@ -248,68 +282,228 @@ class StatusService {
   String? _cacheOwnerId;
   List<StatusItem>? _cachedItems;
   Set<String> _cachedSeenIds = {};
+  Map<String, Map<String, dynamic>> _cachedProfilesById = const {};
   final Set<void Function()> _seenUpdatedCallbacks = {};
+  SharedStream<List<StatusGroup>>? _groupsShared;
+  final Map<String, SharedStream<List<StatusViewer>>> _viewersShared = {};
+  final Map<String, SharedStream<List<StatusViewer>>> _likersShared = {};
+  void Function()? _resyncCallback;
+  Timer? _persistDebounce;
+  bool _persistedLoaded = false;
+  final Set<String> _likeInFlight = {};
+  final Map<String, ({String statusId, String messageId})> _replyAttempts = {};
 
   void _ensureCacheOwner(String? uid) {
     if (_cacheOwnerId == uid) return;
     _cacheOwnerId = uid;
     _cachedItems = null;
     _cachedSeenIds = {};
+    _persistedLoaded = false;
+    _cachedProfilesById = const {};
+    _replyAttempts.clear();
+    _likeInFlight.clear();
+    _groupsShared?.reset();
+    _groupsShared = null;
+    for (final shared in List.of(_viewersShared.values)) {
+      shared.reset();
+    }
+    _viewersShared.clear();
+    for (final shared in List.of(_likersShared.values)) {
+      shared.reset();
+    }
+    _likersShared.clear();
+  }
+
+  /// Pre-chaje kach statut la depi demaraj la.
+  Future<void> preloadCache() async {
+    final uid = myId;
+    if (uid == null) return;
+    _ensureCacheOwner(uid);
+    await _loadPersisted(uid);
+  }
+
+  /// Resinkronize statut yo (rekoneksyon / retou devan app la).
+  void resync() => _resyncCallback?.call();
+
+  /// Kach pèsistan ranje statut la (kopi senkronize, sèvè a rete
+  /// verite a): ranje a parèt enstantane apre relouvri, san flash.
+  /// Sèlman statut ki poko ekspire yo sove/chaje.
+  void _persistSoon() {
+    final uid = _cacheOwnerId;
+    if (uid == null) return;
+    _persistDebounce?.cancel();
+    _persistDebounce = Timer(const Duration(seconds: 2), () {
+      if (_cacheOwnerId != uid) return;
+      unawaited(
+        OfflineCache.instance.saveMerged(uid, {
+          'status_items': [
+            for (final item in _cachedItems ?? const <StatusItem>[])
+              if (!item.isExpired) item.toRow(),
+          ],
+          'status_seen': _cachedSeenIds.toList(),
+        }),
+      );
+    });
+  }
+
+  Future<void> _loadPersisted(String uid) async {
+    if (_persistedLoaded) return;
+    _persistedLoaded = true;
+    try {
+      final data = await OfflineCache.instance.load(uid);
+      if (data == null || _cacheOwnerId != uid) return;
+      final items = data['status_items'];
+      if (items is List && _cachedItems == null) {
+        _cachedItems = [
+          for (final r in items)
+            if (r is Map) StatusItem.fromRow(Map<String, dynamic>.from(r)),
+        ].where((i) => !i.isExpired).toList();
+      }
+      final seen = data['status_seen'];
+      if (seen is List && _cachedSeenIds.isEmpty) {
+        _cachedSeenIds = seen.map((e) => e.toString()).toSet();
+      }
+    } catch (_) {}
   }
 
   /// Statut yo an tan reyèl, gwoupe pa moun, ak bag ble pou nouvo yo.
+  /// Yon sèl abònman pataje (ranje Akèy + viewer): zewo doublon.
   Stream<List<StatusGroup>> groupsStream() {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
     _ensureCacheOwner(uid);
+    return (_groupsShared ??= SharedStream<List<StatusGroup>>(
+      () => _groupsSource(uid),
+      onTeardown: () => _groupsShared = null,
+    )).stream;
+  }
 
+  Stream<List<StatusGroup>> _groupsSource(String uid) {
     late StreamController<List<StatusGroup>> controller;
     StreamSubscription<List<Map<String, dynamic>>>? statusSub;
     RealtimeChannel? viewsChannel;
     var closed = false;
+    var viewsSeq = 0;
 
     void emitCurrent() {
       if (closed || _cachedItems == null) return;
-      controller.add(groupStatuses(
-        _cachedItems!,
-        _cachedSeenIds,
-        uid,
-        contactNamesByPhone: AuthService.instance.contactNamesNotifier.value,
-        adminIds: AdminService.instance.adminIdsNotifier.value,
-      ));
+      // Seen yo pa grandi san fen: kenbe sèlman statut vivan yo.
+      final liveIds = _cachedItems!.map((i) => i.id).toSet();
+      _cachedSeenIds.retainWhere(liveIds.contains);
+      controller.add(
+        groupStatuses(
+          _cachedItems!,
+          _cachedSeenIds,
+          uid,
+          contactNamesByPhone: AuthService.instance.contactNamesNotifier.value,
+          adminIds: AdminService.instance.adminIdsNotifier.value,
+          profilesById: _cachedProfilesById,
+        ),
+      );
+    }
+
+    /// Views yo an paralèl, san bloke afichaj la: lis la parèt
+    /// touswit, bag ble a korije lè views yo rive. Sekans lan
+    /// anpeche yon ansyen repons ekraze yon nouvo.
+    Future<void> refreshSeen() async {
+      final seq = ++viewsSeq;
+      try {
+        // Sèlman views statut ki poko ekspire yo (24 èdtan): tab
+        // la pa grandi san fen nan requête a.
+        final since = DateTime.now()
+            .toUtc()
+            .subtract(const Duration(hours: 24))
+            .toIso8601String();
+        final views = await _client
+            .from('status_views')
+            .select('status_id')
+            .eq('viewer_id', uid)
+            .gte('viewed_at', since);
+        if (closed || seq != viewsSeq) return;
+        final next = views.map((v) => v['status_id'].toString()).toSet();
+        if (next.length != _cachedSeenIds.length ||
+            !next.containsAll(_cachedSeenIds)) {
+          _cachedSeenIds = {..._cachedSeenIds, ...next};
+          _persistSoon();
+          emitCurrent();
+        }
+      } catch (_) {
+        // Bag la pa bloke lis la.
+      }
+    }
+
+    var profilesSeq = 0;
+
+    /// Pwofil an dirèk pwopriyetè statut yo (foto/non/nimewo ajou
+    /// gen priyorite sou snapshot statut la, C47), an paralèl.
+    Future<void> refreshProfiles() async {
+      final seq = ++profilesSeq;
+      final items = _cachedItems;
+      if (items == null || items.isEmpty) return;
+      final ownerIds = items.map((i) => i.ownerId).toSet().toList();
+      try {
+        final rows = await _client
+            .from('profiles')
+            .select('id, display_name, phone, photo_url')
+            .inFilter('id', ownerIds)
+            .timeout(const Duration(seconds: 15));
+        if (closed || seq != profilesSeq) return;
+        _cachedProfilesById = {
+          for (final r in rows)
+            r['id'].toString(): Map<String, dynamic>.from(r),
+        };
+        emitCurrent();
+      } catch (_) {
+        // Snapshot statut la rete afiche.
+      }
+    }
+
+    void resync() {
+      // Stream statuses la resinkronize pou kont li sou rekoneksyon;
+      // views yo + non yo rafrechi isit la.
+      unawaited(refreshSeen());
+      unawaited(refreshProfiles());
+      emitCurrent();
     }
 
     controller = StreamController<List<StatusGroup>>(
       onListen: () {
+        _resyncCallback = resync;
         if (_cachedItems != null) {
           emitCurrent();
+        } else {
+          unawaited(
+            _loadPersisted(uid).then((_) {
+              if (!closed && _cachedItems != null) emitCurrent();
+            }),
+          );
         }
         _seenUpdatedCallbacks.add(emitCurrent);
         AuthService.instance.contactNamesNotifier.addListener(emitCurrent);
         AdminService.instance.adminIdsNotifier.addListener(emitCurrent);
         unawaited(AdminService.instance.loadAdminIds());
         unawaited(AuthService.instance.loadContactNamesByPhone());
+        unawaited(refreshSeen());
 
         statusSub = _client
             .from('statuses')
             .stream(primaryKey: ['id'])
+            .gt('expires_at', DateTime.now().toUtc().toIso8601String())
             .order('created_at', ascending: false)
+            .limit(300)
             .listen(
-              (rows) async {
+              (rows) {
                 if (closed) return;
-                final items = rows.map(StatusItem.fromRow).toList();
-                _cachedItems = items;
-                try {
-                  final views = await _client
-                      .from('status_views')
-                      .select('status_id')
-                      .eq('viewer_id', uid);
-                  if (closed) return;
-                  _cachedSeenIds =
-                      views.map((v) => v['status_id'].toString()).toSet();
-                } catch (_) {
-                  // Bag la pa bloke lis la.
-                }
+                // Filtre ekspirasyon anvan tout bagay: tab la ka
+                // gen ansyen liy, yo pa janm parèt ni rete nan kach.
+                // Afichaj la enstantane; pwofil an dirèk yo (C47)
+                // rafrechi an paralèl, san bloke lis la.
+                _cachedItems = rows
+                    .map(StatusItem.fromRow)
+                    .where((i) => !i.isExpired)
+                    .toList();
+                _persistSoon();
+                unawaited(refreshProfiles());
                 emitCurrent();
               },
               onError: (Object error) {
@@ -334,14 +528,24 @@ class StatusService {
           callback: (payload) {
             final statusId = payload.newRecord['status_id']?.toString();
             if (statusId != null && _cachedSeenIds.add(statusId)) {
+              _persistSoon();
               emitCurrent();
             }
           },
         );
-        viewsChannel!.subscribe();
+        var firstSubscribe = true;
+        viewsChannel!.subscribe((status, _) {
+          if (status != RealtimeSubscribeStatus.subscribed) return;
+          if (firstSubscribe) {
+            firstSubscribe = false;
+          } else {
+            resync();
+          }
+        });
       },
       onCancel: () {
         closed = true;
+        if (_resyncCallback == resync) _resyncCallback = null;
         _seenUpdatedCallbacks.remove(emitCurrent);
         AuthService.instance.contactNamesNotifier.removeListener(emitCurrent);
         AdminService.instance.adminIdsNotifier.removeListener(emitCurrent);
@@ -356,22 +560,36 @@ class StatusService {
   Future<Map<String, dynamic>> _myProfile() async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    final rows = await _client.from('profiles').select().eq('id', uid).limit(1);
+    final cached = AuthService.instance.cachedMyProfile;
+    if (cached != null && cached['id']?.toString() == uid) {
+      return Map<String, dynamic>.from(cached);
+    }
+    final rows = await _client
+        .from('profiles')
+        .select()
+        .eq('id', uid)
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) throw const AuthException('Profil introuvable.');
     return Map<String, dynamic>.from(rows.first);
   }
 
   Future<void> _insertStatus(Map<String, dynamic> values) async {
     final profile = await _myProfile();
-    final now = DateTime.now().toUtc();
-    await _client.from('statuses').insert({
-      'owner_id': profile['id'],
-      'owner_name': profile['display_name'] ?? '',
-      'owner_phone': profile['phone'] ?? '',
-      'owner_photo_url': profile['photo_url'],
-      'expires_at': now.add(const Duration(hours: 24)).toIso8601String(),
-      ...values,
-    });
+    // expires_at = now() + 24h sou sèvè a (default + trigger SQL):
+    // revèy telefòn lan pa deside lavi statut la ankò.
+    final rows = await _client
+        .from('statuses')
+        .insert({
+          'owner_id': profile['id'],
+          'owner_name': profile['display_name'] ?? '',
+          'owner_phone': profile['phone'] ?? '',
+          'owner_photo_url': profile['photo_url'],
+          ...values,
+        })
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) throw StateError('Publication refusée.');
   }
 
   Future<void> publishText({
@@ -395,12 +613,17 @@ class StatusService {
   ) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    final path = '$uid/${DateTime.now().millisecondsSinceEpoch}.$extension';
-    await _client.storage.from('statuses').uploadBinary(
+    final unique =
+        '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+    final path = '$uid/$unique.$extension';
+    await _client.storage
+        .from('statuses')
+        .uploadBinary(
           path,
           Uint8List.fromList(bytes),
           fileOptions: FileOptions(contentType: contentType),
-        );
+        )
+        .timeout(const Duration(seconds: 120));
     return _client.storage.from('statuses').getPublicUrl(path);
   }
 
@@ -409,6 +632,9 @@ class StatusService {
     required String extension,
     required String caption,
   }) async {
+    if (bytes.length > ChatService.maxPhotoBytes) {
+      throw const FormatException('photoTooLarge');
+    }
     final url = await _uploadMedia(bytes, extension, 'image/jpeg');
     await _insertStatus({
       'kind': 'photo',
@@ -424,6 +650,9 @@ class StatusService {
     required String caption,
     required int startMs,
   }) async {
+    if (bytes.length > ChatService.maxVideoBytes) {
+      throw const FormatException('videoTooLarge');
+    }
     final url = await _uploadMedia(bytes, extension, 'video/mp4');
     await _insertStatus({
       'kind': 'video',
@@ -447,7 +676,19 @@ class StatusService {
   }
 
   Future<void> deleteStatus(StatusItem item) async {
-    await _client.from('statuses').delete().eq('id', item.id);
+    final rows = await _client
+        .from('statuses')
+        .delete()
+        .eq('id', item.id)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError('Suppression refusée par le serveur.');
+    }
+    _cachedItems = _cachedItems?.where((i) => i.id != item.id).toList();
+    for (final cb in List<void Function()>.from(_seenUpdatedCallbacks)) {
+      cb();
+    }
     final url = item.mediaUrl;
     if (url != null && url.contains('/statuses/')) {
       try {
@@ -459,41 +700,67 @@ class StatusService {
     }
   }
 
+  /// « Wè » a konfime sou sèvè a anvan bag la retire: li pa bay
+  /// manti. Sou echèk, re-esè apre 5 segond, bag la rete onèt.
   Future<void> markSeen(String statusId) async {
     final uid = myId;
     if (uid == null) return;
     _ensureCacheOwner(uid);
-    if (_cachedSeenIds.add(statusId)) {
-      for (final cb in List<void Function()>.from(_seenUpdatedCallbacks)) {
-        cb();
-      }
-    }
+    if (_cachedSeenIds.contains(statusId)) return;
     try {
-      await _client.from('status_views').upsert(
-        {'status_id': statusId, 'viewer_id': uid},
-        onConflict: 'status_id,viewer_id',
-      );
+      await _client
+          .from('status_views')
+          .upsert({
+            'status_id': statusId,
+            'viewer_id': uid,
+          }, onConflict: 'status_id,viewer_id')
+          .timeout(const Duration(seconds: 15));
+      if (_cacheOwnerId != uid) return;
+      if (_cachedSeenIds.add(statusId)) {
+        _persistSoon();
+        for (final cb in List<void Function()>.from(_seenUpdatedCallbacks)) {
+          cb();
+        }
+      }
     } catch (_) {
-      // Wè a pa bloke gade a.
+      Timer(const Duration(seconds: 5), () {
+        if (_cacheOwnerId == uid) unawaited(markSeen(statusId));
+      });
     }
   }
 
   /// Kantite moun ki wè + ki renmen yon statut (pou pwopriyetè a).
   Future<({int views, int likes})> counts(String statusId) async {
-    final views = await _client
-        .from('status_views')
-        .select('viewer_id')
-        .eq('status_id', statusId);
-    final likes = await _client
-        .from('status_likes')
-        .select('user_id')
-        .eq('status_id', statusId);
-    return (views: views.length, likes: likes.length);
+    final results = await Future.wait([
+      _client
+          .from('status_views')
+          .select('viewer_id')
+          .eq('status_id', statusId)
+          .count(CountOption.exact)
+          .timeout(const Duration(seconds: 15)),
+      _client
+          .from('status_likes')
+          .select('user_id')
+          .eq('status_id', statusId)
+          .count(CountOption.exact)
+          .timeout(const Duration(seconds: 15)),
+    ]);
+    return (views: results[0].count, likes: results[1].count);
   }
 
   /// Lis moun ki gade statut la an tan reyèl (pou pwopriyetè a):
   /// foto, non, kilè yo gade l, apati vrè done sèvè a.
   Stream<List<StatusViewer>> viewersStream(StatusItem item) {
+    return (_viewersShared.putIfAbsent(
+      item.id,
+      () => SharedStream<List<StatusViewer>>(
+        () => _viewersSource(item),
+        onTeardown: () => _viewersShared.remove(item.id),
+      ),
+    )).stream;
+  }
+
+  Stream<List<StatusViewer>> _viewersSource(StatusItem item) {
     return _client
         .from('status_views')
         .stream(primaryKey: ['status_id', 'viewer_id'])
@@ -510,7 +777,8 @@ class StatusService {
               final profiles = await _client
                   .from('profiles')
                   .select('id, phone, photo_url')
-                  .inFilter('id', ids);
+                  .inFilter('id', ids)
+                  .timeout(const Duration(seconds: 15));
               profilesById = {
                 for (final p in profiles)
                   p['id'] as String: Map<String, dynamic>.from(p),
@@ -519,12 +787,12 @@ class StatusService {
               // Non yo pa bloke lis la.
             }
           }
-          final namesMap = await AuthService.instance.loadContactNamesByPhone();
           return buildViewers(
             rows.map(Map<String, dynamic>.from).toList(),
             profilesById,
             item.ownerId,
-            contactNamesByPhone: namesMap,
+            contactNamesByPhone:
+                AuthService.instance.contactNamesNotifier.value,
           );
         });
   }
@@ -532,6 +800,16 @@ class StatusService {
   /// Lis moun ki renmen statut la an tan reyèl (pou pwopriyetè a):
   /// foto, non, kilè yo renmen l, apati vrè done sèvè a.
   Stream<List<StatusViewer>> likersStream(StatusItem item) {
+    return (_likersShared.putIfAbsent(
+      item.id,
+      () => SharedStream<List<StatusViewer>>(
+        () => _likersSource(item),
+        onTeardown: () => _likersShared.remove(item.id),
+      ),
+    )).stream;
+  }
+
+  Stream<List<StatusViewer>> _likersSource(StatusItem item) {
     return _client
         .from('status_likes')
         .stream(primaryKey: ['status_id', 'user_id'])
@@ -548,7 +826,8 @@ class StatusService {
               final profiles = await _client
                   .from('profiles')
                   .select('id, phone, photo_url')
-                  .inFilter('id', ids);
+                  .inFilter('id', ids)
+                  .timeout(const Duration(seconds: 15));
               profilesById = {
                 for (final p in profiles)
                   p['id'] as String: Map<String, dynamic>.from(p),
@@ -557,12 +836,12 @@ class StatusService {
               // Non yo pa bloke lis la.
             }
           }
-          final namesMap = await AuthService.instance.loadContactNamesByPhone();
           return buildLikers(
             rows.map(Map<String, dynamic>.from).toList(),
             profilesById,
             item.ownerId,
-            contactNamesByPhone: namesMap,
+            contactNamesByPhone:
+                AuthService.instance.contactNamesNotifier.value,
           );
         });
   }
@@ -575,7 +854,8 @@ class StatusService {
         .select('user_id')
         .eq('status_id', statusId)
         .eq('user_id', uid)
-        .limit(1);
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
     return rows.isNotEmpty;
   }
 
@@ -583,19 +863,31 @@ class StatusService {
   Future<bool> toggleLike(String statusId) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    if (await hasLiked(statusId)) {
+    if (!_likeInFlight.add(statusId)) {
+      return hasLiked(statusId);
+    }
+    try {
+      if (await hasLiked(statusId)) {
+        await _client
+            .from('status_likes')
+            .delete()
+            .eq('status_id', statusId)
+            .eq('user_id', uid)
+            .timeout(const Duration(seconds: 15));
+        return false;
+      }
       await _client
           .from('status_likes')
-          .delete()
-          .eq('status_id', statusId)
-          .eq('user_id', uid);
-      return false;
+          .upsert(
+            {'status_id': statusId, 'user_id': uid},
+            onConflict: 'status_id,user_id',
+            ignoreDuplicates: true,
+          )
+          .timeout(const Duration(seconds: 15));
+      return true;
+    } finally {
+      _likeInFlight.remove(statusId);
     }
-    await _client.from('status_likes').insert({
-      'status_id': statusId,
-      'user_id': uid,
-    });
-    return true;
   }
 
   /// Komante statut yon moun: repons lan ale bay li ENSTANTANEMAN nan
@@ -604,32 +896,60 @@ class StatusService {
   Future<void> reply(StatusItem item, String body) async {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
-    final profile = await _myProfile();
-    await _client.from('status_replies').insert({
-      'status_id': item.id,
-      'owner_id': item.ownerId,
-      'sender_id': uid,
-      'sender_name': profile['display_name'] ?? '',
-      'body': body.trim(),
-    });
-    final conversationId =
-        await ChatService.instance.conversationWith(item.ownerId);
+    // Profil nan kach + diskisyon an an paralèl: 2 ale-retou.
+    // Menm esè a (menm statut + menm tèks) kenbe menm id yo:
+    // re-esè apre erè pa kreye doublon ni nan chat ni nan repons.
+    final key = '${item.id}|${body.trim()}';
+    final attempt = _replyAttempts.putIfAbsent(
+      key,
+      () => (
+        statusId: ChatService.instance.newMessageId(),
+        messageId: ChatService.instance.newMessageId(),
+      ),
+    );
+    final profileFuture = _myProfile();
+    final conversationFuture = ChatService.instance.conversationWith(
+      item.ownerId,
+    );
+    final profile = await profileFuture;
+    final conversationId = await conversationFuture;
     await ChatService.instance.sendText(
       conversationId,
       body,
+      messageId: attempt.messageId,
       statusId: item.id,
       statusKind: item.kind,
       statusText: item.textContent,
       statusMediaUrl: item.mediaUrl,
       statusOwnerId: item.ownerId,
     );
+    await _client
+        .from('status_replies')
+        .upsert(
+          {
+            'id': attempt.statusId,
+            'status_id': item.id,
+            'owner_id': item.ownerId,
+            'sender_id': uid,
+            'sender_name': profile['display_name'] ?? '',
+            'body': body.trim(),
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        )
+        .timeout(const Duration(seconds: 15));
+    _replyAttempts.remove(key);
   }
 
   /// Yon statut pa id li, apati sèvè a (pou louvri l depi chat la).
   /// Null si li ekspire, efase, oswa ou pa ka wè l ankò.
   Future<StatusItem?> statusById(String statusId) async {
-    final rows =
-        await _client.from('statuses').select().eq('id', statusId).limit(1);
+    final rows = await _client
+        .from('statuses')
+        .select()
+        .eq('id', statusId)
+        .limit(1)
+        .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) return null;
     final item = StatusItem.fromRow(Map<String, dynamic>.from(rows.first));
     return item.isExpired ? null : item;
@@ -640,7 +960,9 @@ class StatusService {
         .from('status_replies')
         .select()
         .eq('status_id', statusId)
-        .order('created_at');
+        .order('created_at')
+        .limit(200)
+        .timeout(const Duration(seconds: 15));
     final replies = rows.map(Map<String, dynamic>.from).toList();
     if (replies.isEmpty) return replies;
     final senderIds = replies
@@ -656,7 +978,8 @@ class StatusService {
         final profiles = await _client
             .from('profiles')
             .select('id, phone, photo_url')
-            .inFilter('id', senderIds);
+            .inFilter('id', senderIds)
+            .timeout(const Duration(seconds: 15));
         for (final p in profiles) {
           final id = p['id']?.toString() ?? '';
           final phone = p['phone']?.toString() ?? '';
@@ -692,7 +1015,8 @@ class StatusService {
     final rows = await _client
         .from('status_hidden_from')
         .select('hidden_user_id')
-        .eq('owner_id', uid);
+        .eq('owner_id', uid)
+        .timeout(const Duration(seconds: 15));
     return rows.map((r) => r['hidden_user_id'] as String).toSet();
   }
 
@@ -701,16 +1025,22 @@ class StatusService {
     final uid = myId;
     if (uid == null) throw const AuthException('Non connecté.');
     if (hidden) {
-      await _client.from('status_hidden_from').upsert(
-        {'owner_id': uid, 'hidden_user_id': userId},
-        onConflict: 'owner_id,hidden_user_id',
-      );
+      final rows = await _client
+          .from('status_hidden_from')
+          .upsert({
+            'owner_id': uid,
+            'hidden_user_id': userId,
+          }, onConflict: 'owner_id,hidden_user_id')
+          .select()
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) throw StateError('Enregistrement refusé.');
     } else {
       await _client
           .from('status_hidden_from')
           .delete()
           .eq('owner_id', uid)
-          .eq('hidden_user_id', userId);
+          .eq('hidden_user_id', userId)
+          .timeout(const Duration(seconds: 15));
     }
   }
 }

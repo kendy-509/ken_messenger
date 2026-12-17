@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
 import 'country_picker.dart';
+import 'forgot_password_page.dart';
 import 'home_page.dart';
+import 'nav.dart';
 import 'register_page.dart';
 
 /// Entèfas 2: login modèl Kendy a 100% — fon nwa, karousèl foto
@@ -29,6 +31,7 @@ class _LoginPageState extends State<LoginPage>
   bool _obscure = true;
   Country _country = kCountries.first;
   String? _error;
+  String? _info;
 
   // Foto orijinal login yo, jan yo te ye anvan.
   static const _photos = [
@@ -75,19 +78,27 @@ class _LoginPageState extends State<LoginPage>
   }
 
   Future<void> _login() async {
+    if (_loading) return;
+    final phoneError = phoneValidationError(_country, _phone.text);
+    if (phoneError != null) {
+      setState(() => _error = phoneError);
+      return;
+    }
     final phone = fullPhoneNumber(_country, _phone.text);
     final password = _password.text;
-    if (_phone.text.replaceAll(RegExp(r'[^0-9]'), '').length < 6) {
-      setState(() => _error = 'Entrez votre numéro de téléphone.');
+    if (password.isEmpty) {
+      setState(() => _error = 'Entrez votre mot de passe.');
       return;
     }
     if (password.length < 6) {
       setState(() => _error = 'Mot de passe trop court (6 minimum).');
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() {
       _loading = true;
       _error = null;
+      _info = null;
     });
     try {
       await AuthService.instance.signIn(phone: phone, password: password);
@@ -107,7 +118,9 @@ class _LoginPageState extends State<LoginPage>
   @override
   Widget build(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
-    return Scaffold(
+    return PopScope(
+      canPop: !_loading,
+      child: Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
       body: Stack(
         fit: StackFit.expand,
@@ -231,7 +244,10 @@ class _LoginPageState extends State<LoginPage>
                             children: [
                               CountryCodeButton(
                                 country: _country,
-                                onChanged: (c) => setState(() => _country = c),
+                                onChanged: (c) {
+                                  if (_loading) return;
+                                  setState(() => _country = c);
+                                },
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -239,6 +255,11 @@ class _LoginPageState extends State<LoginPage>
                                   controller: _phone,
                                   hint: 'Numéro de téléphone',
                                   keyboardType: TextInputType.phone,
+                                  enabled: !_loading,
+                                  autofillHints: const [
+                                    AutofillHints.telephoneNumber,
+                                  ],
+                                  textInputAction: TextInputAction.next,
                                   inputFormatters: [
                                     FilteringTextInputFormatter.digitsOnly,
                                     LengthLimitingTextInputFormatter(12),
@@ -252,6 +273,10 @@ class _LoginPageState extends State<LoginPage>
                             controller: _password,
                             hint: 'Mot de passe',
                             obscure: _obscure,
+                            enabled: !_loading,
+                            autofillHints: const [AutofillHints.password],
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => _login(),
                             suffix: IconButton(
                               onPressed: () =>
                                   setState(() => _obscure = !_obscure),
@@ -272,6 +297,18 @@ class _LoginPageState extends State<LoginPage>
                               style: const TextStyle(
                                 fontSize: 13,
                                 color: Color(0xFFFF7A7A),
+                              ),
+                            ),
+                          ],
+                          if (_info != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              _info!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF0E9F6E),
                               ),
                             ),
                           ],
@@ -306,7 +343,38 @@ class _LoginPageState extends State<LoginPage>
                                   : const Text('Se connecter'),
                             ),
                           ),
-                          const SizedBox(height: 22),
+                          const SizedBox(height: 6),
+                          Center(
+                            child: TextButton(
+                              onPressed: _loading
+                                  ? null
+                                  : () async {
+                                      final message =
+                                          await safePush<String>(context,
+                                        MaterialPageRoute<String>(
+                                          builder: (_) =>
+                                              const ForgotPasswordPage(),
+                                        ),
+                                      );
+                                      if (!mounted || message == null) {
+                                        return;
+                                      }
+                                      setState(() {
+                                        _info = message;
+                                        _error = null;
+                                      });
+                                    },
+                              child: const Text(
+                                'Mot de passe oublié ?',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF7A68E8),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
                           // Ti bul blan: tèks pi gwo, tout bul la klike
                           // pou moun ka peze l san pwoblèm.
                           Center(
@@ -318,7 +386,8 @@ class _LoginPageState extends State<LoginPage>
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(999),
                                 onTap: () {
-                                  Navigator.of(context).push(
+                                  if (_loading) return;
+                                  safePush(context,
                                     MaterialPageRoute<void>(
                                       builder: (_) => const RegisterPage(),
                                     ),
@@ -368,6 +437,7 @@ class _LoginPageState extends State<LoginPage>
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -380,6 +450,10 @@ class _Field extends StatelessWidget {
     this.inputFormatters,
     this.obscure = false,
     this.suffix,
+    this.enabled = true,
+    this.autofillHints,
+    this.textInputAction,
+    this.onSubmitted,
   });
 
   final TextEditingController controller;
@@ -388,6 +462,10 @@ class _Field extends StatelessWidget {
   final List<TextInputFormatter>? inputFormatters;
   final bool obscure;
   final Widget? suffix;
+  final bool enabled;
+  final List<String>? autofillHints;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -396,6 +474,10 @@ class _Field extends StatelessWidget {
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
       obscureText: obscure,
+      enabled: enabled,
+      autofillHints: autofillHints,
+      textInputAction: textInputAction,
+      onSubmitted: onSubmitted,
       style: const TextStyle(fontSize: 15, color: Colors.white),
       decoration: InputDecoration(
         hintText: hint,

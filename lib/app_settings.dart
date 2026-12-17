@@ -106,6 +106,15 @@ class AppSettings {
       'video': 'Vidéo',
       'dialHint': 'Composez un numéro, puis appelez ou écrivez à la personne',
       'error': 'Une erreur est survenue. Réessayez.',
+      'messageFailed': 'Message non envoyé. Appuyez pour réessayer.',
+      'retrySend': 'Réessayer l\'envoi',
+      'loadOlder': 'Charger les messages plus anciens',
+      'accountBanned': 'Compte bloqué',
+      'accountBannedText':
+          'Votre compte a été bloqué par l\'administration. Contactez le support si vous pensez que c\'est une erreur.',
+      'pendingLogoutWarning':
+          'Des messages sont encore en attente d\'envoi. Si vous vous déconnectez maintenant, ils seront perdus. Se déconnecter quand même ?',
+      'ownNumber': 'C\'est votre propre numéro.',
       'cannotCallSelf': 'Vous ne pouvez pas vous appeler vous-même.',
       'callCalling': 'Appel en cours...',
       'callRinging': 'En train de sonner...',
@@ -381,6 +390,15 @@ class AppSettings {
       'video': 'Videyo',
       'dialHint': 'Konpoze yon nimewo, epi rele oswa ekri moun lan',
       'error': 'Yon erè rive. Eseye ankò.',
+      'messageFailed': 'Mesaj la pa voye. Peze pou re-eseye.',
+      'retrySend': 'Re-eseye voye l',
+      'loadOlder': 'Chaje mesaj ki pi ansyen yo',
+      'accountBanned': 'Kont bloke',
+      'accountBannedText':
+          'Administrasyon an bloke kont ou a. Kontakte support la si w panse se yon erè.',
+      'pendingLogoutWarning':
+          'Gen mesaj ki poko voye. Si w dekonekte kounya, y ap pèdi. Dekonekte kanmenm ?',
+      'ownNumber': 'Se pwòp nimewo w.',
       'cannotCallSelf': 'Ou pa kapab rele pwòp tèt ou.',
       'callCalling': 'Apèl la ap lanse...',
       'callRinging': 'Li ap sone...',
@@ -652,6 +670,15 @@ class AppSettings {
       'video': 'Video',
       'dialHint': 'Dial a number, then call or message the person',
       'error': 'Something went wrong. Try again.',
+      'messageFailed': 'Message not sent. Tap to retry.',
+      'retrySend': 'Retry sending',
+      'loadOlder': 'Load older messages',
+      'accountBanned': 'Account blocked',
+      'accountBannedText':
+          'Your account has been blocked by the administration. Contact support if you think this is a mistake.',
+      'pendingLogoutWarning':
+          'Some messages are still waiting to be sent. If you log out now, they will be lost. Log out anyway?',
+      'ownNumber': 'That is your own number.',
       'cannotCallSelf': 'You cannot call yourself.',
       'callCalling': 'Calling...',
       'callRinging': 'Ringing...',
@@ -925,6 +952,15 @@ class AppSettings {
       'video': 'Video',
       'dialHint': 'Marca un número y llama o escribe a la persona',
       'error': 'Algo salió mal. Inténtalo de nuevo.',
+      'messageFailed': 'Mensaje no enviado. Toca para reintentar.',
+      'retrySend': 'Reintentar el envío',
+      'loadOlder': 'Cargar mensajes más antiguos',
+      'accountBanned': 'Cuenta bloqueada',
+      'accountBannedText':
+          'Tu cuenta ha sido bloqueada por la administración. Contacta con soporte si crees que es un error.',
+      'pendingLogoutWarning':
+          'Algunos mensajes aún están esperando enviarse. Si cierras sesión ahora, se perderán. ¿Cerrar sesión de todos modos?',
+      'ownNumber': 'Es tu propio número.',
       'cannotCallSelf': 'No puedes llamarte a ti mismo.',
       'callCalling': 'Llamando...',
       'callRinging': 'Sonando...',

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Kach pèsistan Ken Messenger (yon fichye JSON pa kont, nan dosye
@@ -33,7 +35,9 @@ class OfflineCache {
     try {
       final file = await _fileFor(ownerId);
       if (!await file.exists()) return null;
-      final decoded = jsonDecode(await file.readAsString());
+      // Dekodaj la nan yon isolate: gwo kach la pa bloke premye ekran an.
+      final raw = await file.readAsString();
+      final decoded = await compute(_decodeJson, raw);
       if (decoded is! Map) return null;
       final data = Map<String, dynamic>.from(decoded);
       if (data['owner']?.toString() != ownerId) return null;
@@ -43,13 +47,31 @@ class OfflineCache {
     }
   }
 
+  Future<void> _saveChain = Future.value();
+
+  /// Ekri sèlman kle yo bay yo, kenbe lòt kle yo (chat + statut
+  /// pataje menm fichye a san yo pa efase youn lòt). Ekriti yo
+  /// pase youn apre lòt, pa an menm tan.
+  Future<void> saveMerged(String ownerId, Map<String, dynamic> partial) {
+    final run = _saveChain.then((_) async {
+      final existing = await load(ownerId) ?? <String, dynamic>{};
+      existing.addAll(partial);
+      existing['owner'] = ownerId;
+      await save(ownerId, existing);
+    });
+    _saveChain = run.catchError((_) {});
+    return run;
+  }
+
   /// Ekri kach la atomikman (fichye tanporè + rename) pou yon
   /// koupe kouran nan mitan ekriti a pa koronpi ansyen kach la.
   Future<void> save(String ownerId, Map<String, dynamic> data) async {
     try {
       final file = await _fileFor(ownerId);
       final tmp = File('${file.path}.tmp');
-      await tmp.writeAsString(jsonEncode(data), flush: true);
+      // Ankòdaj la nan yon isolate: ekriti kach la pa fè jank sou UI a.
+      final encoded = await compute(_encodeJson, data);
+      await tmp.writeAsString(encoded, flush: true);
       await tmp.rename(file.path);
     } catch (_) {
       // Kach la pa janm bloke app la.
@@ -86,3 +108,6 @@ bool isNetworkError(Object error) {
       raw.contains('timeoutexception') ||
       raw.contains('timed out');
 }
+
+Object? _decodeJson(String raw) => jsonDecode(raw);
+String _encodeJson(Map<String, dynamic> data) => jsonEncode(data);

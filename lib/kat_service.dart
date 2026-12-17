@@ -136,11 +136,29 @@ class KatService {
   static final Map<String, _KatFeed> _feeds = {};
 
   Stream<(KatState?, List<String>)> stream(String sessionId) {
-    final feed = _feeds.putIfAbsent(
-      sessionId,
-      () => _KatFeed(sessionId, _client, myId ?? ''),
-    );
+    final uid = myId ?? '';
+    var feed = _feeds[sessionId];
+    // Feed ansyen kont lan pa janm sèvi pou nouvo kont lan.
+    if (feed != null && feed._myId != uid) {
+      feed.dispose();
+      _feeds.remove(sessionId);
+      feed = null;
+    }
+    feed ??= _KatFeed(sessionId, _client, uid);
+    _feeds[sessionId] = feed;
     return feed.stream;
+  }
+
+  static void clearAllFeeds() {
+    for (final feed in _feeds.values.toList()) {
+      feed.dispose();
+    }
+    _feeds.clear();
+  }
+
+  static void _releaseFeed(String sessionId, _KatFeed feed) {
+    if (identical(_feeds[sessionId], feed)) _feeds.remove(sessionId);
+    feed.dispose();
   }
 
   /// Resinkronizasyon silansye: yon sèl SELECT, san rafrechi,
@@ -157,12 +175,14 @@ class KatService {
     String card,
     List<int> groups,
   ) async {
-    final result = await _client.rpc('kat_move', params: {
-      'p_session_id': sessionId,
-      'p_action': action,
-      'p_card': card,
-      'p_groups': groups,
-    });
+    final result = await _client
+        .rpc('kat_move', params: {
+          'p_session_id': sessionId,
+          'p_action': action,
+          'p_card': card,
+          'p_groups': groups,
+        })
+        .timeout(const Duration(seconds: 15));
     final map = Map<String, dynamic>.from(result as Map);
     // Echo lokal imedyat: ekran mwen mete ajou touswit.
     final feed = _feeds[sessionId];
@@ -192,13 +212,32 @@ class _KatFeed {
   List<String> _hand = const [];
   bool _started = false;
   bool _hasValue = false;
+  int _listeners = 0;
+  RealtimeChannel? _channel;
+  bool _disposed = false;
 
   Stream<(KatState?, List<String>)> get stream => Stream.multi((multi) {
+        _listeners++;
         _start();
         if (_hasValue) multi.add((_state, _hand));
         final sub = _controller.stream.listen(multi.add);
-        multi.onCancel = () => sub.cancel();
+        multi.onCancel = () async {
+          await sub.cancel();
+          _listeners--;
+          if (_listeners <= 0 && !_disposed) {
+            KatService._releaseFeed(sessionId, this);
+          }
+        };
       });
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    final channel = _channel;
+    _channel = null;
+    if (channel != null) unawaited(_client.removeChannel(channel));
+    unawaited(_controller.close());
+  }
 
   void emit(KatState? state, List<String> hand) {
     _state = state;
@@ -210,6 +249,7 @@ class _KatFeed {
   void _emitCurrent() => emit(_state, _hand);
 
   bool _refetching = false;
+  bool _refetchAgain = false;
 
   /// Yon sèl SELECT eta + men, emèt si eta a chanje. Pa janm
   /// kouvri yon eta ki pi resan ki rive pandan SELECT la:
@@ -217,28 +257,38 @@ class _KatFeed {
   /// sèlman emèt lè kontni an diferan de sa nou genyen an epi
   /// okenn evènman realtime pa rive pandan apèl la.
   Future<void> refetch() async {
-    if (_refetching) return;
+    if (_disposed) return;
+    if (_refetching) {
+      _refetchAgain = true;
+      return;
+    }
     _refetching = true;
     final before = _state;
+    final beforeHand = _hand;
     try {
-      final stateRows = await _client
-          .from('kat_state')
-          .select()
-          .eq('session_id', sessionId)
-          .limit(1);
-      final handRows = await _client
-          .from('kat_hands')
-          .select()
-          .eq('session_id', sessionId)
-          .eq('user_id', _myId)
-          .limit(1);
-      if (!identical(_state, before)) return; // realtime pi resan
-      if (stateRows.isNotEmpty) {
+      final results = await Future.wait<List<dynamic>>([
+        _client
+            .from('kat_state')
+            .select()
+            .eq('session_id', sessionId)
+            .limit(1),
+        _client
+            .from('kat_hands')
+            .select()
+            .eq('session_id', sessionId)
+            .eq('user_id', _myId)
+            .limit(1),
+      ]).timeout(const Duration(seconds: 15));
+      if (_disposed) return;
+      final stateRows = results[0];
+      final handRows = results[1];
+      // Ni eta a ni men an pa retounen an aryè sou realtime la.
+      if (identical(_state, before) && stateRows.isNotEmpty) {
         _state =
-            KatState.fromRow(Map<String, dynamic>.from(stateRows.first));
+            KatState.fromRow(Map<String, dynamic>.from(stateRows.first as Map));
       }
-      if (handRows.isNotEmpty) {
-        _hand = ((handRows.first['cards'] as List?) ?? const [])
+      if (identical(_hand, beforeHand) && handRows.isNotEmpty) {
+        _hand = (((handRows.first as Map)['cards'] as List?) ?? const [])
             .map((e) => e.toString())
             .toList();
       }
@@ -246,6 +296,10 @@ class _KatFeed {
     } catch (_) {
     } finally {
       _refetching = false;
+      if (_refetchAgain && !_disposed) {
+        _refetchAgain = false;
+        unawaited(refetch());
+      }
     }
   }
 
@@ -253,7 +307,7 @@ class _KatFeed {
     if (_started) return;
     _started = true;
     unawaited(refetch());
-    _client
+    _channel = _client
         .channel('ken-kat-$sessionId')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,

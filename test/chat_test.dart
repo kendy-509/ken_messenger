@@ -40,8 +40,8 @@ void main() {
       expect(tickState(message(), otherOnline: false), TickState.sent);
     });
 
-    test('✓✓ lè li online men poko li', () {
-      expect(tickState(message(), otherOnline: true), TickState.delivered);
+    test('✓ sèlman lè li online men sèvè a poko di delivered (C1)', () {
+      expect(tickState(message(), otherOnline: true), TickState.sent);
     });
 
     test('✓✓ lè telefòn li resevwa l', () {
@@ -217,9 +217,11 @@ void main() {
   test('Fond d\'écran: preset yo + foto URL', () {
     expect(wallpaperPresets.length, greaterThanOrEqualTo(6));
     expect(wallpaperDecoration('preset:blue', false).gradient, isNotNull);
+    // Foto URL la pase pa CachedNetImage (kach disk) nan paj la,
+    // pa NetworkImage nan decoration an ankò.
     expect(
       wallpaperDecoration('https://example.com/bg.jpg', false).image,
-      isNotNull,
+      isNull,
     );
     expect(wallpaperDecoration('default', true).gradient, isNotNull);
     // Fond pa defo a rete blan; 5 foto yo se chwa anplis.
@@ -277,8 +279,8 @@ void main() {
     expect(find.text('Bonsoir baz'), findsOneWidget);
     expect(find.text('Bonjou Kendy'), findsOneWidget);
     expect(find.text('18:41'), findsNWidgets(2));
-    // Tik ✓✓ pou mesaj mwen an (li online, poko li).
-    expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
+    // Tik ✓ sèlman: online pa vle di delivered (C1, tik onèt).
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
   });
 
   test('Repons statut: aperçu a soti nan liy sèvè a', () {

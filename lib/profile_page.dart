@@ -6,24 +6,43 @@ import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'chat_service.dart';
 import 'contacts_page.dart';
+import 'nav.dart';
 import 'welcome_page.dart';
 
 /// Paj pwofil la, menm jan ak modèl la: tit Profil, kat foto+non+nimewo,
 /// seksyon Compte / Préférences / Support. Tout bouton fonksyonèl,
 /// tout done sou sèvè a.
-class ProfilePage extends StatelessWidget {
+class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key, required this.dark});
 
   final bool dark;
 
   @override
-  Widget build(BuildContext context) {
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  // Stream lan kreye yon sèl fwa: rebuild yo pa re-lanse SELECT/channel.
+  late final Stream<Map<String, dynamic>?> _profileStream = AuthService.instance
+      .myProfileStream();
+
+  @override
+  void initState() {
+    super.initState();
     AdminService.instance.loadAdminIds();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
     final card = dark ? const Color(0xFF17171B) : Colors.white;
+    // Stream pataje a (yon sèl abònman pa kont, C27), kreye yon
+    // sèl fwa nan _profileStream (pa nan build).
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -36,7 +55,7 @@ class ProfilePage extends StatelessWidget {
         ),
         SafeArea(
           child: StreamBuilder<Map<String, dynamic>?>(
-            stream: AuthService.instance.myProfileStream(),
+            stream: _profileStream,
             builder: (context, snapshot) {
               final profile = snapshot.data;
               final name =
@@ -63,8 +82,9 @@ class ProfilePage extends StatelessWidget {
                       borderRadius: BorderRadius.circular(24),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black
-                              .withValues(alpha: dark ? 0.35 : 0.06),
+                          color: Colors.black.withValues(
+                            alpha: dark ? 0.35 : 0.06,
+                          ),
                           blurRadius: 18,
                           offset: const Offset(0, 6),
                         ),
@@ -73,10 +93,11 @@ class ProfilePage extends StatelessWidget {
                     child: Row(
                       children: [
                         PersonAvatar(
-                            name: name,
-                            radius: 32,
-                            photoUrl: photo,
-                            openOnTap: true),
+                          name: name,
+                          radius: 32,
+                          photoUrl: photo,
+                          openOnTap: true,
+                        ),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(
@@ -252,37 +273,43 @@ class ProfilePage extends StatelessWidget {
   }
 
   void _push(BuildContext context, Widget page) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => page),
-    );
+    safePush(context, MaterialPageRoute<void>(builder: (_) => page));
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
     final t = AppSettings.instance.t;
-    final yes = await showDialog<bool>(
+    final pending = ChatService.instance.pendingCount;
+    final ok = await safeShowDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        content: Text(t('logoutConfirm')),
+        title: Text(t('logout')),
+        content: Text(
+          pending > 0
+              ? '${t('logoutConfirm')}\n\n${t('pendingLogoutWarning')}'
+              : t('logoutConfirm'),
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(t('no')),
+            onPressed: () => safePop(dialogContext, false),
+            child: Text(t('cancel')),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              t('yes'),
-              style: const TextStyle(color: Color(0xFFE5484D)),
-            ),
+          FilledButton(
+            onPressed: () => safePop(dialogContext, true),
+            child: Text(t('logout')),
           ),
         ],
       ),
     );
-    if (yes != true || !context.mounted) return;
-    await AuthService.instance.signOut();
+    if (ok != true || !context.mounted) return;
+    try {
+      await AuthService.instance.signOut();
+    } catch (_) {
+      // Dekoneksyon lokal la fèt kanmenm nan signOut; si yon bagay
+      // echwe, nou pa kite moun lan bloke sou paj la.
+    }
     if (!context.mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
+    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
       MaterialPageRoute<void>(builder: (_) => const WelcomePage()),
       (_) => false,
     );
@@ -296,16 +323,12 @@ class _SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 26, 4, 10),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: color,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(4, 26, 4, 10),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
+    ),
+  );
 }
 
 class _Group extends StatelessWidget {
@@ -401,6 +424,8 @@ class ManageProfilePage extends StatefulWidget {
 class _ManageProfilePageState extends State<ManageProfilePage>
     with _SubPageMixin {
   late final TextEditingController _name;
+  late final TextEditingController _phone;
+  late final Stream<Map<String, dynamic>?> _profileStream;
   bool _loading = false;
 
   @override
@@ -412,21 +437,27 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     _name = TextEditingController(
       text: (widget.profile?['display_name'] as String?) ?? '',
     );
+    _phone = TextEditingController(
+      text: (widget.profile?['phone'] as String?) ?? '',
+    );
+    _profileStream = AuthService.instance.myProfileStream();
   }
 
   @override
   void dispose() {
     _name.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
   Future<void> _pickPhoto() async {
+    if (_loading) return;
     final picked = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       maxWidth: 800,
       imageQuality: 82,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() => _loading = true);
     try {
       final bytes = await picked.readAsBytes();
@@ -463,71 +494,88 @@ class _ManageProfilePageState extends State<ManageProfilePage>
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
-    final photo = widget.profile?['photo_url'] as String?;
-    final phone = (widget.profile?['phone'] as String?) ?? '';
-    return scaffold(
-      context,
-      t('manageProfile'),
-      Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Stack(
-                children: [
-                  PersonAvatar(
-                    name: (widget.profile?['display_name'] as String?) ??
-                        'Ken Messenger',
-                    radius: 52,
-                    photoUrl: photo,
-                    openOnTap: true,
-                  ),
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: Material(
-                      color: Colors.black,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: _loading ? null : _pickPhoto,
-                        child: const Padding(
-                          padding: EdgeInsets.all(9),
-                          child: Icon(Icons.camera_alt_rounded,
-                              size: 19, color: Colors.white),
+    return StreamBuilder<Map<String, dynamic>?>(
+      stream: _profileStream,
+      builder: (context, snapshot) {
+        // Pwofil an dirèk la: foto a ajou touswit apre chanjman an.
+        final live = snapshot.data ?? widget.profile;
+        final photo = live?['photo_url'] as String?;
+        final livePhone = (live?['phone'] as String?) ?? '';
+        if (livePhone.isNotEmpty && _phone.text != livePhone) {
+          _phone.text = livePhone;
+        }
+        return scaffold(
+          context,
+          t('manageProfile'),
+          Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Stack(
+                    children: [
+                      PersonAvatar(
+                        name:
+                            (live?['display_name'] as String?) ??
+                            'Ken Messenger',
+                        radius: 52,
+                        photoUrl: photo,
+                        openOnTap: true,
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Material(
+                          color: Colors.black,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: _loading ? null : _pickPhoto,
+                            child: const Padding(
+                              padding: EdgeInsets.all(9),
+                              child: Icon(
+                                Icons.camera_alt_rounded,
+                                size: 19,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  t('changePhoto'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14, color: sub),
+                ),
+                const SizedBox(height: 28),
+                TextField(
+                  controller: _name,
+                  style: TextStyle(color: fg, fontSize: 17),
+                  decoration: decoration(t('name')),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _phone,
+                  readOnly: true,
+                  style: TextStyle(color: sub, fontSize: 17),
+                  decoration: decoration(t('phone')),
+                ),
+                const SizedBox(height: 22),
+                blackButton(
+                  t('save'),
+                  _loading ? null : _saveName,
+                  loading: _loading,
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              t('changePhoto'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14, color: sub),
-            ),
-            const SizedBox(height: 28),
-            TextField(
-              controller: _name,
-              style: TextStyle(color: fg, fontSize: 17),
-              decoration: decoration(t('name')),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: TextEditingController(text: phone),
-              readOnly: true,
-              style: TextStyle(color: sub, fontSize: 17),
-              decoration: decoration(t('phone')),
-            ),
-            const SizedBox(height: 22),
-            blackButton(t('save'), _loading ? null : _saveName,
-                loading: _loading),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -544,7 +592,10 @@ class PasswordPage extends StatefulWidget {
 class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+  final _recoveryAnswer = TextEditingController();
+  String _recoveryQuestion = AuthService.recoveryQuestions.first;
   bool _loading = false;
+  bool _savingRecovery = false;
 
   @override
   bool get dark => widget.dark;
@@ -553,17 +604,26 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
   void dispose() {
     _password.dispose();
     _confirm.dispose();
+    _recoveryAnswer.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
+    if (_loading) return;
     final t = AppSettings.instance.t;
     if (_password.text != _confirm.text) {
       snack(context, t('passwordMismatch'));
       return;
     }
     if (_password.text.length < 6) {
-      snack(context, AuthService.friendlyError('password'));
+      snack(context, 'Mot de passe trop court (6 minimum).');
+      return;
+    }
+    if (_password.text.length > 72 || _password.text != _password.text.trim()) {
+      snack(
+        context,
+        'Mot de passe invalide : pas d\'espace au début ou à la fin.',
+      );
       return;
     }
     setState(() => _loading = true);
@@ -571,12 +631,41 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
       await AuthService.instance.changePassword(_password.text);
       if (!mounted) return;
       snack(context, t('passwordChanged'));
-      Navigator.of(context).pop();
+      safePop(context);
     } catch (_) {
       if (!mounted) return;
       snack(context, t('error'));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Kesyon sekirite rekiperasyon an: ansyen kont yo ka mete l
+  /// isit la; nouvo kont yo chwazi l nan enskripsyon an.
+  Future<void> _saveRecovery() async {
+    if (_savingRecovery) return;
+    final t = AppSettings.instance.t;
+    if (_recoveryAnswer.text.trim().length < 3) {
+      snack(
+        context,
+        'Répondez à la question de sécurité (3 caractères minimum).',
+      );
+      return;
+    }
+    setState(() => _savingRecovery = true);
+    try {
+      await AuthService.instance.setRecoveryQuestion(
+        question: _recoveryQuestion,
+        answer: _recoveryAnswer.text,
+      );
+      if (!mounted) return;
+      _recoveryAnswer.clear();
+      snack(context, t('saved'));
+    } catch (_) {
+      if (!mounted) return;
+      snack(context, t('error'));
+    } finally {
+      if (mounted) setState(() => _savingRecovery = false);
     }
   }
 
@@ -586,28 +675,83 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
     return scaffold(
       context,
       t('passwordSecurity'),
-      Padding(
+      ListView(
         padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _password,
-              obscureText: true,
-              style: TextStyle(color: fg, fontSize: 17),
-              decoration: decoration(t('newPassword')),
+        children: [
+          TextField(
+            controller: _password,
+            obscureText: true,
+            style: TextStyle(color: fg, fontSize: 17),
+            decoration: decoration(t('newPassword')),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _confirm,
+            obscureText: true,
+            style: TextStyle(color: fg, fontSize: 17),
+            decoration: decoration(t('confirmPassword')),
+          ),
+          const SizedBox(height: 22),
+          blackButton(t('save'), _loading ? null : _save, loading: _loading),
+          const SizedBox(height: 34),
+          Text(
+            'Question de sécurité',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: fg,
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _confirm,
-              obscureText: true,
-              style: TextStyle(color: fg, fontSize: 17),
-              decoration: decoration(t('confirmPassword')),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Si vous oubliez votre mot de passe, cette réponse '
+            'vous permettra de le récupérer. Retenez-la bien.',
+            style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            decoration: BoxDecoration(
+              color: field,
+              borderRadius: BorderRadius.circular(18),
             ),
-            const SizedBox(height: 22),
-            blackButton(t('save'), _loading ? null : _save, loading: _loading),
-          ],
-        ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: _recoveryQuestion,
+                isExpanded: true,
+                dropdownColor: field,
+                iconEnabledColor: sub,
+                style: TextStyle(fontSize: 15, color: fg),
+                items: [
+                  for (final q in AuthService.recoveryQuestions)
+                    DropdownMenuItem<String>(
+                      value: q,
+                      child: Text(q, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: _savingRecovery
+                    ? null
+                    : (q) {
+                        if (q == null) return;
+                        setState(() => _recoveryQuestion = q);
+                      },
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _recoveryAnswer,
+            enabled: !_savingRecovery,
+            style: TextStyle(color: fg, fontSize: 17),
+            decoration: decoration('Votre réponse'),
+          ),
+          const SizedBox(height: 22),
+          blackButton(
+            'Enregistrer la question',
+            _savingRecovery ? null : _saveRecovery,
+            loading: _savingRecovery,
+          ),
+        ],
       ),
     );
   }
@@ -640,17 +784,36 @@ class _NotificationsPageState extends State<NotificationsPage>
     _games = s['notif_games'] != false;
   }
 
-  Future<void> _save() async {
-    try {
-      await AuthService.instance.saveSettings({
-        'notif_messages': _messages,
-        'notif_calls': _calls,
-        'notif_games': _games,
-      });
-    } catch (_) {
-      if (!mounted) return;
-      snack(context, AppSettings.instance.t('error'));
-    }
+  // Save yo pase youn apre lòt: repons yo pa ka rive nan lòd
+  // envès epi ekraze nouvo valè a ak ansyen an.
+  Future<void> _saveChain = Future<void>.value();
+
+  Future<void> _save({
+    required bool messages,
+    required bool calls,
+    required bool games,
+  }) {
+    final values = {
+      'notif_messages': _messages,
+      'notif_calls': _calls,
+      'notif_games': _games,
+    };
+    _saveChain = _saveChain.then((_) async {
+      try {
+        await AuthService.instance.saveSettings(values);
+      } catch (_) {
+        // Sèvè a pa konfime: switch yo retounen jan yo te ye a
+        // (sèlman sa yo ki poko chanje ankò depi save la).
+        if (!mounted) return;
+        setState(() {
+          if (_messages == values['notif_messages']) _messages = messages;
+          if (_calls == values['notif_calls']) _calls = calls;
+          if (_games == values['notif_games']) _games = games;
+        });
+        snack(context, AppSettings.instance.t('error'));
+      }
+    });
+    return _saveChain;
   }
 
   Widget _toggle(String label, bool value, ValueChanged<bool> onChanged) {
@@ -673,8 +836,15 @@ class _NotificationsPageState extends State<NotificationsPage>
             activeThumbColor: Colors.white,
             activeTrackColor: Colors.black,
             onChanged: (v) {
+              final beforeMessages = _messages;
+              final beforeCalls = _calls;
+              final beforeGames = _games;
               onChanged(v);
-              _save();
+              _save(
+                messages: beforeMessages,
+                calls: beforeCalls,
+                games: beforeGames,
+              );
             },
           ),
         ],
@@ -692,8 +862,11 @@ class _NotificationsPageState extends State<NotificationsPage>
         padding: const EdgeInsets.all(22),
         child: Column(
           children: [
-            _toggle(t('notifMessages'), _messages,
-                (v) => setState(() => _messages = v)),
+            _toggle(
+              t('notifMessages'),
+              _messages,
+              (v) => setState(() => _messages = v),
+            ),
             _toggle(t('notifCalls'), _calls, (v) => setState(() => _calls = v)),
             _toggle(t('notifGames'), _games, (v) => setState(() => _games = v)),
           ],
@@ -704,11 +877,20 @@ class _NotificationsPageState extends State<NotificationsPage>
 }
 
 /// Lang: Français / Kreyòl / English / Español, sou sèvè a.
-class LanguagePage extends StatelessWidget with _SubPageMixin {
+class LanguagePage extends StatefulWidget {
   const LanguagePage({super.key, required this.dark});
 
-  @override
   final bool dark;
+
+  @override
+  State<LanguagePage> createState() => _LanguagePageState();
+}
+
+class _LanguagePageState extends State<LanguagePage> with _SubPageMixin {
+  bool _saving = false;
+
+  @override
+  bool get dark => widget.dark;
 
   @override
   Widget build(BuildContext context) {
@@ -728,21 +910,31 @@ class LanguagePage extends StatelessWidget with _SubPageMixin {
                 borderRadius: BorderRadius.circular(20),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(20),
-                  onTap: () async {
-                    AppSettings.instance.language.value = entry.key;
-                    try {
-                      await AuthService.instance
-                          .saveSettings({'language': entry.key});
-                    } catch (_) {
-                      if (!context.mounted) return;
-                      snack(context, t('error'));
-                    }
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop();
-                  },
+                  onTap: _saving
+                      ? null
+                      : () async {
+                          setState(() => _saving = true);
+                          final previous = AppSettings.instance.language.value;
+                          AppSettings.instance.language.value = entry.key;
+                          try {
+                            await AuthService.instance.saveSettings({
+                              'language': entry.key,
+                            });
+                          } catch (_) {
+                            AppSettings.instance.language.value = previous;
+                            if (!context.mounted) return;
+                            setState(() => _saving = false);
+                            snack(context, t('error'));
+                            return;
+                          }
+                          if (!context.mounted) return;
+                          safePop(context);
+                        },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 18),
+                      horizontal: 20,
+                      vertical: 18,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -756,8 +948,11 @@ class LanguagePage extends StatelessWidget with _SubPageMixin {
                           ),
                         ),
                         if (entry.key == current)
-                          const Icon(Icons.check_circle_rounded,
-                              color: Colors.black, size: 24),
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            color: Colors.black,
+                            size: 24,
+                          ),
                       ],
                     ),
                   ),
@@ -771,11 +966,20 @@ class LanguagePage extends StatelessWidget with _SubPageMixin {
 }
 
 /// Tèm Clair / Sombre, sou sèvè a.
-class ThemePage extends StatelessWidget with _SubPageMixin {
+class ThemePage extends StatefulWidget {
   const ThemePage({super.key, required this.dark});
 
-  @override
   final bool dark;
+
+  @override
+  State<ThemePage> createState() => _ThemePageState();
+}
+
+class _ThemePageState extends State<ThemePage> with _SubPageMixin {
+  bool _saving = false;
+
+  @override
+  bool get dark => widget.dark;
 
   @override
   Widget build(BuildContext context) {
@@ -789,17 +993,24 @@ class ThemePage extends StatelessWidget with _SubPageMixin {
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
-            onTap: () async {
-              AppSettings.instance.dark.value = value;
-              try {
-                await AuthService.instance.saveSettings({'dark': value});
-              } catch (_) {
-                if (!context.mounted) return;
-                snack(context, t('error'));
-              }
-              if (!context.mounted) return;
-              Navigator.of(context).pop();
-            },
+            onTap: _saving
+                ? null
+                : () async {
+                    setState(() => _saving = true);
+                    final previous = AppSettings.instance.dark.value;
+                    AppSettings.instance.dark.value = value;
+                    try {
+                      await AuthService.instance.saveSettings({'dark': value});
+                    } catch (_) {
+                      AppSettings.instance.dark.value = previous;
+                      if (!context.mounted) return;
+                      setState(() => _saving = false);
+                      snack(context, t('error'));
+                      return;
+                    }
+                    if (!context.mounted) return;
+                    safePop(context);
+                  },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
               child: Row(
@@ -817,8 +1028,11 @@ class ThemePage extends StatelessWidget with _SubPageMixin {
                     ),
                   ),
                   if (selected)
-                    const Icon(Icons.check_circle_rounded,
-                        color: Colors.black, size: 24),
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      color: Colors.black,
+                      size: 24,
+                    ),
                 ],
               ),
             ),
@@ -912,7 +1126,8 @@ class HelpPage extends StatelessWidget with _SubPageMixin {
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
-    const text = 'Bienvenue dans le centre d\'aide de Ken Messenger.\n\n'
+    const text =
+        'Bienvenue dans le centre d\'aide de Ken Messenger.\n\n'
         '• Pour commencer une conversation, appuyez sur « + New Chat » '
         'en bas de l\'écran.\n\n'
         '• Pour changer votre photo ou votre nom, allez dans '
@@ -928,10 +1143,7 @@ class HelpPage extends StatelessWidget with _SubPageMixin {
       ListView(
         padding: const EdgeInsets.all(22),
         children: [
-          Text(
-            text,
-            style: TextStyle(fontSize: 15.5, height: 1.55, color: fg),
-          ),
+          Text(text, style: TextStyle(fontSize: 15.5, height: 1.55, color: fg)),
         ],
       ),
     );
@@ -1015,6 +1227,11 @@ mixin _SubPageMixin {
         backgroundColor: Colors.transparent,
         elevation: 0,
         foregroundColor: fg,
+        // Flèch retou pwoteje: doub peze pa fèmen rasin lan.
+        leading: IconButton(
+          onPressed: () => safePop(context),
+          icon: Icon(Icons.arrow_back_rounded, color: fg),
+        ),
         title: Text(
           title,
           style: TextStyle(fontWeight: FontWeight.w800, color: fg),
@@ -1025,49 +1242,45 @@ mixin _SubPageMixin {
   }
 
   InputDecoration decoration(String hint) => InputDecoration(
-        hintText: hint,
-        hintStyle: TextStyle(color: sub),
-        filled: true,
-        fillColor: field,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide.none,
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
-      );
+    hintText: hint,
+    hintStyle: TextStyle(color: sub),
+    filled: true,
+    fillColor: field,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(18),
+      borderSide: BorderSide.none,
+    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
+  );
 
-  Widget blackButton(String label, VoidCallback? onPressed,
-          {bool loading = false}) =>
-      SizedBox(
-        height: 54,
-        child: FilledButton(
-          onPressed: onPressed,
-          style: FilledButton.styleFrom(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(27),
+  Widget blackButton(
+    String label,
+    VoidCallback? onPressed, {
+    bool loading = false,
+  }) => SizedBox(
+    height: 54,
+    child: FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
+      ),
+      child: loading
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: Colors.white,
+              ),
+            )
+          : Text(
+              label,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
-          ),
-          child: loading
-              ? const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: Colors.white,
-                  ),
-                )
-              : Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-        ),
-      );
+    ),
+  );
 
   void snack(BuildContext context, String message) {
     ScaffoldMessenger.of(context)

@@ -45,6 +45,7 @@ class _KatTableState extends State<KatTable>
   final Set<int> _selectedGroups = {};
   bool _busy = false;
   String _lastHandKey = '';
+  String _lastGroupsKey = '';
   String? _turnId;
 
   String Function(String) get t => AppSettings.instance.t;
@@ -112,10 +113,18 @@ class _KatTableState extends State<KatTable>
       builder: (context, snap) {
         final state = snap.data?.$1;
         final hand = snap.data?.$2 ?? const <String>[];
-        // Men an chanje (kou/re-distribisyon): seleksyon an netwaye.
+        // Men an oswa tab la chanje: seleksyon an netwaye, endèks
+        // gwoup yo pa janm pwente sou move gwoup.
         final handKey = hand.join(',');
-        if (handKey != _lastHandKey) {
+        final groupsKey = state == null
+            ? ''
+            : state.groups.map((g) => g.cards.join('+')).join('|');
+        if (handKey != _lastHandKey || groupsKey != _lastGroupsKey) {
           _lastHandKey = handKey;
+          _lastGroupsKey = groupsKey;
+          _selectedGroups.removeWhere(
+            (i) => state == null || i >= state.groups.length,
+          );
           if (_selectedCard != null && !hand.contains(_selectedCard)) {
             _selectedCard = null;
             _selectedGroups.clear();
@@ -390,7 +399,7 @@ class _KatTableState extends State<KatTable>
               Expanded(
                 child: _actionButton(
                   label: canCapture
-                      ? '${t('katCapture')} +${_selectedGroups.fold(0, (sum, i) => sum + st.groups[i].cards.length) + 1}'
+                      ? '${t('katCapture')} +${_selectedGroups.where((i) => i < st.groups.length).fold(0, (sum, i) => sum + st.groups[i].cards.length) + 1}'
                       : t('katCapture'),
                   enabled: _myTurn && canCapture && !_busy,
                   bg: const Color(0xFFF5A623),

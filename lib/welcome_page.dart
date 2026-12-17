@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'login_page.dart';
+import 'nav.dart';
 
 /// Entèfas 1: modèl Kendy a 100% — fon karo gri, 3 kat foto,
 /// gwo kat blan anba, bouton nwa « Commencer ».
@@ -46,7 +47,7 @@ class _WelcomePageState extends State<WelcomePage>
   }
 
   void _start() {
-    Navigator.of(context).push(
+    safePush(context,
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 650),
         pageBuilder: (_, __, ___) => const LoginPage(),
@@ -71,7 +72,7 @@ class _WelcomePageState extends State<WelcomePage>
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    return Scaffold(
+    return RootPopScope(child: Scaffold(
       backgroundColor: const Color(0xFFF4F4F2),
       body: Stack(
         children: [
@@ -110,7 +111,7 @@ class _WelcomePageState extends State<WelcomePage>
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

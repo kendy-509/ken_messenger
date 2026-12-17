@@ -13,7 +13,9 @@ import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'cached_image.dart';
 import 'contacts_page.dart';
+import 'nav.dart';
 import 'status_service.dart';
 
 /// Pati STATUT la: sèk yo anlè Akèy la, kreyasyon (tèks ak 6 background,
@@ -72,31 +74,35 @@ class _StatusRowState extends State<StatusRow> {
         final others = groups.where((g) => !g.isMine).toList();
         return SizedBox(
           height: 102,
-          child: ListView(
+          child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(right: 4),
-            children: [
-              _OwnCircle(dark: dark, group: mine, groups: groups),
-              for (final group in others)
-                Padding(
-                  padding: const EdgeInsets.only(left: 16),
-                  child: _StatusCircle(
-                    name: group.ownerName,
-                    photoUrl: group.ownerPhotoUrl,
-                    unseen: group.hasUnseen,
-                    ownerIsAdmin: group.ownerIsAdmin,
-                    fg: fg,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => StatusViewerPage(
-                          groups: groups,
-                          initialGroup: groups.indexOf(group),
-                        ),
+            itemCount: others.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return _OwnCircle(dark: dark, group: mine, groups: groups);
+              }
+              final group = others[index - 1];
+              return Padding(
+                key: ValueKey(group.ownerId),
+                padding: const EdgeInsets.only(left: 16),
+                child: _StatusCircle(
+                  name: group.ownerName,
+                  photoUrl: group.ownerPhotoUrl,
+                  unseen: group.hasUnseen,
+                  ownerIsAdmin: group.ownerIsAdmin,
+                  fg: fg,
+                  onTap: () => safePush(context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => StatusViewerPage(
+                        groups: groups,
+                        initialGroup: groups.indexOf(group),
                       ),
                     ),
                   ),
                 ),
-            ],
+              );
+            },
           ),
         );
       },
@@ -104,7 +110,7 @@ class _StatusRowState extends State<StatusRow> {
   }
 }
 
-class _OwnCircle extends StatelessWidget {
+class _OwnCircle extends StatefulWidget {
   const _OwnCircle({
     required this.dark,
     required this.group,
@@ -116,11 +122,23 @@ class _OwnCircle extends StatelessWidget {
   final List<StatusGroup> groups;
 
   @override
+  State<_OwnCircle> createState() => _OwnCircleState();
+}
+
+class _OwnCircleState extends State<_OwnCircle> {
+  // Stream lan kreye yon sèl fwa, pa chak build.
+  late final Stream<Map<String, dynamic>?> _profileStream =
+      AuthService.instance.myProfileStream();
+
+  @override
   Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final group = widget.group;
+    final groups = widget.groups;
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
     return StreamBuilder<Map<String, dynamic>?>(
-      stream: AuthService.instance.myProfileStream(),
+      stream: _profileStream,
       builder: (context, snapshot) {
         final profile = snapshot.data;
         final name = (profile?['display_name'] as String?) ?? '';
@@ -134,11 +152,11 @@ class _OwnCircle extends StatelessWidget {
                     if (group == null) {
                       showStatusCreateSheet(context, dark);
                     } else {
-                      Navigator.of(context).push(
+                      safePush(context,
                         MaterialPageRoute<void>(
                           builder: (_) => StatusViewerPage(
                             groups: groups,
-                            initialGroup: groups.indexOf(group!),
+                            initialGroup: groups.indexOf(group),
                           ),
                         ),
                       );
@@ -272,7 +290,7 @@ class _StatusCircle extends StatelessWidget {
 void showStatusCreateSheet(BuildContext context, bool dark) {
   final t = AppSettings.instance.t;
   final navigator = Navigator.of(context);
-  showGeneralDialog<void>(
+  safeShowGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'status-create',
@@ -283,8 +301,12 @@ void showStatusCreateSheet(BuildContext context, bool dark) {
       final curved =
           CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
       void open(Widget page) {
-        Navigator.of(dialogContext).pop();
-        navigator.push(MaterialPageRoute<void>(builder: (_) => page));
+        if (!safePop(dialogContext)) return;
+        safePushNavigator(
+          navigator,
+          MaterialPageRoute<void>(builder: (_) => page),
+          sourceRoute: ModalRoute.of(dialogContext),
+        );
       }
 
       return BackdropFilter(
@@ -333,20 +355,24 @@ void showStatusCreateSheet(BuildContext context, bool dark) {
                               icon: Icons.image_outlined,
                               title: t('statusPhoto'),
                               onTap: () async {
-                                Navigator.of(dialogContext).pop();
+                                final sourceRoute =
+                                    ModalRoute.of(dialogContext);
+                                if (!safePop(dialogContext)) return;
                                 final picked = await ImagePicker().pickImage(
                                   source: ImageSource.gallery,
                                   imageQuality: 82,
                                   maxWidth: 1440,
                                 );
                                 if (picked == null) return;
-                                navigator.push(
+                                safePushNavigator(
+                                  navigator,
                                   MaterialPageRoute<void>(
                                     builder: (_) => StatusPhotoPage(
                                       dark: dark,
                                       file: picked,
                                     ),
                                   ),
+                                  sourceRoute: sourceRoute,
                                 );
                               },
                             ),
@@ -355,18 +381,22 @@ void showStatusCreateSheet(BuildContext context, bool dark) {
                               icon: Icons.videocam_outlined,
                               title: t('statusVideo'),
                               onTap: () async {
-                                Navigator.of(dialogContext).pop();
+                                final sourceRoute =
+                                    ModalRoute.of(dialogContext);
+                                if (!safePop(dialogContext)) return;
                                 final picked = await ImagePicker().pickVideo(
                                   source: ImageSource.gallery,
                                 );
                                 if (picked == null) return;
-                                navigator.push(
+                                safePushNavigator(
+                                  navigator,
                                   MaterialPageRoute<void>(
                                     builder: (_) => StatusVideoPage(
                                       dark: dark,
                                       file: picked,
                                     ),
                                   ),
+                                  sourceRoute: sourceRoute,
                                 );
                               },
                             ),
@@ -391,7 +421,7 @@ void showStatusCreateSheet(BuildContext context, bool dark) {
                         width: 190,
                         height: 54,
                         child: FilledButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          onPressed: () => safePop(dialogContext),
                           style: FilledButton.styleFrom(
                             backgroundColor: Colors.black,
                             foregroundColor: Colors.white,
@@ -526,14 +556,17 @@ class _PublishBar extends StatelessWidget {
 }
 
 class _CloseButton extends StatelessWidget {
-  const _CloseButton({this.light = false});
+  const _CloseButton({this.light = false, this.enabled = true});
 
   final bool light;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      onPressed: () => Navigator.of(context).pop(),
+      // Pandan piblikasyon an, X la dezaktive: statut la pa
+      // pibliye an silans apre moun lan fèmen paj la.
+      onPressed: enabled ? () => safePop(context) : null,
       icon: Icon(
         Icons.close_rounded,
         size: 27,
@@ -586,7 +619,7 @@ class _StatusTextPageState extends State<StatusTextPage> {
       );
       if (!mounted) return;
       _toast(context, AppSettings.instance.t('statusPublished'));
-      Navigator.of(context).pop();
+      safePop(context);
     } catch (_) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -608,7 +641,7 @@ class _StatusTextPageState extends State<StatusTextPage> {
               children: [
                 Row(
                   children: [
-                    const _CloseButton(),
+                    _CloseButton(enabled: !_busy),
                     const Spacer(),
                     Padding(
                       padding: const EdgeInsets.only(right: 16),
@@ -743,7 +776,7 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
       );
       if (!mounted) return;
       _toast(context, AppSettings.instance.t('statusPublished'));
-      Navigator.of(context).pop();
+      safePop(context);
     } catch (_) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -766,7 +799,7 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
               children: [
                 Row(
                   children: [
-                    const _CloseButton(light: true),
+                    _CloseButton(light: true, enabled: !_busy),
                     const Spacer(),
                     Padding(
                       padding: const EdgeInsets.only(right: 16),
@@ -847,7 +880,7 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
     } catch (_) {
       if (mounted) {
         _toast(context, AppSettings.instance.t('error'));
-        Navigator.of(context).pop();
+        safePop(context);
       }
     }
   }
@@ -888,7 +921,7 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
       );
       if (!mounted) return;
       _toast(context, AppSettings.instance.t('statusPublished'));
-      Navigator.of(context).pop();
+      safePop(context);
     } catch (_) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -911,7 +944,7 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
           children: [
             Row(
               children: [
-                const _CloseButton(light: true),
+                _CloseButton(light: true, enabled: !_busy),
                 const Spacer(),
                 Padding(
                   padding: const EdgeInsets.only(right: 16),
@@ -1025,6 +1058,7 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
   int _seconds = 0;
   bool _recording = false;
   bool _busy = false;
+  bool _startingRecord = false;
 
   @override
   void dispose() {
@@ -1044,6 +1078,10 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
       await _stop();
       return;
     }
+    // Drapo a mete anvan premye await la: doub peze pa demare
+    // 2 anrejistreman an paralèl.
+    if (_startingRecord) return;
+    _startingRecord = true;
     try {
       // Anrejistrè a kreye parese, sèlman lè yo peze mikwo a.
       _recorder ??= AudioRecorder();
@@ -1073,6 +1111,8 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
       });
     } catch (_) {
       if (mounted) _toast(context, AppSettings.instance.t('error'));
+    } finally {
+      _startingRecord = false;
     }
   }
 
@@ -1101,7 +1141,7 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
       );
       if (!mounted) return;
       _toast(context, AppSettings.instance.t('statusPublished'));
-      Navigator.of(context).pop();
+      safePop(context);
     } catch (_) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -1122,7 +1162,7 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
             Row(
               children: [
                 IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: _busy ? null : () => safePop(context),
                   icon: Icon(Icons.close_rounded, size: 27, color: fg),
                 ),
                 const Spacer(),
@@ -1225,8 +1265,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   late int _groupIndex;
   int _itemIndex = 0;
   int _itemSeq = 0;
-  double _progress = 0;
+  final ValueNotifier<double> _progress = ValueNotifier(0);
   bool _paused = false;
+  DateTime? _sheetClosedAt;
   bool _liked = false;
   int _views = 0;
   int _likes = 0;
@@ -1234,6 +1275,8 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   StreamSubscription<List<StatusViewer>>? _viewersSub;
   StreamSubscription<List<StatusViewer>>? _likersSub;
   VideoPlayerController? _video;
+  VideoPlayerController? _nextVideo;
+  String? _nextVideoItemId;
   AudioPlayer? _audio;
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
@@ -1241,6 +1284,21 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   bool _zoomed = false;
   late List<StatusGroup> _groups;
   StreamSubscription<List<StatusGroup>>? _groupsSub;
+  bool _closed = false;
+  bool _likeBusy = false;
+  bool _replyBusy = false;
+
+  /// Yon sèl pwopriyetè navigasyon an: viewer a fèmen yon sèl fwa.
+  void _closeViewer() {
+    if (_closed || !mounted) return;
+    // safePop: si yon dialog/fèy anlè viewer a, nou pa fèmen dialog
+    // la; _closed rete false pou yon lòt esè ka fèmen viewer a vre.
+    if (safePop(context)) {
+      _closed = true;
+    } else if (!Navigator.of(context).canPop()) {
+      _closed = true;
+    }
+  }
 
   StatusGroup get _group => _groups[_groupIndex];
   StatusItem get _item => _group.items[_itemIndex];
@@ -1269,6 +1327,8 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _progress.dispose();
+    _nextVideo?.dispose();
     _groupsSub?.cancel();
     _viewersSub?.cancel();
     _likersSub?.cancel();
@@ -1284,7 +1344,13 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   /// statut la si l toujou la; si yo efase l / li ekspire pandan w
   /// ap gade l, pase nan pwochen an oswa fèmen si pa genyen ankò.
   void _onGroupsChanged(List<StatusGroup> groups) {
-    if (!mounted || groups.isEmpty) return;
+    if (!mounted || _closed) return;
+    if (groups.isEmpty) {
+      // Tout statut yo disparèt: viewer a fèmen, li pa rete sou
+      // ansyen done.
+      _closeViewer();
+      return;
+    }
     final currentId = _item.id;
     final currentOwner = _group.ownerId;
     for (var g = 0; g < groups.length; g++) {
@@ -1311,7 +1377,38 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       setState(() => _itemIndex = 0);
       _startItem();
     } else {
-      Navigator.of(context).pop();
+      _closeViewer();
+    }
+  }
+
+  /// Prechaje pwochen statut la pandan aktyèl la ap jwe: foto a
+  /// nan kach disk la, videyo a prepare an poz. Pa gen ekran
+  /// nwa/vid lè yo pase nan pwochen an.
+  void _preloadNext() {
+    StatusItem? next;
+    if (_itemIndex < _group.items.length - 1) {
+      next = _group.items[_itemIndex + 1];
+    } else if (_groupIndex < _groups.length - 1) {
+      next = _groups[_groupIndex + 1].items.firstOrNull;
+    }
+    if (next == null) return;
+    if (next.kind == 'photo') {
+      CachedImageCache.warm(next.mediaUrl);
+    } else if (next.kind == 'video' &&
+        next.mediaUrl != null &&
+        _nextVideoItemId != next.id) {
+      final item = next;
+      _nextVideoItemId = item.id;
+      final controller =
+          VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
+      _nextVideo = controller;
+      unawaited(() async {
+        try {
+          await controller.initialize();
+          await controller
+              .seekTo(Duration(milliseconds: item.mediaStartMs));
+        } catch (_) {}
+      }());
     }
   }
 
@@ -1327,12 +1424,19 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     await oldAudio?.dispose();
     if (!mounted || itemSeq != _itemSeq) return;
 
-    _progress = 0;
+    _progress.value = 0;
     _paused = false;
     _zoomed = false;
     _zoomController.value = Matrix4.identity();
     final item = _item;
-    if (!_group.isMine) StatusService.instance.markSeen(item.id);
+    if (!_group.isMine) {
+      // « Wè » apre ~1 segond sou menm statut la, konfime sou sèvè a.
+      Timer(const Duration(milliseconds: 900), () {
+        if (mounted && !_closed && _item.id == item.id) {
+          StatusService.instance.markSeen(item.id);
+        }
+      });
+    }
     _liked = false;
     _views = 0;
     _likes = 0;
@@ -1348,14 +1452,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _likersSub?.cancel();
     _likersSub = null;
     if (_group.isMine) {
-      StatusService.instance.counts(item.id).then((value) {
-        if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
-          setState(() {
-            _views = value.views;
-            _likes = value.likes;
-          });
-        }
-      }).catchError((_) {});
+      // Kontè yo = longè lis stream yo sèlman (pa gen counts()
+      // anplis, pa gen trip kontè). Menm stream pataje ak fèy
+      // lis vues/likes la.
       // Kontè vues la an tan reyèl, apati vrè done sèvè a.
       _viewersSub =
           StatusService.instance.viewersStream(item).listen((viewers) {
@@ -1371,17 +1470,29 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       }, onError: (_) {});
     }
 
+    _preloadNext();
     if (item.kind == 'video' && item.mediaUrl != null) {
-      final controller =
+      final prepared =
+          _nextVideoItemId == item.id ? _nextVideo : null;
+      if (prepared != null) {
+        _nextVideo = null;
+        _nextVideoItemId = null;
+      }
+      final controller = prepared ??
           VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
       _video = controller;
       try {
-        await controller.initialize();
+        if (!controller.value.isInitialized) {
+          await controller
+              .initialize()
+              .timeout(const Duration(seconds: 10));
+          await controller
+              .seekTo(Duration(milliseconds: item.mediaStartMs));
+        }
         if (!mounted || itemSeq != _itemSeq) {
           await controller.dispose();
           return;
         }
-        await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
         await controller.play();
       } catch (_) {
         // Si videyo a pa chaje, ba a kontinye epi li pase apre 15 s.
@@ -1412,12 +1523,12 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       if (item.kind == 'video' && video != null && video.value.isInitialized) {
         final posMs = video.value.position.inMilliseconds;
         final elapsed = posMs - item.mediaStartMs;
-        setState(() => _progress = (elapsed / totalMs).clamp(0, 1));
+        _progress.value = (elapsed / totalMs).clamp(0, 1);
         if (elapsed >= totalMs) _next();
         return;
       }
-      setState(() => _progress += 50 / totalMs);
-      if (_progress >= 1) _next();
+      _progress.value += 50 / totalMs;
+      if (_progress.value >= 1) _next();
     });
   }
 
@@ -1444,7 +1555,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       });
       _startItem();
     } else {
-      Navigator.of(context).pop();
+      _closeViewer();
     }
   }
 
@@ -1459,37 +1570,52 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       });
       _startItem();
     } else {
-      setState(() => _progress = 0);
+      _progress.value = 0;
       _startItem();
     }
   }
 
   Future<void> _toggleLike() async {
+    if (_likeBusy) return;
+    _likeBusy = true;
+    final itemId = _item.id;
     try {
-      final liked = await StatusService.instance.toggleLike(_item.id);
-      if (mounted) setState(() => _liked = liked);
+      final liked = await StatusService.instance.toggleLike(itemId);
+      if (mounted && _item.id == itemId) {
+        setState(() => _liked = liked);
+      }
     } catch (_) {
       if (mounted) _toast(context, AppSettings.instance.t('error'));
+    } finally {
+      _likeBusy = false;
     }
   }
 
   Future<void> _sendReply() async {
+    if (_replyBusy) return;
     final body = _reply.text.trim();
     if (body.isEmpty) return;
-    _reply.clear();
-    _replyFocus.unfocus();
+    _replyBusy = true;
+    final item = _item;
     try {
-      await StatusService.instance.reply(_item, body);
-      if (mounted) _toast(context, AppSettings.instance.t('replySent'));
+      await StatusService.instance.reply(item, body);
+      // Tèks la efase sèlman apre sèvè a konfime.
+      if (mounted) {
+        _reply.clear();
+        _replyFocus.unfocus();
+        _toast(context, AppSettings.instance.t('replySent'));
+      }
     } catch (_) {
       if (mounted) _toast(context, AppSettings.instance.t('error'));
+    } finally {
+      _replyBusy = false;
     }
   }
 
   Future<void> _delete() async {
     final t = AppSettings.instance.t;
     _pause();
-    final confirmed = await showDialog<bool>(
+    final confirmed = await safeShowDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(
@@ -1498,11 +1624,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         content: Text(t('deleteStatusConfirm')),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => safePop(dialogContext, false),
             child: Text(t('no')),
           ),
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => safePop(dialogContext, true),
             child: Text(
               t('yes'),
               style: const TextStyle(color: Color(0xFFE5484D)),
@@ -1515,11 +1641,13 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       _resume();
       return;
     }
+    final deletingId = _item.id;
     try {
       await StatusService.instance.deleteStatus(_item);
-      if (!mounted) return;
+      if (!mounted || _closed) return;
       _toast(context, t('statusDeleted'));
-      Navigator.of(context).pop();
+      // Si stream lan deja avanse sou yon lòt statut, pa fèmen l.
+      if (_item.id == deletingId) _closeViewer();
     } catch (_) {
       if (!mounted) return;
       _toast(context, t('error'));
@@ -1554,7 +1682,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     Color iconColor = _blue,
   }) {
     _pause();
-    showModalBottomSheet<void>(
+    safeShowModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1715,13 +1843,18 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
           ),
         ),
       ),
-    ).whenComplete(_resume);
+    ).whenComplete(() {
+      // Tape ki fèmen fèy la pa dwe tonbe sou zòn tape a epi
+      // sote yon statut: nou inyore tape yo pandan 400 ms.
+      _sheetClosedAt = DateTime.now();
+      _resume();
+    });
   }
 
   void _showReplies() {
     final t = AppSettings.instance.t;
     _pause();
-    showModalBottomSheet<void>(
+    safeShowModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1902,7 +2035,12 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
           ),
         ),
       ),
-    ).whenComplete(_resume);
+    ).whenComplete(() {
+      // Tape ki fèmen fèy la pa dwe tonbe sou zòn tape a epi
+      // sote yon statut: nou inyore tape yo pandan 400 ms.
+      _sheetClosedAt = DateTime.now();
+      _resume();
+    });
   }
 
   Widget _content() {
@@ -1930,13 +2068,14 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                 }
                 if (mounted) setState(() {});
               },
-              child: Image.network(
-                item.mediaUrl ?? '',
+              child: CachedNetImage(
+                url: item.mediaUrl ?? '',
                 fit: BoxFit.contain,
                 width: double.infinity,
                 height: double.infinity,
-                gaplessPlayback: true,
-                errorBuilder: (_, __, ___) => const Center(
+                cacheWidth: 1080,
+                placeholder: const ColoredBox(color: Colors.black),
+                errorWidget: const Center(
                   child: Icon(Icons.image_outlined,
                       size: 54, color: Colors.white38),
                 ),
@@ -2089,6 +2228,12 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
               onTapUp: _zoomed
                   ? null
                   : (details) {
+                      final closedAt = _sheetClosedAt;
+                      if (closedAt != null &&
+                          DateTime.now().difference(closedAt) <
+                              const Duration(milliseconds: 400)) {
+                        return;
+                      }
                       final width = MediaQuery.of(context).size.width;
                       if (details.globalPosition.dx < width * 0.3) {
                         _previous();
@@ -2116,18 +2261,29 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                         Expanded(
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(4),
-                            child: LinearProgressIndicator(
-                              value: i < _itemIndex
-                                  ? 1
-                                  : i == _itemIndex
-                                      ? _progress.clamp(0, 1)
-                                      : 0,
-                              minHeight: 3.4,
-                              backgroundColor:
-                                  headerColor.withValues(alpha: 0.32),
-                              valueColor:
-                                  AlwaysStoppedAnimation<Color>(headerColor),
-                            ),
+                            child: i == _itemIndex
+                                ? ValueListenableBuilder<double>(
+                                    valueListenable: _progress,
+                                    builder: (context, progress, _) =>
+                                        LinearProgressIndicator(
+                                      value: progress.clamp(0, 1),
+                                      minHeight: 3.4,
+                                      backgroundColor: headerColor
+                                          .withValues(alpha: 0.32),
+                                      valueColor:
+                                          AlwaysStoppedAnimation<Color>(
+                                              headerColor),
+                                    ),
+                                  )
+                                : LinearProgressIndicator(
+                                    value: i < _itemIndex ? 1 : 0,
+                                    minHeight: 3.4,
+                                    backgroundColor:
+                                        headerColor.withValues(alpha: 0.32),
+                                    valueColor:
+                                        AlwaysStoppedAnimation<Color>(
+                                            headerColor),
+                                  ),
                           ),
                         ),
                       ],
@@ -2188,7 +2344,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                           ),
                         ),
                       IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
+                        onPressed: () => safePop(context),
                         icon: Icon(
                           Icons.close_rounded,
                           color: headerColor,
@@ -2378,8 +2534,11 @@ class StatusPrivacyPage extends StatefulWidget {
 }
 
 class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
+  // Stream lan kreye yon sèl fwa, pa chak build.
   Set<String> _hidden = {};
   bool _loaded = false;
+  late final Stream<List<Map<String, dynamic>>> _contactsStream =
+      AuthService.instance.contactsStream();
 
   @override
   void initState() {
@@ -2433,7 +2592,7 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
             Row(
               children: [
                 IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: () => safePop(context),
                   icon: Icon(Icons.arrow_back_rounded, color: fg),
                 ),
                 Expanded(
@@ -2459,7 +2618,7 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
               child: !_loaded
                   ? const Center(child: CircularProgressIndicator())
                   : StreamBuilder<List<Map<String, dynamic>>>(
-                      stream: AuthService.instance.contactsStream(),
+                      stream: _contactsStream,
                       builder: (context, snapshot) {
                         final contacts = (snapshot.data ?? const [])
                             .where((c) => c['profile_id'] != null)

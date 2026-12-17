@@ -60,6 +60,7 @@ class BalonState {
     required this.pointsO,
     required this.poppedX,
     required this.poppedO,
+    this.serverOffsetMs = 0,
   });
 
   final int seed;
@@ -71,6 +72,26 @@ class BalonState {
   final int pointsO;
   final List<int> poppedX;
   final List<int> poppedO;
+
+  /// Diferans revèy sèvè - telefòn (ms), mezire sou server_now la:
+  /// tout kalkil pati a fèt ak lè sèvè a, pa revèy telefòn lan.
+  final int serverOffsetMs;
+
+  DateTime serverNow() =>
+      DateTime.now().add(Duration(milliseconds: serverOffsetMs));
+
+  BalonState withOffset(int offsetMs) => BalonState(
+        seed: seed,
+        startsAt: startsAt,
+        endsAt: endsAt,
+        popsX: popsX,
+        popsO: popsO,
+        pointsX: pointsX,
+        pointsO: pointsO,
+        poppedX: poppedX,
+        poppedO: poppedO,
+        serverOffsetMs: offsetMs,
+      );
 
   int popsOf(bool isX) => isX ? popsX : popsO;
   int pointsOf(bool isX) => isX ? pointsX : pointsO;
@@ -111,6 +132,18 @@ class BalonService {
 
   void resync(String sessionId) => _feeds[sessionId]?.refetch();
 
+  static void clearAllFeeds() {
+    for (final feed in _feeds.values.toList()) {
+      feed.dispose();
+    }
+    _feeds.clear();
+  }
+
+  static void _releaseFeed(String sessionId, _BalonFeed feed) {
+    if (identical(_feeds[sessionId], feed)) _feeds.remove(sessionId);
+    feed.dispose();
+  }
+
   /// Pete yon balon: sèvè a valide l epi retounen nouvo eta a,
   /// skor mwen monte touswit (echo lokal), skor lòt la rive
   /// an tan reyèl nan payload la.
@@ -140,10 +173,12 @@ class BalonService {
   }
 
   Future<BalonState> _popOnce(String sessionId, int balloonId) async {
-    final result = await _client.rpc(
-      'balon_pop',
-      params: {'p_session_id': sessionId, 'p_balloon_id': balloonId},
-    );
+    final result = await _client
+        .rpc(
+          'balon_pop',
+          params: {'p_session_id': sessionId, 'p_balloon_id': balloonId},
+        )
+        .timeout(const Duration(seconds: 10));
     final state = BalonState.fromRow(Map<String, dynamic>.from(result as Map));
     _feeds[sessionId]?.emit(state);
     return state;
@@ -152,10 +187,12 @@ class BalonService {
   /// Fini pati a lè tan an fini: sèvè a deside gayan an dapre
   /// pwen yo. Toulede telefòn yo ka rele l, sèvè a fè l yon sèl fwa.
   Future<GameSession> finish(String sessionId) async {
-    final result = await _client.rpc(
-      'balon_finish',
-      params: {'p_session_id': sessionId},
-    );
+    final result = await _client
+        .rpc(
+          'balon_finish',
+          params: {'p_session_id': sessionId},
+        )
+        .timeout(const Duration(seconds: 15));
     final session = GameSession.fromRow(
       Map<String, dynamic>.from(result as Map),
     );
@@ -180,13 +217,34 @@ class _BalonFeed {
   bool _started = false;
   bool _hasValue = false;
   bool _refetching = false;
+  bool _refetchAgain = false;
+  int _listeners = 0;
+  int _serverOffsetMs = 0;
+  RealtimeChannel? _channel;
+  bool _disposed = false;
 
   Stream<BalonState?> get stream => Stream.multi((multi) {
+    _listeners++;
     _start();
     if (_hasValue) multi.add(_current);
     final sub = _controller.stream.listen(multi.add);
-    multi.onCancel = () => sub.cancel();
+    multi.onCancel = () async {
+      await sub.cancel();
+      _listeners--;
+      if (_listeners <= 0 && !_disposed) {
+        BalonService._releaseFeed(sessionId, this);
+      }
+    };
   });
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    final channel = _channel;
+    _channel = null;
+    if (channel != null) unawaited(_client.removeChannel(channel));
+    unawaited(_controller.close());
+  }
 
   static String _sig(BalonState? s) => s == null
       ? 'null'
@@ -194,6 +252,8 @@ class _BalonFeed {
             '${s.pointsX}|${s.pointsO}|${s.poppedX.length}|${s.poppedO.length}';
 
   void emit(BalonState? state) {
+    if (_disposed) return;
+    state = state?.withOffset(_serverOffsetMs);
     final sig = _sig(state);
     if (_hasValue && sig == _signature) return;
     _current = state;
@@ -203,25 +263,48 @@ class _BalonFeed {
   }
 
   Future<void> refetch() async {
-    if (_refetching) return;
+    if (_disposed) return;
+    if (_refetching) {
+      _refetchAgain = true;
+      return;
+    }
     _refetching = true;
     final before = _current;
     try {
-      final row = await _client
-          .from('balon_state')
-          .select()
-          .eq('session_id', sessionId)
-          .maybeSingle();
-      if (identical(_current, before)) {
-        emit(
-          row == null
-              ? null
-              : BalonState.fromRow(Map<String, dynamic>.from(row)),
-        );
+      Map<String, dynamic>? row;
+      try {
+        // RPC a retounen eta a + server_now pou mezire offset la.
+        final result = await _client
+            .rpc('get_balon_state', params: {'p_session_id': sessionId})
+            .timeout(const Duration(seconds: 15));
+        if (result is Map) {
+          row = Map<String, dynamic>.from(result);
+          final serverNow = row['server_now']?.toString();
+          final parsed =
+              serverNow == null ? null : DateTime.tryParse(serverNow);
+          if (parsed != null) {
+            _serverOffsetMs =
+                parsed.toLocal().difference(DateTime.now()).inMilliseconds;
+          }
+        }
+      } catch (_) {
+        row = await _client
+            .from('balon_state')
+            .select()
+            .eq('session_id', sessionId)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 15));
+      }
+      if (!_disposed && identical(_current, before)) {
+        emit(row == null ? null : BalonState.fromRow(row));
       }
     } catch (_) {
     } finally {
       _refetching = false;
+      if (_refetchAgain && !_disposed) {
+        _refetchAgain = false;
+        unawaited(refetch());
+      }
     }
   }
 
@@ -229,7 +312,7 @@ class _BalonFeed {
     if (_started) return;
     _started = true;
     unawaited(refetch());
-    _client
+    _channel = _client
         .channel('ken-balon-$sessionId')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
