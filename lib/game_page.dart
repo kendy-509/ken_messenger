@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'game_service.dart';
+import 'kat_page.dart';
 
 /// Jwèt nan diskisyon an: kategori Amis / Couple, Tic-Tac-Toe an
 /// tan reyèl ant 2 moun diskisyon an. Envitasyon foto + non +
@@ -40,6 +41,8 @@ class _GamePageState extends State<GamePage> {
   late final Stream<GameSession?> _stream;
   bool _busy = false;
   int _category = 0; // 0 Amis, 1 Couple
+  bool _forceHub = false;
+  String? _liveSessionId;
 
   String get _myId => GameService.instance.myId ?? '';
   String Function(String) get t => AppSettings.instance.t;
@@ -90,14 +93,24 @@ class _GamePageState extends State<GamePage> {
         stream: _stream,
         builder: (context, snap) {
           final session = snap.data;
-          // Sesyon vivan oswa rezilta ak revanj: ekran jwèt la.
-          if (session != null &&
-              (session.isLive ||
-                  session.isFinished ||
-                  session.status == 'declined' ||
-                  session.status == 'abandoned')) {
+          if (session != null && session.isLive) {
+            if (_liveSessionId != session.id) {
+              _liveSessionId = session.id;
+              _forceHub = false;
+            }
             return _buildSession(session);
           }
+          // Apre jwèt la fini: peze ikon jwèt la montre ekran
+          // prensipal Jeux la, pa antre dirèk nan ansyen pati a.
+          // Rezilta a rete sèlman si pati a fini devan je w, oswa
+          // lòt moun lan mande revanj.
+          final showResult = session != null &&
+              !_forceHub &&
+              (_liveSessionId == session.id ||
+                  (session.isFinished &&
+                      session.rematchRequestedBy != null &&
+                      session.rematchRequestedBy != _myId));
+          if (showResult) return _buildSession(session);
           return _buildHub();
         },
       ),
@@ -107,7 +120,7 @@ class _GamePageState extends State<GamePage> {
   // ---- Kategori Amis / Couple ----
   Widget _buildHub() {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
       children: [
         Row(
           children: [
@@ -116,19 +129,30 @@ class _GamePageState extends State<GamePage> {
             _categoryTab(1, Icons.favorite_rounded, t('gameCouple')),
           ],
         ),
-        const SizedBox(height: 22),
-        if (_category == 0)
+        const SizedBox(height: 14),
+        if (_category == 0) ...[
           _gameCard(
-            icon: Icons.grid_3x3_rounded,
+            logo: const _TicTacToeLogo(),
             title: 'Tic-Tac-Toe',
             subtitle: '${t('gamePlay')} · ${widget.otherName}',
             enabled: true,
             onTap: () =>
                 _run(() => GameService.instance.invite(widget.conversationId)),
-          )
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const _KatLogo(),
+            title: 'Kat',
+            subtitle: t('katSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'kat')),
+          ),
+        ]
         else ...[
           _gameCard(
-            icon: Icons.favorite_rounded,
+            logo: const Icon(Icons.favorite_rounded,
+                color: Colors.white, size: 32),
             title: t('gameCouple'),
             subtitle: t('soon'),
             enabled: false,
@@ -188,7 +212,7 @@ class _GamePageState extends State<GamePage> {
   }
 
   Widget _gameCard({
-    required IconData icon,
+    required Widget logo,
     required String title,
     required String subtitle,
     required bool enabled,
@@ -201,7 +225,7 @@ class _GamePageState extends State<GamePage> {
         onTap: enabled && !_busy ? onTap : null,
         borderRadius: BorderRadius.circular(26),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(16),
           child: Row(
             children: [
               Container(
@@ -215,7 +239,7 @@ class _GamePageState extends State<GamePage> {
                   ),
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: Icon(icon, color: Colors.white, size: 32),
+                child: Center(child: logo),
               ),
               const SizedBox(width: 16),
               Expanded(
@@ -250,22 +274,35 @@ class _GamePageState extends State<GamePage> {
     final mine = _myId;
     final iAmInviter = s.inviterId == mine;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        _playersHeader(s),
-        const SizedBox(height: 18),
+        if (!s.isKat || s.isInvited) ...[
+          _playersHeader(s),
+          const SizedBox(height: 10),
+        ],
         if (s.isInvited && !iAmInviter) _invitationCard(s),
         if (s.isInvited && iAmInviter) _waitingCard(s),
-        if (s.isActive || s.isFinished || s.status == 'abandoned') ...[
+        if (s.isKat &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          KatTable(
+            session: s,
+            myId: _myId,
+            otherId: widget.otherId,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isActive || s.isFinished || s.status == 'abandoned') ...[
           _statusLine(s),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           _board(s),
         ],
         if (s.status == 'declined')
           _messageCard(Icons.cancel_rounded, t('gameDeclined')),
         if (s.status == 'abandoned')
           _messageCard(Icons.flag_rounded, t('gameAbandoned')),
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
         ..._actions(s),
       ],
     );
@@ -300,7 +337,7 @@ class _GamePageState extends State<GamePage> {
       return Expanded(
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
           decoration: BoxDecoration(
             color: _card,
             borderRadius: BorderRadius.circular(22),
@@ -320,8 +357,8 @@ class _GamePageState extends State<GamePage> {
           ),
           child: Column(
             children: [
-              _avatar(photo, name, 52),
-              const SizedBox(height: 8),
+              _avatar(photo, name, 44),
+              const SizedBox(height: 5),
               Text(name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -396,7 +433,7 @@ class _GamePageState extends State<GamePage> {
                   fontWeight: FontWeight.w800,
                   color: Colors.white)),
           const SizedBox(height: 4),
-          Text('${t('gameInvitesYou')} · Tic-Tac-Toe',
+          Text('${t('gameInvitesYou')} · ${s.isKat ? 'Kat' : 'Tic-Tac-Toe'}',
               style: const TextStyle(fontSize: 15, color: Colors.white70)),
           const SizedBox(height: 20),
           Row(
@@ -410,7 +447,8 @@ class _GamePageState extends State<GamePage> {
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
                     side: const BorderSide(color: Colors.white38),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+            minimumSize: const Size(0, 46),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16)),
                   ),
@@ -451,19 +489,21 @@ class _GamePageState extends State<GamePage> {
 
   Widget _messageCard(IconData icon, String text) {
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: _card,
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(20),
       ),
-      child: Column(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 40, color: _blue),
-          const SizedBox(height: 12),
-          Text(text,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 16.5, fontWeight: FontWeight.w700, color: _fg)),
+          Icon(icon, size: 26, color: _blue),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w700, color: _fg)),
+          ),
         ],
       ),
     );
@@ -495,10 +535,13 @@ class _GamePageState extends State<GamePage> {
 
   Widget _board(GameSession s) {
     final myTurn = s.isActive && s.turnId == _myId;
-    return AspectRatio(
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 348),
+        child: AspectRatio(
       aspectRatio: 1,
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             begin: Alignment.topLeft,
@@ -586,6 +629,8 @@ class _GamePageState extends State<GamePage> {
             );
           },
         ),
+        ),
+      ),
       ),
     );
   }
@@ -597,16 +642,16 @@ class _GamePageState extends State<GamePage> {
         width: double.infinity,
         child: ElevatedButton.icon(
           onPressed: _busy ? null : onTap,
-          icon: Icon(icon, size: 21),
+          icon: Icon(icon, size: 19),
           label: Text(label,
               style:
-                  const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+                  const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
           style: ElevatedButton.styleFrom(
             backgroundColor: _blue,
             foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16),
+            padding: const EdgeInsets.symmetric(vertical: 14),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18)),
+                borderRadius: BorderRadius.circular(14)),
           ),
         ),
       );
@@ -651,8 +696,39 @@ class _GamePageState extends State<GamePage> {
       }
     }
     if (s.status == 'declined' || s.status == 'abandoned') {
-      widgets.add(primary(t('gameNew'), Icons.sports_esports_rounded,
-          () => _run(() => GameService.instance.invite(widget.conversationId))));
+      widgets.add(Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: primary(
+                t('gameNew'),
+                Icons.sports_esports_rounded,
+                () => _run(() => GameService.instance
+                    .invite(widget.conversationId, game: s.game))),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: OutlinedButton(
+              onPressed: () => setState(() => _forceHub = true),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _fg,
+                side: BorderSide(color: _sub.withValues(alpha: 0.4)),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                minimumSize: const Size(0, 46),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+              child: Text(t('games'),
+                  style: const TextStyle(
+                      fontSize: 15.5, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ],
+      ));
+    }
+    if (s.isFinished) {
+      widgets.add(ghost(t('games'), () => setState(() => _forceHub = true)));
     }
     if (s.isLive) {
       widgets.add(ghost(t('gameLeave'),
@@ -724,4 +800,131 @@ class _WinLinePainter extends CustomPainter {
   @override
   bool shouldRepaint(_WinLinePainter old) =>
       old.progress != progress || old.line != line;
+}
+
+/// Vrè logo Tic-Tac-Toe a: ti tablo 3x3 ak X/O desine.
+class _TicTacToeLogo extends StatelessWidget {
+  const _TicTacToeLogo();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 44,
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111114),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+      ),
+      child: CustomPaint(painter: _TicTacToeLogoPainter()),
+    );
+  }
+}
+
+class _TicTacToeLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = Paint()
+      ..color = Colors.white.withValues(alpha: 0.55)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    final cell = size.width / 3;
+    for (var i = 1; i < 3; i++) {
+      canvas.drawLine(
+          Offset(cell * i, 0), Offset(cell * i, size.height), grid);
+      canvas.drawLine(
+          Offset(0, cell * i), Offset(size.width, cell * i), grid);
+    }
+    final xPaint = Paint()
+      ..color = const Color(0xFF5EA2FF)
+      ..strokeWidth = 3.4
+      ..strokeCap = StrokeCap.round;
+    final oPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.4;
+    void drawX(int cx, int cy) {
+      final inset = cell * 0.24;
+      canvas.drawLine(Offset(cx * cell + inset, cy * cell + inset),
+          Offset((cx + 1) * cell - inset, (cy + 1) * cell - inset), xPaint);
+      canvas.drawLine(Offset((cx + 1) * cell - inset, cy * cell + inset),
+          Offset(cx * cell + inset, (cy + 1) * cell - inset), xPaint);
+    }
+
+    void drawO(int cx, int cy) {
+      canvas.drawCircle(Offset((cx + 0.5) * cell, (cy + 0.5) * cell),
+          cell * 0.30, oPaint);
+    }
+
+    drawX(0, 0);
+    drawO(1, 0);
+    drawO(0, 1);
+    drawX(1, 1);
+    drawX(2, 2);
+    drawO(2, 1);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Vrè logo Kat la: 3 kat an evantay (A♠, Q♥, K♦) sou fon vèt.
+class _KatLogo extends StatelessWidget {
+  const _KatLogo();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget miniCard(String rank, String suit, Color color, double angle) {
+      return Transform.rotate(
+        angle: angle,
+        child: Container(
+          width: 30,
+          height: 42,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.black.withValues(alpha: 0.12)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.30),
+                blurRadius: 5,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(rank,
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: color,
+                      height: 1)),
+              Text(suit,
+                  style: TextStyle(fontSize: 15, color: color, height: 1)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: 52,
+      height: 48,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+              left: 0,
+              child: miniCard('A', '♠', const Color(0xFF111114), -0.28)),
+          Positioned(
+              right: 0,
+              child: miniCard('K', '♦', const Color(0xFFD92D20), 0.28)),
+          miniCard('Q', '♥', const Color(0xFFD92D20), 0),
+        ],
+      ),
+    );
+  }
 }

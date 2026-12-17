@@ -40,6 +40,7 @@ class GameSession {
   const GameSession({
     required this.id,
     required this.conversationId,
+    required this.game,
     required this.status,
     required this.inviterId,
     required this.inviteeId,
@@ -58,6 +59,8 @@ class GameSession {
 
   final String id;
   final String conversationId;
+  final String game; // 'tic_tac_toe' | 'kat'
+  bool get isKat => game == 'kat';
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;
@@ -90,6 +93,7 @@ class GameSession {
     return GameSession(
       id: row['id'].toString(),
       conversationId: row['conversation_id'].toString(),
+      game: (row['game'] ?? 'tic_tac_toe').toString(),
       status: (row['status'] ?? '').toString(),
       inviterId: (row['inviter_id'] ?? '').toString(),
       inviteeId: (row['invitee_id'] ?? '').toString(),
@@ -142,7 +146,7 @@ class GameService {
     return feed.stream;
   }
 
-  void _emitLocal(GameSession session) {
+  void emitLocal(GameSession session) {
     _feeds[session.conversationId]?.emit(session);
   }
 
@@ -152,13 +156,14 @@ class GameService {
         GameSession.fromRow(Map<String, dynamic>.from(result as Map));
     // Echo lokal imedyat: ekran moun ki aji a mete ajou touswit ak
     // rezilta RPC a, li pa tann evènman realtime la retounen.
-    _emitLocal(session);
+    emitLocal(session);
     return session;
   }
 
-  Future<GameSession> invite(String conversationId) async {
-    final session =
-        await _rpc('game_invite', {'p_conversation_id': conversationId});
+  Future<GameSession> invite(String conversationId,
+      {String game = 'tic_tac_toe'}) async {
+    final session = await _rpc('game_invite',
+        {'p_conversation_id': conversationId, 'p_game': game});
     // Push envitasyon an: lòt moun lan resevwa l menm app fèmen.
     PushService.notifyGameInvite(session.id);
     return session;
@@ -211,7 +216,7 @@ class _SessionFeed {
 
   static String _sig(GameSession? s) => s == null
       ? 'null'
-      : '${s.id}|${s.status}|${s.board}|${s.turnId}|${s.winnerId}|'
+      : '${s.id}|${s.game}|${s.status}|${s.board}|${s.turnId}|${s.winnerId}|'
           '${s.winningLine}|${s.rematchRequestedBy}|${s.round}|'
           '${s.scoreX}|${s.scoreO}|${s.draws}|${s.xPlayerId}';
 
