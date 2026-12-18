@@ -628,6 +628,30 @@ class _HomeTab extends StatefulWidget {
   State<_HomeTab> createState() => _HomeTabState();
 }
 
+/// Monte dousman (Motion): seksyon Akèy yo antre youn apre lòt.
+class _HomeRise extends StatelessWidget {
+  const _HomeRise({required this.index, required this.child});
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 380 + index * 90),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
 class _HomeTabState extends State<_HomeTab> {
   late final Stream<List<ConversationSummary>> _summariesStream = ChatService
       .instance
@@ -656,7 +680,7 @@ class _HomeTabState extends State<_HomeTab> {
         SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
+            padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -669,10 +693,11 @@ class _HomeTabState extends State<_HomeTab> {
                       child: Text(
                         'Ken Messenger',
                         style: TextStyle(
-                          fontSize: 24,
+                          fontSize: 25,
+                          height: 1.05,
                           fontWeight: FontWeight.w800,
                           color: fg,
-                          letterSpacing: -0.4,
+                          letterSpacing: -0.5,
                         ),
                       ),
                     ),
@@ -693,29 +718,39 @@ class _HomeTabState extends State<_HomeTab> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  t('status'),
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: fg,
+                const SizedBox(height: 6),
+                _HomeRise(
+                  index: 0,
+                  child: Text(
+                    t('status'),
+                    style: TextStyle(
+                      fontSize: 17.5,
+                      height: 1.1,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                      letterSpacing: -0.2,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 StatusRow(dark: dark),
                 // Banyè anons ofisyèl la ant Statut ak Discussions.
                 AnnouncementBanner(dark: dark),
-                const SizedBox(height: 12),
-                Text(
-                  t('chats'),
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: fg,
+                const SizedBox(height: 10),
+                _HomeRise(
+                  index: 1,
+                  child: Text(
+                    t('chats'),
+                    style: TextStyle(
+                      fontSize: 17.5,
+                      height: 1.1,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                      letterSpacing: -0.2,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Expanded(
                   child: StreamBuilder<List<ConversationSummary>>(
                     stream: _summariesStream,

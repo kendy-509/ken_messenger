@@ -53,8 +53,8 @@ void main() {
     final discussionsY = tester.getTopLeft(find.text('Discussions')).dy;
     // Antèt la kole anlè: Statut pa desann lwen, Discussions swiv
     // touswit apre ranje statut a (pa gen gwo espas vid).
-    expect(statutY, lessThan(80));
-    expect(discussionsY, lessThan(225));
+    expect(statutY, lessThan(75));
+    expect(discussionsY, lessThan(215));
     expect(discussionsY, greaterThan(statutY));
     // Tab bar la rete jan l ye a.
     expect(find.text('+  Démarrer'), findsOneWidget);
