@@ -526,8 +526,8 @@ class _TabBar extends StatelessWidget {
                       borderRadius: BorderRadius.circular(27),
                     ),
                   ),
-                  child: const Text(
-                    '+  New Chat',
+                  child: Text(
+                    '+  ${t('newChat')}',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),

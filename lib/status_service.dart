@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'app_settings.dart';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -559,7 +560,7 @@ class StatusService {
 
   Future<Map<String, dynamic>> _myProfile() async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final cached = AuthService.instance.cachedMyProfile;
     if (cached != null && cached['id']?.toString() == uid) {
       return Map<String, dynamic>.from(cached);
@@ -570,7 +571,7 @@ class StatusService {
         .eq('id', uid)
         .limit(1)
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw const AuthException('Profil introuvable.');
+    if (rows.isEmpty) throw AuthException(AppSettings.instance.t('profileNotFound'));
     return Map<String, dynamic>.from(rows.first);
   }
 
@@ -589,7 +590,7 @@ class StatusService {
         })
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Publication refusée.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('publicationRefused'));
   }
 
   Future<void> publishText({
@@ -612,7 +613,7 @@ class StatusService {
     String contentType,
   ) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final unique =
         '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
     final path = '$uid/$unique.$extension';
@@ -683,7 +684,7 @@ class StatusService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError('Suppression refusée par le serveur.');
+      throw StateError(AppSettings.instance.t('deleteRefused'));
     }
     _cachedItems = _cachedItems?.where((i) => i.id != item.id).toList();
     for (final cb in List<void Function()>.from(_seenUpdatedCallbacks)) {
@@ -862,7 +863,7 @@ class StatusService {
   /// J'aime: peze pou renmen, peze ankò pou retire l.
   Future<bool> toggleLike(String statusId) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     if (!_likeInFlight.add(statusId)) {
       return hasLiked(statusId);
     }
@@ -895,7 +896,7 @@ class StatusService {
   /// Lis Réponses statut la rete tou, sou sèvè a.
   Future<void> reply(StatusItem item, String body) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     // Profil nan kach + diskisyon an an paralèl: 2 ale-retou.
     // Menm esè a (menm statut + menm tèks) kenbe menm id yo:
     // re-esè apre erè pa kreye doublon ni nan chat ni nan repons.
@@ -1023,7 +1024,7 @@ class StatusService {
   /// Maske/demaske yon moun. Pa definitif: ou ka chanje l nenpòt lè.
   Future<void> setHidden(String userId, bool hidden) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     if (hidden) {
       final rows = await _client
           .from('status_hidden_from')
@@ -1033,7 +1034,7 @@ class StatusService {
           }, onConflict: 'owner_id,hidden_user_id')
           .select()
           .timeout(const Duration(seconds: 15));
-      if (rows.isEmpty) throw StateError('Enregistrement refusé.');
+      if (rows.isEmpty) throw StateError(AppSettings.instance.t('saveRefused'));
     } else {
       await _client
           .from('status_hidden_from')

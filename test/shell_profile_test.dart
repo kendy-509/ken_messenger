@@ -10,20 +10,20 @@ void main() {
     await tester.pumpAndSettle();
 
     // Tab bar: kay, + New Chat, pwofil
-    expect(find.text('+  New Chat'), findsOneWidget);
+    expect(find.text('+  Nouvelle discussion'), findsOneWidget);
     expect(find.byIcon(Icons.home_rounded), findsOneWidget);
     expect(find.byIcon(Icons.person_outline), findsOneWidget);
     expect(find.text('Discussions'), findsOneWidget);
 
     // New Chat: kat sou fon flou + Cancel
-    await tester.tap(find.text('+  New Chat'));
+    await tester.tap(find.text('+  Nouvelle discussion'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.contacts_outlined), findsOneWidget);
     expect(find.text('Contacts'), findsOneWidget);
-    expect(find.text('New Contact'), findsOneWidget);
+    expect(find.text('Nouveau contact'), findsOneWidget);
     expect(find.text('Composer un numéro'), findsOneWidget);
-    expect(find.text('Cancel'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    expect(find.text('Annuler'), findsOneWidget);
+    await tester.tap(find.text('Annuler'));
     await tester.pumpAndSettle();
 
     // Pwofil: seksyon yo
@@ -83,7 +83,7 @@ void main() {
     expect(find.text('Archiver'), findsOneWidget);
     expect(find.text('Épingler'), findsOneWidget);
     expect(find.text('Supprimer la discussion'), findsOneWidget);
-    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Annuler'), findsOneWidget);
     // Opsyon anrejistre a anlè Archiver.
     expect(
       tester.getTopLeft(find.text('Enregistrer ce contact')).dy,
@@ -93,7 +93,7 @@ void main() {
     await tester.tap(find.text('Enregistrer ce contact'));
     await tester.pumpAndSettle();
     // Paj anrejistreman an louvri ak nimewo a deja ranpli (san +509 an doub).
-    expect(find.text('New Contact'), findsOneWidget);
+    expect(find.text('Nouveau contact'), findsOneWidget);
     expect(find.text('37000000'), findsOneWidget);
     expect(find.text('Enregistrer'), findsOneWidget);
   });
@@ -140,7 +140,7 @@ void main() {
 
     await tester.tap(find.text('Modifier le nom'));
     await tester.pumpAndSettle();
-    expect(find.text('New Contact'), findsOneWidget);
+    expect(find.text('Nouveau contact'), findsOneWidget);
     expect(find.text('Bon Bagay'), findsOneWidget);
     expect(find.text('37000000'), findsOneWidget);
   });

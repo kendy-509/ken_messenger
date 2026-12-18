@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'app_settings.dart';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -904,7 +905,7 @@ class ChatService {
           if (await file.exists()) bytes = await file.readAsBytes();
         }
         if (bytes == null) {
-          throw StateError('Fichier média introuvable.');
+          throw StateError(AppSettings.instance.t('mediaNotFound'));
         }
         mediaUrl = await _uploadMedia(
           bytes,
@@ -1335,7 +1336,7 @@ class ChatService {
         .timeout(const Duration(seconds: 15));
     final convId = result?.toString();
     if (!isUuid(convId)) {
-      throw StateError('Discussion introuvable. Réessayez.');
+      throw StateError(AppSettings.instance.t('discussionNotFound'));
     }
     _cachedConvIdByOther[otherId] = convId!;
     _persistSoon();
@@ -2293,7 +2294,7 @@ class ChatService {
     String? messageId,
   }) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
     final id = messageId ?? _newMessageId();
@@ -2358,7 +2359,7 @@ class ChatService {
     String? localMediaPath,
   }) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
     final id = _newMessageId();
@@ -2394,7 +2395,7 @@ class ChatService {
     String? messageId,
   }) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     // Chemen ak UUID mesaj la: pa gen kolizyon timestamp, re-esè a
     // re-monte sou menm fichye a (upsert), pa gen doublon.
     final path = '$uid/${messageId ?? _newMessageId()}.$extension';
@@ -2552,7 +2553,7 @@ class ChatService {
   /// gad kliyan an anpeche doub tap la. Sou erè, resinkronizasyon.
   Future<void> toggleReaction(ChatMessage message, String emoji) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final key = '${message.id}|$emoji';
     if (!_reactionInFlight.add(key)) return;
     final mine = message.reactions.where((r) => r.userId == uid).toList();
@@ -2645,7 +2646,7 @@ class ChatService {
   /// Efase pou mwen sèlman: lòt moun lan kontinye wè l.
   Future<void> deleteForMe(ChatMessage message) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     if (message.pending) {
       await discardPending(message.id);
       return;
@@ -2662,7 +2663,7 @@ class ChatService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError('Suppression refusée par le serveur.');
+      throw StateError(AppSettings.instance.t('deleteRefused'));
     }
     _deletedForMeIds.add(message.id);
     _removeMessageLocally(message);
@@ -2684,7 +2685,7 @@ class ChatService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError('Suppression refusée par le serveur.');
+      throw StateError(AppSettings.instance.t('deleteRefused'));
     }
     _removeMessageLocally(message);
     final url = message.mediaUrl;
@@ -2729,7 +2730,7 @@ class ChatService {
 
   Future<void> setWallpaper(String conversationId, String value) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     _ensureCacheOwner(uid);
     final rows = await _client
         .from('chat_settings')
@@ -2741,7 +2742,7 @@ class ChatService {
         }, onConflict: 'user_id,conversation_id')
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Enregistrement refusé.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('saveRefused'));
     _cachedWallpaperByConv[conversationId] = value;
     _persistSoon();
   }
@@ -2751,7 +2752,7 @@ class ChatService {
     Map<String, dynamic> values,
   ) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final rows = await _client
         .from('chat_settings')
         .upsert({
@@ -2762,7 +2763,7 @@ class ChatService {
         }, onConflict: 'user_id,conversation_id')
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Enregistrement refusé.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('saveRefused'));
     // Aplike l lokalman touswit (payload la ap konfime l): zewo
     // reta vizib, zewo refresh lis la.
     final summaries = _cachedSummaries;
@@ -2924,7 +2925,7 @@ class ChatService {
 
   Future<void> block(String otherId) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final rows = await _client
         .from('chat_blocks')
         .upsert({
@@ -2933,14 +2934,14 @@ class ChatService {
         }, onConflict: 'blocker_id,blocked_id')
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Blocage refusé par le serveur.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('blockRefused'));
     _cachedBlockedByOther[otherId] = true;
     _persistSoon();
   }
 
   Future<void> unblock(String otherId) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final rows = await _client
         .from('chat_blocks')
         .delete()
@@ -2949,7 +2950,7 @@ class ChatService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty && _cachedBlockedByOther[otherId] == true) {
-      throw StateError('Déblocage refusé par le serveur.');
+      throw StateError(AppSettings.instance.t('unblockRefused'));
     }
     _cachedBlockedByOther[otherId] = false;
     _persistSoon();

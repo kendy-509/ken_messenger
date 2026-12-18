@@ -41,6 +41,21 @@ void main() {
       expect(st.together, 3);
     });
 
+    test('tou chwazi nivo: pati + i_choose', () {
+      final mine = KesyonState.fromJson(
+          {'phase': 'level', 'part': 1, 'i_choose': true});
+      expect(mine.part, 1);
+      expect(mine.iChoose, isTrue);
+      final other = KesyonState.fromJson(
+          {'phase': 'level', 'part': 2, 'i_choose': false});
+      expect(other.part, 2);
+      expect(other.iChoose, isFalse);
+      // Ansyen sèvè san v2: toude ka chwazi.
+      final oldServer = KesyonState.fromJson({'phase': 'level'});
+      expect(oldServer.iChoose, isTrue);
+      expect(oldServer.part, 1);
+    });
+
     test('sesyon kesyon_ke rekonèt', () {
       final s = GameSession.fromRow({
         'id': 's1',
@@ -53,7 +68,7 @@ void main() {
         'o_player_id': 'b',
       });
       expect(s.isKesyon, isTrue);
-      expect(s.gameName, 'Kesyon kè');
+      expect(s.gameName, 'Questions du cœur');
     });
   });
 
@@ -68,6 +83,11 @@ void main() {
         'kesyonPass',
         'kesyonNext',
         'kesyonTogether',
+        'kesyonYourTurnChoose',
+        'kesyonOtherChoosing',
+        'kesyonWaitingChoice',
+        'kesyonPart',
+        'kesyonLevelHint',
       ];
       for (final lang in ['fr', 'ht', 'en', 'es']) {
         AppSettings.instance.language.value = lang;

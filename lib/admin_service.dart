@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'app_settings.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -285,7 +286,7 @@ class AdminService {
         .timeout(const Duration(seconds: 15));
     final id = result?.toString();
     if (!isUuid(id)) {
-      throw StateError('Discussion support introuvable. Réessayez.');
+      throw StateError(AppSettings.instance.t('supportDiscussionNotFound'));
     }
     return id!;
   }
@@ -596,9 +597,9 @@ class AdminService {
     required String body,
   }) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     if (title.trim().isEmpty || body.trim().isEmpty) {
-      throw const AuthException('Titre et texte requis.');
+      throw AuthException(AppSettings.instance.t('titleTextRequired'));
     }
     if (_publishing) return;
     _publishing = true;
@@ -612,7 +613,7 @@ class AdminService {
           })
           .select()
           .timeout(const Duration(seconds: 15));
-      if (rows.isEmpty) throw StateError('Publication refusée.');
+      if (rows.isEmpty) throw StateError(AppSettings.instance.t('publicationRefused'));
     } finally {
       _publishing = false;
     }
@@ -626,7 +627,7 @@ class AdminService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError('Suppression refusée par le serveur.');
+      throw StateError(AppSettings.instance.t('deleteRefused'));
     }
   }
 
@@ -650,7 +651,7 @@ class AdminService {
     required String reason,
   }) async {
     final uid = myId;
-    if (uid == null) throw const AuthException('Non connecté.');
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     // Yon sèl rapò ouvè pa (reporter, reported): spam lan bloke
     // isit la epi ak endèks inik sèvè a.
     final existing = await _client
@@ -671,7 +672,7 @@ class AdminService {
         })
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Signalement refusé.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('reportRefused'));
   }
 
   Stream<List<UserReport>> reportsStream() {
@@ -746,7 +747,7 @@ class AdminService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError('Mise à jour refusée par le serveur.');
+      throw StateError(AppSettings.instance.t('updateRefused'));
     }
   }
 

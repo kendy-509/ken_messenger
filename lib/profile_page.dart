@@ -616,13 +616,13 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
       return;
     }
     if (_password.text.length < 6) {
-      snack(context, 'Mot de passe trop court (6 minimum).');
+      snack(context, t('passwordTooShort'));
       return;
     }
     if (_password.text.length > 72 || _password.text != _password.text.trim()) {
       snack(
         context,
-        'Mot de passe invalide : pas d\'espace au début ou à la fin.',
+        t('passwordInvalidSpace'),
       );
       return;
     }
@@ -648,7 +648,7 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
     if (_recoveryAnswer.text.trim().length < 3) {
       snack(
         context,
-        'Répondez à la question de sécurité (3 caractères minimum).',
+        t('answerSecurityMin'),
       );
       return;
     }
@@ -695,7 +695,7 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
           blackButton(t('save'), _loading ? null : _save, loading: _loading),
           const SizedBox(height: 34),
           Text(
-            'Question de sécurité',
+            t('securityQuestion'),
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -704,8 +704,7 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
           ),
           const SizedBox(height: 6),
           Text(
-            'Si vous oubliez votre mot de passe, cette réponse '
-            'vous permettra de le récupérer. Retenez-la bien.',
+            t('securityHintProfile'),
             style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
           ),
           const SizedBox(height: 14),
@@ -726,7 +725,7 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
                   for (final q in AuthService.recoveryQuestions)
                     DropdownMenuItem<String>(
                       value: q,
-                      child: Text(q, overflow: TextOverflow.ellipsis),
+                      child: Text(t(q), overflow: TextOverflow.ellipsis),
                     ),
                 ],
                 onChanged: _savingRecovery
@@ -743,11 +742,11 @@ class _PasswordPageState extends State<PasswordPage> with _SubPageMixin {
             controller: _recoveryAnswer,
             enabled: !_savingRecovery,
             style: TextStyle(color: fg, fontSize: 17),
-            decoration: decoration('Votre réponse'),
+            decoration: decoration(t('yourAnswer')),
           ),
           const SizedBox(height: 22),
           blackButton(
-            'Enregistrer la question',
+            t('saveQuestion'),
             _savingRecovery ? null : _saveRecovery,
             loading: _savingRecovery,
           ),
@@ -1126,17 +1125,7 @@ class HelpPage extends StatelessWidget with _SubPageMixin {
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
-    const text =
-        'Bienvenue dans le centre d\'aide de Ken Messenger.\n\n'
-        '• Pour commencer une conversation, appuyez sur « + New Chat » '
-        'en bas de l\'écran.\n\n'
-        '• Pour changer votre photo ou votre nom, allez dans '
-        'Profil > Gérer le profil.\n\n'
-        '• Pour changer la langue ou le thème, allez dans Profil > '
-        'Langue ou Thème.\n\n'
-        '• Votre compte est lié à votre numéro de téléphone. '
-        'Ne partagez jamais votre mot de passe.\n\n'
-        'Pour toute autre question, contactez DG Trading et Multiservices.';
+    final text = t('helpText');
     return scaffold(
       context,
       t('helpCenter'),
@@ -1157,41 +1146,6 @@ class PrivacyPage extends StatelessWidget with _SubPageMixin {
   @override
   final bool dark;
 
-  static const String _text =
-      'Politique de confidentialité de Ken Messenger\n\n'
-      'Dernière mise à jour : décembre 2026\n\n'
-      '1. Vos données sont protégées\n'
-      'Ken Messenger protège vos informations personnelles. Votre nom, '
-      'votre numéro de téléphone et votre photo de profil sont conservés '
-      'sur nos serveurs sécurisés et ne sont jamais vendus à des tiers.\n\n'
-      '2. Vos messages sont privés\n'
-      'Vos conversations vous appartiennent. Nous ne lisons pas vos '
-      'messages et nous ne les partageons avec personne, sauf obligation '
-      'légale.\n\n'
-      '3. Ce que nous collectons\n'
-      'Nous collectons uniquement les informations nécessaires au '
-      'fonctionnement du service : votre nom, votre numéro de téléphone, '
-      'votre photo de profil et vos préférences (langue, thème, '
-      'notifications).\n\n'
-      '4. Règles d\'utilisation\n'
-      'En utilisant Ken Messenger, vous acceptez de ne pas :\n'
-      '• envoyer de spam ou de messages indésirables en masse ;\n'
-      '• harceler, menacer ou manquer de respect aux autres utilisateurs ;\n'
-      '• partager du contenu illégal, violent ou haineux ;\n'
-      '• usurper l\'identité d\'une autre personne ;\n'
-      '• tenter de pirater ou de perturber le service.\n'
-      'Tout compte qui enfreint ces règles peut être suspendu ou supprimé.\n\n'
-      '5. Sécurité de votre compte\n'
-      'Votre mot de passe est chiffré. Ne le partagez jamais, même avec '
-      'quelqu\'un qui prétend travailler pour Ken Messenger.\n\n'
-      '6. Vos droits\n'
-      'Vous pouvez modifier vos informations à tout moment dans '
-      'Profil > Gérer le profil, et demander la suppression de votre '
-      'compte en nous contactant.\n\n'
-      '7. Contact\n'
-      'Ken Messenger est développé par DG Trading et Multiservices. '
-      'Pour toute question sur cette politique, contactez-nous depuis '
-      'le Centre d\'aide de l\'application.';
 
   @override
   Widget build(BuildContext context) {
@@ -1203,7 +1157,7 @@ class PrivacyPage extends StatelessWidget with _SubPageMixin {
         padding: const EdgeInsets.all(22),
         children: [
           Text(
-            _text,
+            t('privacyText'),
             style: TextStyle(fontSize: 15.5, height: 1.55, color: fg),
           ),
         ],

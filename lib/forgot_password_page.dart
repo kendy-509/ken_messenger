@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_settings.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
@@ -55,12 +56,12 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       if (!mounted) return;
       if (question == null) {
         setState(() {
-          _error = 'Aucune question de sécurité pour ce numéro. '
-              'Contactez le support Ken Messenger.';
+          _error = AppSettings.instance.t('noSecurityQuestion');
         });
         return;
       }
-      setState(() => _question = question);
+      setState(() => _question =
+          AuthService.recoveryQuestionLabel(question));
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = AuthService.friendlyError(e));
@@ -72,24 +73,24 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   Future<void> _reset() async {
     if (_loading) return;
     if (_answer.text.trim().length < 3) {
-      setState(() => _error = 'Entrez votre réponse à la question.');
+      setState(() => _error = AppSettings.instance.t('enterAnswer'));
       return;
     }
     if (_password.text.length < 6) {
       setState(
-        () => _error = 'Mot de passe trop court (6 minimum).',
+        () => _error = AppSettings.instance.t('passwordTooShort'),
       );
       return;
     }
     if (_password.text != _password.text.trim()) {
       setState(
         () => _error =
-            'Le mot de passe ne doit pas commencer ou finir par un espace.',
+            AppSettings.instance.t('passwordSpace'),
       );
       return;
     }
     if (_password.text != _confirm.text) {
-      setState(() => _error = 'Les mots de passe ne correspondent pas.');
+      setState(() => _error = AppSettings.instance.t('passwordMismatch'));
       return;
     }
     FocusScope.of(context).unfocus();
@@ -106,14 +107,13 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       if (!mounted) return;
       if (!ok) {
         setState(() {
-          _error = 'Réponse incorrecte, ou trop de tentatives. '
-              'Réessayez plus tard.';
+          _error = AppSettings.instance.t('wrongAnswer');
         });
         return;
       }
       safePop(
         context,
-        'Mot de passe réinitialisé. Connectez-vous avec le nouveau.',
+        AppSettings.instance.t('passwordResetDone'),
       );
     } catch (e) {
       if (!mounted) return;
@@ -158,8 +158,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       ),
                     ),
                     const SizedBox(height: 26),
-                    const Text(
-                      'Mot de passe oublié',
+                    Text(
+                      AppSettings.instance.t('forgotTitle'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 28,
@@ -168,11 +168,10 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 14),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
                       child: Text(
-                        'Répondez à votre question de sécurité pour '
-                        'choisir un nouveau mot de passe.',
+                        AppSettings.instance.t('forgotSub'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 13.5,
@@ -195,7 +194,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                         Expanded(
                           child: _field(
                             _phone,
-                            'Numéro de téléphone',
+                            AppSettings.instance.t('phoneNumber'),
                             keyboardType: TextInputType.phone,
                             enabled: !_loading && _question == null,
                             formatters: [
@@ -219,14 +218,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       const SizedBox(height: 12),
                       _field(
                         _answer,
-                        'Votre réponse',
+                        AppSettings.instance.t('yourAnswer'),
                         enabled: !_loading,
                         textInputAction: TextInputAction.next,
                       ),
                       const SizedBox(height: 12),
                       _field(
                         _password,
-                        'Nouveau mot de passe',
+                        AppSettings.instance.t('newPassword'),
                         obscure: _obscure,
                         enabled: !_loading,
                         textInputAction: TextInputAction.next,
@@ -244,7 +243,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                       const SizedBox(height: 12),
                       _field(
                         _confirm,
-                        'Confirmer le nouveau mot de passe',
+                        AppSettings.instance.t('confirmNewPassword'),
                         obscure: _obscure,
                         enabled: !_loading,
                         textInputAction: TextInputAction.done,
@@ -292,8 +291,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                               )
                             : Text(
                                 _question == null
-                                    ? 'Continuer'
-                                    : 'Réinitialiser le mot de passe',
+                                    ? AppSettings.instance.t('continueBtn')
+                                    : AppSettings.instance.t('resetPassword'),
                               ),
                       ),
                     ),

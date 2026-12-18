@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_settings.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
@@ -87,11 +88,11 @@ class _LoginPageState extends State<LoginPage>
     final phone = fullPhoneNumber(_country, _phone.text);
     final password = _password.text;
     if (password.isEmpty) {
-      setState(() => _error = 'Entrez votre mot de passe.');
+      setState(() => _error = AppSettings.instance.t('enterPassword'));
       return;
     }
     if (password.length < 6) {
-      setState(() => _error = 'Mot de passe trop court (6 minimum).');
+      setState(() => _error = AppSettings.instance.t('passwordTooShort'));
       return;
     }
     FocusScope.of(context).unfocus();
@@ -207,10 +208,10 @@ class _LoginPageState extends State<LoginPage>
                   ),
                   const SizedBox(height: 18),
                   _rise(
-                    const Column(
+                    Column(
                       children: [
                         Text(
-                          'Bon retour',
+                          AppSettings.instance.t('welcomeBack'),
                           style: TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.w800,
@@ -221,7 +222,7 @@ class _LoginPageState extends State<LoginPage>
                         Padding(
                           padding: EdgeInsets.symmetric(horizontal: 36),
                           child: Text(
-                            'En continuant, vous acceptez les conditions de Ken Messenger.',
+                            AppSettings.instance.t('termsLine'),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13.5,
@@ -253,7 +254,7 @@ class _LoginPageState extends State<LoginPage>
                               Expanded(
                                 child: _Field(
                                   controller: _phone,
-                                  hint: 'Numéro de téléphone',
+                                  hint: AppSettings.instance.t('phoneNumber'),
                                   keyboardType: TextInputType.phone,
                                   enabled: !_loading,
                                   autofillHints: const [
@@ -271,7 +272,7 @@ class _LoginPageState extends State<LoginPage>
                           const SizedBox(height: 12),
                           _Field(
                             controller: _password,
-                            hint: 'Mot de passe',
+                            hint: AppSettings.instance.t('password'),
                             obscure: _obscure,
                             enabled: !_loading,
                             autofillHints: const [AutofillHints.password],
@@ -340,7 +341,7 @@ class _LoginPageState extends State<LoginPage>
                                         color: Colors.white,
                                       ),
                                     )
-                                  : const Text('Se connecter'),
+                                  : Text(AppSettings.instance.t('signIn')),
                             ),
                           ),
                           const SizedBox(height: 6),
@@ -364,8 +365,8 @@ class _LoginPageState extends State<LoginPage>
                                         _error = null;
                                       });
                                     },
-                              child: const Text(
-                                'Mot de passe oublié ?',
+                              child: Text(
+                                AppSettings.instance.t('forgotPassword'),
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
@@ -393,7 +394,7 @@ class _LoginPageState extends State<LoginPage>
                                     ),
                                   );
                                 },
-                                child: const Padding(
+                                child: Padding(
                                   padding: EdgeInsets.symmetric(
                                     horizontal: 24,
                                     vertical: 15,
@@ -404,7 +405,7 @@ class _LoginPageState extends State<LoginPage>
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          'Pas encore de compte ? ',
+                                          AppSettings.instance.t('noAccountYet'),
                                           style: TextStyle(
                                             fontSize: 16.5,
                                             fontWeight: FontWeight.w500,
@@ -412,7 +413,7 @@ class _LoginPageState extends State<LoginPage>
                                           ),
                                         ),
                                         Text(
-                                          'Créer un compte',
+                                          AppSettings.instance.t('createAccount'),
                                           style: TextStyle(
                                             fontSize: 17,
                                             fontWeight: FontWeight.w800,

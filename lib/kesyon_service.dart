@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'app_settings.dart';
 
 /// Kesyon kè: eta a sou sèvè a, repons yo sekrè jous revelasyon.
 /// Kliyan an resevwa sèlman vi maske RPC a (kesyon_view): repons
@@ -19,6 +23,8 @@ class KesyonState {
     required this.otherPassed,
     required this.together,
     required this.passed,
+    required this.part,
+    required this.iChoose,
   });
 
   /// 'level' | 'question' | 'reveal' | 'done'
@@ -37,6 +43,13 @@ class KesyonState {
   final int together; // kesyon toude reponn
   final int passed;
 
+  /// Pati aktyèl la: 1 oswa 2 (5 kesyon chak, egal).
+  final int part;
+
+  /// Èske se tou pa m pou m chwazi nivo pati sa a?
+  /// Sèvè a tire osò ki moun kòmanse; lòt la chwazi pati 2 a.
+  final bool iChoose;
+
   bool get iAnswered => myAnswer != null || myPassed;
 
   factory KesyonState.fromJson(Map<String, dynamic> j) => KesyonState(
@@ -54,6 +67,9 @@ class KesyonState {
         otherPassed: j['other_passed'] == true,
         together: (j['together'] as num?)?.toInt() ?? 0,
         passed: (j['passed'] as num?)?.toInt() ?? 0,
+        part: (j['part'] as num?)?.toInt() ?? 1,
+        // Ansyen sèvè san v2: toude ka chwazi (konpòtman anvan an).
+        iChoose: j['i_choose'] == null ? true : j['i_choose'] == true,
       );
 }
 
@@ -64,10 +80,26 @@ class KesyonService {
   SupabaseClient get _client => Supabase.instance.client;
 
   Future<KesyonState> _rpc(String name, Map<String, dynamic> params) async {
-    final result = await _client
-        .rpc(name, params: params)
-        .timeout(const Duration(seconds: 15));
-    return KesyonState.fromJson(Map<String, dynamic>.from(result as Map));
+    // Kesyon an vini nan lang app la (SQL lang-chan). Si SQL la
+    // poko kouri sou sèvè a, nou reeseye san p_lang: jwèt la
+    // kontinye an fransè olye li kraze.
+    try {
+      final result = await _client
+          .rpc(name, params: {
+            ...params,
+            'p_lang': AppSettings.instance.language.value,
+          })
+          .timeout(const Duration(seconds: 15));
+      return KesyonState.fromJson(Map<String, dynamic>.from(result as Map));
+    } on TimeoutException {
+      // Rezo ralanti: pa reeseye, sa ta double tann lan.
+      rethrow;
+    } catch (_) {
+      final result = await _client
+          .rpc(name, params: params)
+          .timeout(const Duration(seconds: 15));
+      return KesyonState.fromJson(Map<String, dynamic>.from(result as Map));
+    }
   }
 
   Future<KesyonState> view(String sessionId) =>

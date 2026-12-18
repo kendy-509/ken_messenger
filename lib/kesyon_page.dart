@@ -39,8 +39,14 @@ class _KesyonTableState extends State<KesyonTable> {
   KesyonState? _state;
   bool _busy = false;
   final _controller = TextEditingController();
+  // Focus stab: chan an pa pèdi klavye a lè kesyon an chanje.
+  final _answerFocus = FocusNode();
+  int _lastIndex = -1;
   StreamSubscription<GameSession?>? _sessionSub;
   String _lastSig = '';
+  bool _refreshing = false;
+  bool _refreshQueued = false;
+  String _stateSig = '';
 
   String Function(String) get t => AppSettings.instance.t;
   Color get _fg => widget.dark ? Colors.white : const Color(0xFF111114);
@@ -67,14 +73,52 @@ class _KesyonTableState extends State<KesyonTable> {
   void dispose() {
     _sessionSub?.cancel();
     _controller.dispose();
+    _answerFocus.dispose();
     super.dispose();
   }
 
+  /// Aplike nouvo eta a: chak nouvo kesyon = chan vid (ansyen
+  /// repons lan pa janm reparèt), epi focus la retounen sou
+  /// chan an lè se tou pa w pou w reponn.
+  void _applyState(KesyonState st) {
+    // Menm eta a ankò (eko realtime aksyon pa w): pa rebati anyen.
+    final sig =
+        '${st.phase}|${st.part}|${st.iChoose}|${st.level}|${st.index}|${st.question}|${st.myAnswer}|${st.otherAnswered}|${st.otherAnswer}|${st.myPassed}|${st.otherPassed}|${st.together}|${st.passed}';
+    if (sig == _stateSig) return;
+    _stateSig = sig;
+    if (st.index != _lastIndex) {
+      _lastIndex = st.index;
+      _controller.clear();
+    }
+    setState(() => _state = st);
+    if (st.phase == 'question' && !st.iAnswered) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_answerFocus.hasFocus) {
+          _answerFocus.requestFocus();
+        }
+      });
+    }
+  }
+
   Future<void> _refresh() async {
+    // Yon sèl RPC alafwa: si yon rafrechi deja ap mache, nou
+    // make yon sèl lòt apre l, olye nou voye plizyè ansanm.
+    if (_refreshing) {
+      _refreshQueued = true;
+      return;
+    }
+    _refreshing = true;
     try {
       final st = await KesyonService.instance.view(widget.session.id);
-      if (mounted) setState(() => _state = st);
-    } catch (_) {}
+      if (mounted) _applyState(st);
+    } catch (_) {
+    } finally {
+      _refreshing = false;
+      if (_refreshQueued && mounted) {
+        _refreshQueued = false;
+        _refresh();
+      }
+    }
   }
 
   Future<void> _run(Future<KesyonState> Function() action) async {
@@ -83,8 +127,10 @@ class _KesyonTableState extends State<KesyonTable> {
     try {
       final st = await action();
       if (mounted) {
-        setState(() => _state = st);
-        if (st.phase != 'question' || !st.iAnswered) _controller.clear();
+        // Touswit apre repons/pase a, chan an vid: ansyen mo a
+        // pa rete tann pwochen kesyon an.
+        _controller.clear();
+        _applyState(st);
       }
     } catch (_) {
       if (mounted) {
@@ -149,7 +195,7 @@ class _KesyonTableState extends State<KesyonTable> {
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 300),
             child: KeyedSubtree(
-              key: ValueKey('${st.phase}-${st.index}-${st.level}'),
+              key: ValueKey('${st.phase}-${st.index}-${st.level}-${st.part}-${st.iChoose}'),
               child: switch (st.phase) {
                 'level' => _levelCard(st),
                 'question' => _questionCard(st),
@@ -193,7 +239,8 @@ class _KesyonTableState extends State<KesyonTable> {
           color: mine ? color : Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(16),
           child: InkWell(
-            onTap: _busy
+            // Sèlman moun sèvè a bay tou a ka chwazi nivo pati a.
+            onTap: (_busy || !st.iChoose)
                 ? null
                 : () => _run(() =>
                     KesyonService.instance.chooseLevel(widget.session.id, key)),
@@ -237,18 +284,43 @@ class _KesyonTableState extends State<KesyonTable> {
     return _shell(
       child: Column(
         children: [
-          Text(t('kesyonChooseLevel'),
-              style: const TextStyle(
-                  fontSize: 17,
+          Text('${t('kesyonPart')} ${st.part}/2',
+              style: TextStyle(
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: Colors.white)),
-          const SizedBox(height: 4),
-          Text(t('kesyonLevelHint'),
+                  color: Colors.white.withValues(alpha: 0.8))),
+          const SizedBox(height: 6),
+          // Mesaj klè: ki moun k ap chwazi kounya, sou toude ekran.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: (st.iChoose ? _rose : _blue).withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              st.iChoose
+                  ? t('kesyonYourTurnChoose')
+                  : '${widget.otherName} ${t('kesyonOtherChoosing')}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+              st.iChoose
+                  ? t('kesyonLevelHint')
+                  : t('kesyonWaitingChoice'),
               textAlign: TextAlign.center,
               style: TextStyle(
                   fontSize: 13, color: Colors.white.withValues(alpha: 0.75))),
           const SizedBox(height: 14),
-          Row(
+          Opacity(
+            opacity: st.iChoose ? 1 : 0.45,
+            child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               level('dous', t('kesyonDous'), t('kesyonDousHint'), _blue),
@@ -258,6 +330,7 @@ class _KesyonTableState extends State<KesyonTable> {
               const SizedBox(width: 8),
               level('pikan', t('kesyonPikan'), t('kesyonPikanHint'), _rose),
             ],
+            ),
           ),
         ],
       ),
@@ -312,6 +385,8 @@ class _KesyonTableState extends State<KesyonTable> {
           if (!st.iAnswered) ...[
             TextField(
               controller: _controller,
+              focusNode: _answerFocus,
+              autofocus: true,
               maxLength: 280,
               maxLines: 2,
               minLines: 1,

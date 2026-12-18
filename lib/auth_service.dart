@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
+import 'app_settings.dart';
 import 'balon_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
@@ -190,14 +191,33 @@ class AuthService {
   /// Kesyon sekirite pou rekiperasyon modpas la (san OTP).
   /// Moun lan chwazi yon kesyon nan enskripsyon an, repons lan
   /// hashe sou sèvè a (SQL vag A). PWOPOZE pou Kendy konfime.
+  /// Kle tradiksyon kesyon sekirite yo: se kle a ki sove sou
+  /// sèvè a, tèks la parèt nan lang app la. Ansyen kont yo te
+  /// sove tèks fransè a: [recoveryQuestionLabel] rekonèt li.
   static const List<String> recoveryQuestions = [
-    'Quel est le nom de votre première école ?',
-    'Dans quelle ville êtes-vous né(e) ?',
-    'Quel est le prénom de votre mère ?',
-    'Quel est le nom de votre meilleur ami d\'enfance ?',
-    'Quel est votre plat préféré ?',
-    'Quel est le nom de votre premier animal ?',
+    'recoveryQ1',
+    'recoveryQ2',
+    'recoveryQ3',
+    'recoveryQ4',
+    'recoveryQ5',
+    'recoveryQ6',
   ];
+
+  static const Map<String, String> _legacyRecoveryQuestions = {
+    'Quel est le nom de votre première école ?': 'recoveryQ1',
+    'Dans quelle ville êtes-vous né(e) ?': 'recoveryQ2',
+    'Quel est le prénom de votre mère ?': 'recoveryQ3',
+    'Quel est le nom de votre meilleur ami d\'enfance ?': 'recoveryQ4',
+    'Quel est votre plat préféré ?': 'recoveryQ5',
+    'Quel est le nom de votre premier animal ?': 'recoveryQ6',
+  };
+
+  static String recoveryQuestionLabel(String stored) {
+    final key = _legacyRecoveryQuestions[stored] ?? stored;
+    return recoveryQuestions.contains(key)
+        ? AppSettings.instance.t(key)
+        : stored;
+  }
 
   static const Duration _authTimeout = Duration(seconds: 20);
 
@@ -230,14 +250,13 @@ class AuthService {
         .timeout(_authTimeout);
     final user = response.user;
     if (user == null) {
-      throw const AuthException('Inscription impossible. Réessayez.');
+      throw AuthException(AppSettings.instance.t('registerFailed'));
     }
     if (response.session == null) {
       // Konfimasyon email aktive sou sèvè a: pa gen sesyon, nou
       // pa ka kreye pwofil la. Mesaj klè olye erè jenerik.
-      throw const AuthException(
-        'Compte créé, mais la connexion est bloquée par le serveur. '
-        'Contactez le support Ken Messenger.',
+      throw AuthException(
+        AppSettings.instance.t('accountCreatedBlocked'),
         code: 'email_not_confirmed',
       );
     }
@@ -254,7 +273,7 @@ class AuthService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (profileRows.isEmpty) {
-      throw const AuthException('Inscription impossible. Réessayez.');
+      throw AuthException(AppSettings.instance.t('registerFailed'));
     }
     // Kesyon sekirite a: si l echwe (SQL poko deplwaye), kont lan
     // kreye kanmenm; moun lan ka mete l nan Profil > Mot de passe.
@@ -456,14 +475,14 @@ class AuthService {
   /// Chanje non an sou sèvè a.
   Future<void> updateName(String name) async {
     final user = currentUser;
-    if (user == null) throw const AuthException('Non connecté.');
+    if (user == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final rows = await _client
         .from('profiles')
         .update({'display_name': name.trim()})
         .eq('id', user.id)
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Profil introuvable.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
     if (_cachedProfileUserId == user.id && _cachedProfile != null) {
       _cachedProfile = {..._cachedProfile!, 'display_name': name.trim()};
     }
@@ -472,7 +491,7 @@ class AuthService {
   /// Monte nouvo foto pwofil la sou sèvè a (bucket avatars).
   Future<void> uploadAvatar(List<int> bytes, String extension) async {
     final user = currentUser;
-    if (user == null) throw const AuthException('Non connecté.');
+    if (user == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final path = '${user.id}/avatar.$extension';
     await _client.storage
         .from('avatars')
@@ -490,7 +509,7 @@ class AuthService {
         .eq('id', user.id)
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Profil introuvable.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
     if (_cachedProfileUserId == user.id && _cachedProfile != null) {
       _cachedProfile = {..._cachedProfile!, 'photo_url': photoUrl};
     }
@@ -633,7 +652,7 @@ class AuthService {
     required String phone,
   }) async {
     final user = currentUser;
-    if (user == null) throw const AuthException('Non connecté.');
+    if (user == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final cleanName = name.trim();
     final normalizedPhone = KmConfig.normalizePhone(phone);
     final myPhone = KmConfig.normalizePhone(
@@ -652,7 +671,7 @@ class AuthService {
         }, onConflict: 'owner_id,contact_phone')
         .select()
         .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError('Contact non enregistré.');
+    if (rows.isEmpty) throw StateError(AppSettings.instance.t('contactNotSaved'));
     // Met à jour immédiatement les index en mémoire pour répercussion instantanée.
     _cachedContactsUserId = user.id;
     _contactsLoaded = true;
@@ -689,7 +708,7 @@ class AuthService {
   /// Diskisyon an rete; sèlman non anrejistre a disparèt, nimewo a reparèt.
   Future<void> deleteContact({required String phone}) async {
     final user = currentUser;
-    if (user == null) throw const AuthException('Non connecté.');
+    if (user == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final normalizedPhone = KmConfig.normalizePhone(phone);
     final rows = await _client
         .from('contacts')
@@ -699,7 +718,7 @@ class AuthService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError('Suppression refusée par le serveur.');
+      throw StateError(AppSettings.instance.t('deleteRefused'));
     }
     _cachedNamesByPhone.remove(normalizedPhone);
     for (final c in _cachedContacts ?? const <Map<String, dynamic>>[]) {
@@ -752,34 +771,33 @@ class AuthService {
 
   static String friendlyError(Object error) {
     if (error is TimeoutException || error is AuthRetryableFetchException) {
-      return 'Pas de connexion. Vérifiez votre internet et réessayez.';
+      return AppSettings.instance.t('noConnection');
     }
     if (error is AuthException) {
       final code = error.code ?? '';
       if (code == 'invalid_credentials' ||
           error.message.toLowerCase().contains('invalid login credentials')) {
-        return 'Numéro ou mot de passe incorrect.';
+        return AppSettings.instance.t('wrongCredentials');
       }
       if (code == 'user_already_exists' ||
           code == 'email_exists' ||
           error.message.toLowerCase().contains('already registered') ||
           error.message.toLowerCase().contains('already exists')) {
-        return 'Ce numéro a déjà un compte. Connectez-vous.';
+        return AppSettings.instance.t('numberAlreadyAccount');
       }
       if (code == 'weak_password') {
-        return 'Mot de passe trop court (6 caractères minimum).';
+        return AppSettings.instance.t('passwordTooShort6');
       }
       if (code == 'over_request_rate_limit' ||
           code == 'over_email_send_rate_limit' ||
           error.statusCode == '429') {
-        return 'Trop de tentatives. Attendez un moment et réessayez.';
+        return AppSettings.instance.t('tooManyAttempts');
       }
       if (code == 'email_not_confirmed') {
-        return 'Connexion bloquée par le serveur. '
-            'Contactez le support Ken Messenger.';
+        return AppSettings.instance.t('signInBlocked');
       }
       if (code == 'user_banned') {
-        return 'Ce compte est bloqué. Contactez le support Ken Messenger.';
+        return AppSettings.instance.t('accountBlockedSupport');
       }
     }
     final message = error.toString().toLowerCase();
@@ -796,23 +814,23 @@ class AuthService {
         message.contains('handshake') ||
         message.contains('timed out') ||
         message.contains('timeout')) {
-      return 'Pas de connexion internet. Réessayez.';
+      return AppSettings.instance.t('noInternetRetry');
     }
     if (message.contains('invalid login credentials')) {
-      return 'Numéro ou mot de passe incorrect.';
+      return AppSettings.instance.t('wrongCredentials');
     }
     if (message.contains('already registered') ||
         message.contains('already exists')) {
-      return 'Ce numéro a déjà un compte. Connectez-vous.';
+      return AppSettings.instance.t('numberAlreadyAccount');
     }
     if (message.contains('weak password') ||
         message.contains('password should be') ||
         message.contains('password is too short')) {
-      return 'Mot de passe trop court (6 caractères minimum).';
+      return AppSettings.instance.t('passwordTooShort6');
     }
     if (message.contains('rate limit') || message.contains('too many')) {
-      return 'Trop de tentatives. Attendez un moment et réessayez.';
+      return AppSettings.instance.t('tooManyAttempts');
     }
-    return 'Une erreur est survenue. Réessayez.';
+    return AppSettings.instance.t('error');
   }
 }

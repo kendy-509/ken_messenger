@@ -2781,6 +2781,9 @@ class _ComposerBar extends StatefulWidget {
 }
 
 class _ComposerBarState extends State<_ComposerBar> {
+  // Focus stab pou chan mesaj la: peze chan an louvri klavye a
+  // seryezman sou tout telefòn.
+  final _composerFocus = FocusNode();
   AudioRecorder? _recorder;
   Timer? _timer;
   bool _recording = false;
@@ -2794,6 +2797,7 @@ class _ComposerBarState extends State<_ComposerBar> {
   @override
   void dispose() {
     _timer?.cancel();
+    _composerFocus.dispose();
     final leftover = _recordPath;
     _recordPath = null;
     if (leftover != null) {
@@ -3008,6 +3012,7 @@ class _ComposerBarState extends State<_ComposerBar> {
                     ),
                     child: TextField(
                       controller: widget.controller,
+                      focusNode: _composerFocus,
                       minLines: 1,
                       maxLines: 4,
                       keyboardType: TextInputType.multiline,

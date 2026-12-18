@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'app_settings.dart';
 import 'push_service.dart';
 
 /// Jwèt Ken Messenger: tout sou sèvè a an tan reyèl, zewo demo,
@@ -66,7 +67,7 @@ class GameSession {
   bool get isBalon => game == 'balon';
   bool get isKesyon => game == 'kesyon_ke';
   String get gameName =>
-      isKat ? 'Kat' : (isBalon ? 'Flèch Pete Balon' : (isKesyon ? 'Kesyon kè' : 'Tic-Tac-Toe'));
+      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : 'Tic-Tac-Toe'));
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;

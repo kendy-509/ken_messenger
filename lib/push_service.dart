@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'app_settings.dart';
+
 /// Notifikasyon Firebase (FCM) Ken Messenger: mesaj + apèl lè app la
 /// fèmen/background, ak son. Token an sou sèvè a (tab push_tokens),
 /// voye a pase pa Edge Function send-push la. Okenn sekrè nan APK a:
@@ -146,20 +148,20 @@ class PushService {
           AndroidFlutterLocalNotificationsPlugin
         >();
     await android?.createNotificationChannel(
-      const AndroidNotificationChannel(
+      AndroidNotificationChannel(
         messagesChannelId,
-        'Messages',
-        description: 'Nouveaux messages Ken Messenger',
+        AppSettings.instance.t('notifMessages'),
+        description: AppSettings.instance.t('pushMessagesChannel'),
         importance: Importance.high,
         playSound: true,
         enableVibration: true,
       ),
     );
     await android?.createNotificationChannel(
-      const AndroidNotificationChannel(
+      AndroidNotificationChannel(
         callsChannelId,
-        'Appels',
-        description: 'Appels entrants Ken Messenger',
+        AppSettings.instance.t('notifCalls'),
+        description: AppSettings.instance.t('pushCallsChannel'),
         importance: Importance.max,
         playSound: true,
         sound: UriAndroidNotificationSound(ringtoneUri),
@@ -186,10 +188,10 @@ class PushService {
           AndroidFlutterLocalNotificationsPlugin
         >();
     await android?.createNotificationChannel(
-      const AndroidNotificationChannel(
+      AndroidNotificationChannel(
         callsChannelId,
-        'Appels',
-        description: 'Appels entrants Ken Messenger',
+        AppSettings.instance.t('notifCalls'),
+        description: AppSettings.instance.t('pushCallsChannel'),
         importance: Importance.max,
         playSound: true,
         sound: UriAndroidNotificationSound(ringtoneUri),
@@ -200,11 +202,11 @@ class PushService {
     await local.show(
       id: incomingCallNotificationId,
       title: (data['title'] ?? '').isEmpty ? 'Ken Messenger' : data['title'],
-      body: (data['body'] ?? '').isEmpty ? 'Appel entrant' : data['body'],
-      notificationDetails: const NotificationDetails(
+      body: (data['body'] ?? '').isEmpty ? AppSettings.instance.t('incomingCall') : data['body'],
+      notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           callsChannelId,
-          'Appels',
+          AppSettings.instance.t('notifCalls'),
           importance: Importance.max,
           priority: Priority.max,
           category: AndroidNotificationCategory.call,
@@ -273,10 +275,10 @@ class PushService {
         id: message.messageId.hashCode,
         title: notification.title,
         body: notification.body,
-        notificationDetails: const NotificationDetails(
+        notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             messagesChannelId,
-            'Messages',
+            AppSettings.instance.t('notifMessages'),
             importance: Importance.high,
             priority: Priority.high,
             playSound: true,

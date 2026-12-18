@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'app_settings.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
@@ -86,11 +87,11 @@ class _RegisterPageState extends State<RegisterPage>
     if (_loading) return;
     final name = _name.text.trim();
     if (name.length < 2) {
-      setState(() => _error = 'Entrez votre nom.');
+      setState(() => _error = AppSettings.instance.t('enterName'));
       return;
     }
     if (name.length > 60) {
-      setState(() => _error = 'Nom trop long (60 caractères maximum).');
+      setState(() => _error = AppSettings.instance.t('nameTooLong'));
       return;
     }
     final phoneError = phoneValidationError(_country, _phone.text);
@@ -99,28 +100,28 @@ class _RegisterPageState extends State<RegisterPage>
       return;
     }
     if (_password.text.length < 6) {
-      setState(() => _error = 'Mot de passe trop court (6 minimum).');
+      setState(() => _error = AppSettings.instance.t('passwordTooShort'));
       return;
     }
     if (_password.text.length > 72) {
-      setState(() => _error = 'Mot de passe trop long (72 maximum).');
+      setState(() => _error = AppSettings.instance.t('passwordTooLong'));
       return;
     }
     if (_password.text != _password.text.trim()) {
       setState(
         () => _error =
-            'Le mot de passe ne doit pas commencer ou finir par un espace.',
+            AppSettings.instance.t('passwordSpace'),
       );
       return;
     }
     if (_password.text != _confirm.text) {
-      setState(() => _error = 'Les mots de passe ne correspondent pas.');
+      setState(() => _error = AppSettings.instance.t('passwordMismatch'));
       return;
     }
     if (_recoveryAnswer.text.trim().length < 3) {
       setState(
         () => _error =
-            'Répondez à la question de sécurité (3 caractères minimum).',
+            AppSettings.instance.t('answerSecurityMin'),
       );
       return;
     }
@@ -210,10 +211,10 @@ class _RegisterPageState extends State<RegisterPage>
                   const SizedBox(height: 22),
 
                   _rise(
-                    const Column(
+                    Column(
                       children: [
                         Text(
-                          'Créer un compte',
+                          AppSettings.instance.t('createAccount'),
                           style: TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.w800,
@@ -224,7 +225,7 @@ class _RegisterPageState extends State<RegisterPage>
                         Padding(
                           padding: EdgeInsets.symmetric(horizontal: 36),
                           child: Text(
-                            'En continuant, vous acceptez les conditions de Ken Messenger.',
+                            AppSettings.instance.t('termsLine'),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13.5,
@@ -245,7 +246,7 @@ class _RegisterPageState extends State<RegisterPage>
                         children: [
                           _field(
                             _name,
-                            'Nom complet',
+                            AppSettings.instance.t('fullName'),
                             textInputAction: TextInputAction.next,
                             enabled: !_loading,
                             autofillHints: const [AutofillHints.name],
@@ -264,7 +265,7 @@ class _RegisterPageState extends State<RegisterPage>
                               Expanded(
                                 child: _field(
                                   _phone,
-                                  'Numéro de téléphone',
+                                  AppSettings.instance.t('phoneNumber'),
                                   keyboardType: TextInputType.phone,
                                   textInputAction: TextInputAction.next,
                                   enabled: !_loading,
@@ -282,7 +283,7 @@ class _RegisterPageState extends State<RegisterPage>
                           const SizedBox(height: 12),
                           _field(
                             _password,
-                            'Mot de passe',
+                            AppSettings.instance.t('password'),
                             obscure: _obscure,
                             enabled: !_loading,
                             textInputAction: TextInputAction.next,
@@ -304,7 +305,7 @@ class _RegisterPageState extends State<RegisterPage>
                           const SizedBox(height: 12),
                           _field(
                             _confirm,
-                            'Confirmer le mot de passe',
+                            AppSettings.instance.t('confirmPassword'),
                             obscure: _obscureConfirm,
                             enabled: !_loading,
                             textInputAction: TextInputAction.next,
@@ -325,10 +326,10 @@ class _RegisterPageState extends State<RegisterPage>
                             ),
                           ),
                           const SizedBox(height: 18),
-                          const Align(
+                          Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'Question de sécurité',
+                              AppSettings.instance.t('securityQuestion'),
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
@@ -361,7 +362,7 @@ class _RegisterPageState extends State<RegisterPage>
                                     DropdownMenuItem<String>(
                                       value: q,
                                       child: Text(
-                                        q,
+                                        AppSettings.instance.t(q),
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
@@ -380,17 +381,15 @@ class _RegisterPageState extends State<RegisterPage>
                           const SizedBox(height: 12),
                           _field(
                             _recoveryAnswer,
-                            'Votre réponse',
+                            AppSettings.instance.t('yourAnswer'),
                             enabled: !_loading,
                             textInputAction: TextInputAction.done,
                           ),
                           const SizedBox(height: 8),
-                          const Align(
+                          Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'Retenez bien cette réponse : elle vous '
-                              'permettra de récupérer votre mot de passe '
-                              'si vous l\'oubliez.',
+                              {T}('rememberAnswer'),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 height: 1.4,
@@ -438,15 +437,15 @@ class _RegisterPageState extends State<RegisterPage>
                                         color: Colors.white,
                                       ),
                                     )
-                                  : const Text("S'inscrire"),
+                                  : Text(AppSettings.instance.t('signUp')),
                             ),
                           ),
                           const SizedBox(height: 20),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              const Text(
-                                'Déjà un compte ? ',
+                              Text(
+                                AppSettings.instance.t('alreadyAccount'),
                                 style: TextStyle(
                                   fontSize: 14,
                                   color: Color(0xFF3A3A40),
@@ -457,8 +456,8 @@ class _RegisterPageState extends State<RegisterPage>
                                   if (_loading) return;
                                   safePop(context);
                                 },
-                                child: const Text(
-                                  'Se connecter',
+                                child: Text(
+                                  {T}('signIn'),
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,

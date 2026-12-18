@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'app_settings.dart';
 
 import 'login_page.dart';
 import 'nav.dart';
@@ -258,8 +259,8 @@ class _BottomCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            'Parlez, appelez,\njouez ensemble',
+          Text(
+            AppSettings.instance.t('welcomeTitle'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 27,
@@ -269,8 +270,8 @@ class _BottomCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Appels, appels vidéo, jeux de couple\net entre amis en temps réel.',
+          Text(
+            AppSettings.instance.t('welcomeSub'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13.5,
@@ -305,7 +306,7 @@ class _BottomCard extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              child: const Text('Commencer'),
+              child: Text(AppSettings.instance.t('start')),
             ),
           ),
         ],

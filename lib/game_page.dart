@@ -210,7 +210,7 @@ class _GamePageState extends State<GamePage>
           const SizedBox(height: 10),
           _gameCard(
             logo: const BalonLogo(),
-            title: 'Flèch Pete Balon',
+            title: t('gameBalon'),
             subtitle: t('balonSubtitle'),
             enabled: true,
             onTap: () => _run(() => GameService.instance
@@ -219,7 +219,7 @@ class _GamePageState extends State<GamePage>
           const SizedBox(height: 10),
           _gameCard(
             logo: const _KatLogo(),
-            title: 'Kat',
+            title: t('gameKat'),
             subtitle: t('katSubtitle'),
             enabled: true,
             onTap: () => _run(() => GameService.instance
@@ -229,7 +229,7 @@ class _GamePageState extends State<GamePage>
         else ...[
           _gameCard(
             logo: const KesyonLogo(),
-            title: 'Kesyon kè',
+            title: t('gameKesyon'),
             subtitle: t('kesyonSubtitle'),
             enabled: true,
             onTap: () => _run(() => GameService.instance
@@ -239,8 +239,8 @@ class _GamePageState extends State<GamePage>
           _gameCard(
             logo: const Icon(Icons.psychology_rounded,
                 color: Colors.white, size: 30),
-            title: 'Devin mwen',
-            subtitle: t('soon'),
+            title: t('gameDevin'),
+            subtitle: t('devinSubtitle'),
             enabled: false,
             onTap: null,
           ),
@@ -248,8 +248,8 @@ class _GamePageState extends State<GamePage>
           _gameCard(
             logo: const Icon(Icons.local_fire_department_rounded,
                 color: Colors.white, size: 30),
-            title: 'Verite oswa Aksyon',
-            subtitle: t('soon'),
+            title: t('gameVerite'),
+            subtitle: t('veriteSubtitle'),
             enabled: false,
             onTap: null,
           ),

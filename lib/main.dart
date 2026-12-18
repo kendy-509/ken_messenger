@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'app_settings.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
 import 'call_service.dart';
@@ -58,6 +60,14 @@ Future<void> main() async {
       } catch (_) {}
     }
   }
+  // Lang kont lan depi demaraj la: app la louvri nan lang moun
+  // lan te chwazi a, san flache fransè anvan. San kont = fransè.
+  final savedLanguage =
+      Supabase.instance.client.auth.currentUser?.userMetadata?['language'];
+  if (savedLanguage is String &&
+      AppSettings.languageNames.containsKey(savedLanguage)) {
+    AppSettings.instance.language.value = savedLanguage;
+  }
   unawaited(firebaseReady);
   runApp(const KenMessengerApp());
 }
@@ -86,10 +96,17 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
       if (state.event == AuthChangeEvent.signedIn ||
           state.event == AuthChangeEvent.tokenRefreshed) {
         _wasSignedIn = true;
+        // Lang kont ki fèk konekte a, touswit, pou tout app la.
+        final lang = AuthService.instance.settings['language'];
+        if (lang is String && AppSettings.languageNames.containsKey(lang)) {
+          AppSettings.instance.language.value = lang;
+        }
         return;
       }
       if (state.event == AuthChangeEvent.signedOut && _wasSignedIn) {
         _wasSignedIn = false;
+        // Dekoneksyon: retounen fransè defò a.
+        AppSettings.instance.language.value = 'fr';
         final navigator = CallService.navigatorKey.currentState;
         navigator?.pushAndRemoveUntil(
           MaterialPageRoute<void>(builder: (_) => const WelcomePage()),
@@ -107,8 +124,25 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    // Lang lan nan rasin lan: chanjman lang rebati TOUT app la
+    // (tout paj, menm sa ki deja louvri nan pil la), pa sèlman
+    // onglet yo. Locale sistèm lan swiv lang app la tou.
+    return ValueListenableBuilder<String>(
+      valueListenable: AppSettings.instance.language,
+      builder: (context, language, _) => MaterialApp(
       title: 'Ken Messenger',
+      locale: Locale(language),
+      supportedLocales: const [
+        Locale('fr'),
+        Locale('ht'),
+        Locale('en'),
+        Locale('es'),
+      ],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       navigatorKey: CallService.navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -126,6 +160,7 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
           if (session != null) return const HomePage();
           return const WelcomePage();
         },
+      ),
       ),
     );
   }

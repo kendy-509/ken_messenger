@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_settings.dart';
 import 'nav.dart';
 
 /// Yon peyi ak kòd telefòn li. Moun lan chwazi peyi l,
@@ -13,7 +14,182 @@ class Country {
 
   /// Vrè imaj drapo a (emoji drapo pa rann sou tout telefòn).
   String get flagAsset => 'assets/flags/${iso.toLowerCase()}.png';
+
+  /// Non peyi a nan lang app la (fransè = defò).
+  String get localizedName =>
+      _countryNames[AppSettings.instance.language.value]?[iso] ?? name;
 }
+
+const Map<String, Map<String, String>> _countryNames = {
+  'ht': {
+    'HT': 'Ayiti',
+    'ZA': 'Afrik di Sid',
+    'DZ': 'Aljeri',
+    'DE': 'Almay',
+    'AO': 'Angola',
+    'SA': 'Arabi Sawoudit',
+    'AR': 'Ajantin',
+    'AU': 'Ostrali',
+    'BS': 'Bahamas',
+    'BE': 'Bèljik',
+    'BJ': 'Benin',
+    'BR': 'Brezil',
+    'BF': 'Boukina Faso',
+    'CM': 'Kameroun',
+    'CA': 'Kanada',
+    'CL': 'Chili',
+    'CN': 'Lachin',
+    'CO': 'Kolonbi',
+    'CG': 'Kongo',
+    'CI': 'Kòt divwa',
+    'CU': 'Kiba',
+    'EG': 'Ejip',
+    'AE': 'Emira Arab Ini',
+    'ES': 'Espay',
+    'US': 'Etazini',
+    'FR': 'Frans',
+    'GA': 'Gabon',
+    'GP': 'Gwadloup',
+    'GN': 'Gine',
+    'GF': 'Giyàn',
+    'IN': 'End',
+    'IT': 'Itali',
+    'JM': 'Jamayik',
+    'JP': 'Japon',
+    'KE': 'Kenya',
+    'MG': 'Madagaskar',
+    'ML': 'Mali',
+    'MA': 'Mawòk',
+    'MQ': 'Matinik',
+    'MX': 'Meksik',
+    'NE': 'Nijè',
+    'NG': 'Nijerya',
+    'NL': 'Peyiba',
+    'PE': 'Perou',
+    'PT': 'Pòtigal',
+    'DO': 'Repiblik Dominikèn',
+    'GB': 'Wayòm Ini',
+    'SN': 'Senegal',
+    'CH': 'Lasuis',
+    'TD': 'Tchad',
+    'TG': 'Togo',
+    'TN': 'Tinizi',
+    'TR': 'Tiki',
+    'VE': 'Venezyela',
+  },
+  'en': {
+    'HT': 'Haiti',
+    'ZA': 'South Africa',
+    'DZ': 'Algeria',
+    'DE': 'Germany',
+    'AO': 'Angola',
+    'SA': 'Saudi Arabia',
+    'AR': 'Argentina',
+    'AU': 'Australia',
+    'BS': 'Bahamas',
+    'BE': 'Belgium',
+    'BJ': 'Benin',
+    'BR': 'Brazil',
+    'BF': 'Burkina Faso',
+    'CM': 'Cameroon',
+    'CA': 'Canada',
+    'CL': 'Chile',
+    'CN': 'China',
+    'CO': 'Colombia',
+    'CG': 'Congo',
+    'CI': 'Ivory Coast',
+    'CU': 'Cuba',
+    'EG': 'Egypt',
+    'AE': 'United Arab Emirates',
+    'ES': 'Spain',
+    'US': 'United States',
+    'FR': 'France',
+    'GA': 'Gabon',
+    'GP': 'Guadeloupe',
+    'GN': 'Guinea',
+    'GF': 'French Guiana',
+    'IN': 'India',
+    'IT': 'Italy',
+    'JM': 'Jamaica',
+    'JP': 'Japan',
+    'KE': 'Kenya',
+    'MG': 'Madagascar',
+    'ML': 'Mali',
+    'MA': 'Morocco',
+    'MQ': 'Martinique',
+    'MX': 'Mexico',
+    'NE': 'Niger',
+    'NG': 'Nigeria',
+    'NL': 'Netherlands',
+    'PE': 'Peru',
+    'PT': 'Portugal',
+    'DO': 'Dominican Republic',
+    'GB': 'United Kingdom',
+    'SN': 'Senegal',
+    'CH': 'Switzerland',
+    'TD': 'Chad',
+    'TG': 'Togo',
+    'TN': 'Tunisia',
+    'TR': 'Turkey',
+    'VE': 'Venezuela',
+  },
+  'es': {
+    'HT': 'Haití',
+    'ZA': 'Sudáfrica',
+    'DZ': 'Argelia',
+    'DE': 'Alemania',
+    'AO': 'Angola',
+    'SA': 'Arabia Saudita',
+    'AR': 'Argentina',
+    'AU': 'Australia',
+    'BS': 'Bahamas',
+    'BE': 'Bélgica',
+    'BJ': 'Benín',
+    'BR': 'Brasil',
+    'BF': 'Burkina Faso',
+    'CM': 'Camerún',
+    'CA': 'Canadá',
+    'CL': 'Chile',
+    'CN': 'China',
+    'CO': 'Colombia',
+    'CG': 'Congo',
+    'CI': 'Costa de Marfil',
+    'CU': 'Cuba',
+    'EG': 'Egipto',
+    'AE': 'Emiratos Árabes Unidos',
+    'ES': 'España',
+    'US': 'Estados Unidos',
+    'FR': 'Francia',
+    'GA': 'Gabón',
+    'GP': 'Guadalupe',
+    'GN': 'Guinea',
+    'GF': 'Guayana Francesa',
+    'IN': 'India',
+    'IT': 'Italia',
+    'JM': 'Jamaica',
+    'JP': 'Japón',
+    'KE': 'Kenia',
+    'MG': 'Madagascar',
+    'ML': 'Malí',
+    'MA': 'Marruecos',
+    'MQ': 'Martinica',
+    'MX': 'México',
+    'NE': 'Níger',
+    'NG': 'Nigeria',
+    'NL': 'Países Bajos',
+    'PE': 'Perú',
+    'PT': 'Portugal',
+    'DO': 'República Dominicana',
+    'GB': 'Reino Unido',
+    'SN': 'Senegal',
+    'CH': 'Suiza',
+    'TD': 'Chad',
+    'TG': 'Togo',
+    'TN': 'Túnez',
+    'TR': 'Turquía',
+    'VE': 'Venezuela',
+  },
+};
 
 /// Ayiti an premye (defò), apre lòt peyi yo nan lòd alfabetik.
 const List<Country> kCountries = [
@@ -146,24 +322,27 @@ String? phoneValidationError(Country country, String localNumber) {
   if (digits.startsWith('0') && country.iso != 'IT') {
     digits = digits.substring(1);
   }
-  if (digits.isEmpty) return 'Entrez votre numéro de téléphone.';
+  if (digits.isEmpty) return AppSettings.instance.t('enterPhone');
   final expected = _localNumberLengths[country.iso];
   if (expected != null) {
     if (digits.length < expected) {
-      return 'Numéro incomplet : $expected chiffres attendus '
-          'pour ${country.name} (vous en avez ${digits.length}).';
+      return AppSettings.instance.t('phoneIncompleteExpected')
+          .replaceAll('{n}', '$expected')
+          .replaceAll('{country}', country.localizedName)
+          .replaceAll('{have}', '${digits.length}');
     }
     if (digits.length > expected) {
-      return 'Numéro trop long : $expected chiffres attendus '
-          'pour ${country.name}.';
+      return AppSettings.instance.t('phoneTooLongExpected')
+          .replaceAll('{n}', '$expected')
+          .replaceAll('{country}', country.localizedName);
     }
     return null;
   }
   if (digits.length < 6) {
-    return 'Numéro incomplet : vérifiez votre numéro.';
+    return AppSettings.instance.t('phoneIncompleteCheck');
   }
   if (digits.length > 12) {
-    return 'Numéro trop long : vérifiez votre numéro.';
+    return AppSettings.instance.t('phoneTooLongCheck');
   }
   return null;
 }
@@ -254,7 +433,10 @@ class _CountrySheetState extends State<_CountrySheet> {
         ? kCountries
         : kCountries
               .where(
-                (c) => c.name.toLowerCase().contains(q) || c.code.contains(q),
+                (c) =>
+                    c.name.toLowerCase().contains(q) ||
+                    c.localizedName.toLowerCase().contains(q) ||
+                    c.code.contains(q),
               )
               .toList();
     return Padding(
@@ -277,12 +459,12 @@ class _CountrySheetState extends State<_CountrySheet> {
                 padding: const EdgeInsets.fromLTRB(22, 14, 10, 0),
                 child: Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Choisissez votre pays',
+                            AppSettings.instance.t('chooseCountry'),
                             style: TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.w700,
@@ -291,7 +473,7 @@ class _CountrySheetState extends State<_CountrySheet> {
                           ),
                           SizedBox(height: 3),
                           Text(
-                            "L'indicatif se remplit automatiquement.",
+                            AppSettings.instance.t('indicatifAuto'),
                             style: TextStyle(
                               fontSize: 13,
                               color: Color(0xFF9A9AA2),
@@ -322,7 +504,7 @@ class _CountrySheetState extends State<_CountrySheet> {
                   onChanged: (v) => setState(() => _query = v),
                   style: const TextStyle(fontSize: 15, color: Colors.white),
                   decoration: InputDecoration(
-                    hintText: 'Rechercher un pays ou un indicatif',
+                    hintText: AppSettings.instance.t('searchCountry'),
                     hintStyle: const TextStyle(
                       fontSize: 15,
                       color: Color(0xFF7C7C84),
@@ -352,9 +534,9 @@ class _CountrySheetState extends State<_CountrySheet> {
               const SizedBox(height: 8),
               Expanded(
                 child: results.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
-                          'Aucun pays trouvé',
+                          AppSettings.instance.t('noCountryFound'),
                           style: TextStyle(color: Color(0xFF9A9AA2)),
                         ),
                       )
@@ -408,7 +590,7 @@ class _CountrySheetState extends State<_CountrySheet> {
                                     const SizedBox(width: 14),
                                     Expanded(
                                       child: Text(
-                                        country.name,
+                                        country.localizedName,
                                         style: TextStyle(
                                           fontSize: 15.5,
                                           fontWeight: isSelected
