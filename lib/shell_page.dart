@@ -15,6 +15,7 @@ import 'contacts_page.dart';
 import 'nav.dart';
 import 'profile_page.dart';
 import 'push_service.dart';
+import 'search_icon.dart';
 import 'status_page.dart';
 import 'status_service.dart';
 import 'welcome_page.dart';
@@ -661,6 +662,90 @@ class _HomeTabState extends State<_HomeTab> {
       .contactsStream();
   bool _openingAdminChannel = false;
 
+  // Tit seksyon modèn, apa de lòt tèks yo: ti ba ble degrade
+  // agòch, lèt byen klase, pwa fò.
+  Widget _sectionTitle(String text, Color fg) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 4,
+          height: 18,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+            ),
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          text,
+          style: TextStyle(
+            fontSize: 17.5,
+            height: 1.1,
+            fontWeight: FontWeight.w800,
+            color: fg,
+            letterSpacing: 0.6,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // Bouton rechèch la: ikon foto Kendy a + mo « Rechercher » anba l,
+  // nan yon kat blan/nwa ak lonbraj, pou tout moun wè se yon opsyon
+  // pou klike. Li louvri menm paj rechèch kontak la.
+  Widget _searchButton(
+    BuildContext context,
+    bool dark,
+    Color fg,
+    String Function(String) t,
+  ) {
+    return Material(
+      color: dark ? const Color(0xFF1C1C20) : Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      elevation: 3,
+      shadowColor: const Color(0xFF2F7CF6).withValues(alpha: 0.35),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => safePush(
+          context,
+          MaterialPageRoute<void>(builder: (_) => NewChatPage(dark: dark)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.memory(
+                  searchIconBytes,
+                  width: 34,
+                  height: 34,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                t('search'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.1,
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dark = widget.dark;
@@ -705,52 +790,60 @@ class _HomeTabState extends State<_HomeTab> {
                       dark: dark,
                       onTap: () => _openAdminChannel(context),
                     ),
-                    // Separasyon klè: Support la pa kole ak rechèch la.
-                    const SizedBox(width: 10),
-                    IconButton(
-                      onPressed: () => safePush(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => NewChatPage(dark: dark),
-                        ),
-                      ),
-                      icon: Icon(Icons.search_rounded, size: 26, color: fg),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                _HomeRise(
-                  index: 0,
-                  child: Text(
-                    t('status'),
-                    style: TextStyle(
-                      fontSize: 17.5,
-                      height: 1.1,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ),
+                _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
                 const SizedBox(height: 6),
                 StatusRow(dark: dark),
-                // Banyè anons ofisyèl la ant Statut ak Discussions.
-                AnnouncementBanner(dark: dark),
-                const SizedBox(height: 10),
-                _HomeRise(
-                  index: 1,
-                  child: Text(
-                    t('chats'),
-                    style: TextStyle(
-                      fontSize: 17.5,
-                      height: 1.1,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
+                // Rechèch la sou menm liy ak anons ofisyèl la, byen
+                // vizib kòm yon opsyon pou klike (ikon foto a + mo a).
+                // Si pa gen anons, li rete bò tit Discussions la menm
+                // liy lan, san espas vid initil.
+                StreamBuilder<AnnouncementBannerData>(
+                  stream: AdminService.instance.announcementBannerStream(),
+                  builder: (context, snap) {
+                    final hasBanner = snap.data?.latest != null;
+                    if (hasBanner) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: AnnouncementBanner(dark: dark)),
+                              const SizedBox(width: 10),
+                              _searchButton(context, dark, fg, t),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          _HomeRise(
+                            index: 1,
+                            child: _sectionTitle(t('chats'), fg),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _HomeRise(
+                                index: 1,
+                                child: _sectionTitle(t('chats'), fg),
+                              ),
+                            ),
+                            _searchButton(context, dark, fg, t),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 6),
                 Expanded(
                   child: StreamBuilder<List<ConversationSummary>>(
                     stream: _summariesStream,
@@ -1033,7 +1126,7 @@ class _ArchivedTile extends StatelessWidget {
               child: Text(
                 t('archived'),
                 style: TextStyle(
-                  fontSize: 16.5,
+                  fontSize: 17.5,
                   fontWeight: FontWeight.w800,
                   color: fg,
                 ),
