@@ -66,7 +66,7 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
         if (latest == null) return const SizedBox.shrink();
         final unread = snapshot.data?.unread ?? 0;
         return Padding(
-          padding: const EdgeInsets.only(top: 14),
+          padding: const EdgeInsets.only(top: 10),
           child: GestureDetector(
             onTap: () => safePush(
               context,

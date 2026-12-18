@@ -44,6 +44,22 @@ void main() {
     expect(find.text('Español'), findsOneWidget);
   });
 
+  testWidgets('Akèy byen òganize: Statut ak Discussions byen anlè',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: ShellPage()));
+    await tester.pumpAndSettle();
+
+    final statutY = tester.getTopLeft(find.text('Statut')).dy;
+    final discussionsY = tester.getTopLeft(find.text('Discussions')).dy;
+    // Antèt la kole anlè: Statut pa desann lwen, Discussions swiv
+    // touswit apre ranje statut a (pa gen gwo espas vid).
+    expect(statutY, lessThan(80));
+    expect(discussionsY, lessThan(225));
+    expect(discussionsY, greaterThan(statutY));
+    // Tab bar la rete jan l ye a.
+    expect(find.text('+  Démarrer'), findsOneWidget);
+  });
+
   testWidgets(
       'bul long-press: Enregistrer ce contact anlè, nimewo a deja ranpli',
       (tester) async {

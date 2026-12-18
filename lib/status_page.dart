@@ -75,7 +75,7 @@ class _StatusRowState extends State<StatusRow> {
         final mine = groups.where((g) => g.isMine).firstOrNull;
         final others = groups.where((g) => !g.isMine).toList();
         return SizedBox(
-          height: 102,
+          height: 96,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(right: 4),

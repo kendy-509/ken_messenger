@@ -656,7 +656,7 @@ class _HomeTabState extends State<_HomeTab> {
         SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
+            padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -693,7 +693,7 @@ class _HomeTabState extends State<_HomeTab> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 8),
                 Text(
                   t('status'),
                   style: TextStyle(
@@ -702,11 +702,11 @@ class _HomeTabState extends State<_HomeTab> {
                     color: fg,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 StatusRow(dark: dark),
                 // Banyè anons ofisyèl la ant Statut ak Discussions.
                 AnnouncementBanner(dark: dark),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Text(
                   t('chats'),
                   style: TextStyle(
@@ -715,7 +715,7 @@ class _HomeTabState extends State<_HomeTab> {
                     color: fg,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Expanded(
                   child: StreamBuilder<List<ConversationSummary>>(
                     stream: _summariesStream,
