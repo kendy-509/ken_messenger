@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'auth_service.dart';
 import 'country_picker.dart';
 import 'forgot_password_page.dart';
-import 'home_page.dart';
+import 'auth_gate.dart';
 import 'nav.dart';
 import 'register_page.dart';
 
@@ -105,7 +105,7 @@ class _LoginPageState extends State<LoginPage>
       await AuthService.instance.signIn(phone: phone, password: password);
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(builder: (_) => const AuthGate(freshLogin: true)),
         (_) => false,
       );
     } catch (e) {

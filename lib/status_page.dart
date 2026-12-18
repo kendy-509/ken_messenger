@@ -13,6 +13,7 @@ import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'ken_log.dart';
 import 'cached_image.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
@@ -1446,7 +1447,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       if (mounted && itemSeq == _itemSeq && _item.id == item.id) {
         setState(() => _liked = value);
       }
-    }).catchError((_) {});
+    }).catchError((Object e) => logError('hasLiked', e));
     _viewersSub?.cancel();
     _viewersSub = null;
     _likersSub?.cancel();
@@ -2550,8 +2551,14 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
           _loaded = true;
         });
       }
-    }).catchError((_) {
-      if (mounted) setState(() => _loaded = true);
+    }).catchError((Object e) {
+      logError('hiddenUserIds', e);
+      if (mounted) {
+        setState(() => _loaded = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('noConnection'))),
+        );
+      }
     });
   }
 
@@ -2615,9 +2622,7 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
               ),
             ),
             Expanded(
-              child: !_loaded
-                  ? const Center(child: CircularProgressIndicator())
-                  : StreamBuilder<List<Map<String, dynamic>>>(
+              child: StreamBuilder<List<Map<String, dynamic>>>(
                       stream: _contactsStream,
                       builder: (context, snapshot) {
                         final contacts = (snapshot.data ?? const [])
@@ -2685,8 +2690,9 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
                                   Switch(
                                     value: hidden,
                                     activeTrackColor: _blue,
-                                    onChanged: (value) =>
-                                        _toggle(userId, value),
+                                    onChanged: _loaded
+                                        ? (value) => _toggle(userId, value)
+                                        : null,
                                   ),
                                 ],
                               ),

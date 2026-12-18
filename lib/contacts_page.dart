@@ -13,6 +13,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
 import 'cached_image.dart';
+import 'skeleton.dart';
 import 'chat_page.dart';
 import 'contact_display.dart';
 import 'country_picker.dart';
@@ -721,7 +722,6 @@ class _NewChatPageState extends State<NewChatPage> {
   // Stream lan kreye yon sèl fwa, pa chak build.
   Timer? _debounce;
   List<Map<String, dynamic>> _serverResults = const [];
-  bool _searching = false;
   String _query = '';
   int _searchSeq = 0;
   late final Stream<List<Map<String, dynamic>>> _contactsStream = AuthService
@@ -743,12 +743,10 @@ class _NewChatPageState extends State<NewChatPage> {
     if (digits.length < 3) {
       setState(() {
         _serverResults = const [];
-        _searching = false;
       });
       return;
     }
     _debounce = Timer(const Duration(milliseconds: 300), () async {
-      if (mounted) setState(() => _searching = true);
       try {
         final results = await AuthService.instance.searchProfilesByPrefix(
           value,
@@ -760,10 +758,11 @@ class _NewChatPageState extends State<NewChatPage> {
       } catch (_) {
         if (mounted && seq == _searchSeq) {
           setState(() => _serverResults = const []);
-        }
-      } finally {
-        if (mounted && seq == _searchSeq) {
-          setState(() => _searching = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(AppSettings.instance.t('noConnection')),
+            ),
+          );
         }
       }
     });
@@ -924,16 +923,7 @@ class _NewChatPageState extends State<NewChatPage> {
                 hintText: t('searchHint'),
                 hintStyle: TextStyle(color: p.sub, fontSize: 15),
                 prefixIcon: Icon(Icons.search_rounded, color: p.sub),
-                suffixIcon: _searching
-                    ? const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2.2),
-                        ),
-                      )
-                    : null,
+                suffixIcon: null,
                 filled: true,
                 fillColor: p.field,
                 border: OutlineInputBorder(
@@ -977,10 +967,7 @@ class _NewChatPageState extends State<NewChatPage> {
                     _SectionTitle(dark: widget.dark, text: sectionLabel),
                     if (snapshot.connectionState == ConnectionState.waiting &&
                         contacts.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 26),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
+                      SkeletonRows(dark: widget.dark)
                     else if (filtered.isEmpty)
                       Container(
                         margin: const EdgeInsets.only(top: 6),
@@ -1153,6 +1140,9 @@ class _NewContactPageState extends State<NewContactPage> {
           _checkedPhone = null;
           _foundProfile = null;
         });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('noConnection'))),
+        );
       }
     } finally {
       if (mounted) setState(() => _checking = false);
@@ -2195,6 +2185,11 @@ class _DialerPageState extends State<DialerPage> {
             _found = null;
             _foundForNumber = null;
           });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(AppSettings.instance.t('noConnection')),
+            ),
+          );
         }
       } finally {
         if (mounted && seq == _searchSeq) {

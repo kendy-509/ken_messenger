@@ -8,11 +8,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
+import 'auth_gate.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
 import 'call_service.dart';
 import 'config.dart';
-import 'home_page.dart';
 import 'push_service.dart';
 import 'status_service.dart';
 import 'welcome_page.dart';
@@ -166,7 +166,7 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
         stream: AuthService.instance.authChanges,
         builder: (context, snapshot) {
           final session = Supabase.instance.client.auth.currentSession;
-          if (session != null) return const HomePage();
+          if (session != null) return const AuthGate();
           return const WelcomePage();
         },
       ),

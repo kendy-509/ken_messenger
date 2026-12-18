@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'game_service.dart';
 import 'kat_service.dart';
+import 'skeleton.dart';
 
 /// Tab Kat la: vèt referans la, pi bèl toujou — kat desine,
 /// seleksyon lò anime, do kat lòt bò a sèlman, bouton
@@ -132,10 +133,7 @@ class _KatTableState extends State<KatTable>
         }
         if (state?.turnId != null) _turnId = state!.turnId;
         if (state == null) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: CircularProgressIndicator(color: _blue)),
-          );
+          return SkeletonBoard(dark: widget.dark);
         }
         return Column(
           children: [

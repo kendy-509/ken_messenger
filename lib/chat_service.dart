@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
 import 'cached_image.dart';
+import 'ken_log.dart';
 import 'auth_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
@@ -3018,8 +3019,10 @@ class ChatService {
         _persistSoon();
       }
       return removed;
-    } catch (_) {
-      return false;
+    } catch (e) {
+      // Erè rezo/sèvè: apèlè a montre 'error', pa 'move sekrè'.
+      logError('removeLock', e);
+      rethrow;
     }
   }
 }

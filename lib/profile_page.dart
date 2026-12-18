@@ -10,6 +10,8 @@ import 'auth_service.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
+import 'security_page.dart';
+import 'security_service.dart';
 import 'welcome_page.dart';
 
 /// Paj pwofil la, menm jan ak modèl la: tit Profil, kat foto+non+nimewo,
@@ -201,6 +203,18 @@ class _ProfilePageState extends State<ProfilePage> {
                         icon: Icons.lock_outline_rounded,
                         label: t('passwordSecurity'),
                         onTap: () => _push(context, PasswordPage(dark: dark)),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable:
+                            SecurityService.instance.pinEnabledNotifier,
+                        builder: (context, pinOn, _) => _Row(
+                          dark: dark,
+                          icon: Icons.shield_outlined,
+                          label: t('twoStepTitle'),
+                          trailing: pinOn ? t('twoStepOn') : t('twoStepOff'),
+                          onTap: () =>
+                              _push(context, SecurityPage(dark: dark)),
+                        ),
                       ),
                       _Row(
                         dark: dark,
@@ -1094,7 +1108,7 @@ class AboutPage extends StatelessWidget with _SubPageMixin {
             ),
             const SizedBox(height: 8),
             Text(
-              '${t('version')} 1.0.0',
+              '${t('version')} 1.0.1',
               style: TextStyle(fontSize: 15, color: sub),
             ),
             const SizedBox(height: 26),

@@ -8,6 +8,7 @@ import 'app_settings.dart';
 import 'cached_image.dart';
 import 'balon_service.dart';
 import 'game_service.dart';
+import 'skeleton.dart';
 
 /// Ekran Flèch Pete Balon: syèl ble, nyaj, solèy, mòn vèt,
 /// balon k ap monte ak figi souri, achè anba ak flèch la.
@@ -225,12 +226,7 @@ class _BalonTableState extends State<BalonTable>
         _state = snap.data ?? _state;
         final st = _state;
         if (st == null) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(
-              child: CircularProgressIndicator(color: Color(0xFF2F7CF6)),
-            ),
-          );
+          return SkeletonBoard(dark: AppSettings.instance.dark.value);
         }
         return Column(
           children: [_scoreBar(st), const SizedBox(height: 10), _scene(st)],

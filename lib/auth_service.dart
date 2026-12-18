@@ -393,7 +393,13 @@ class AuthService {
     return result == true;
   }
 
-  Future<void> signOut() async {
+  /// Dekoneksyon lokal sèlman (sesyon revoke depi lòt aparèy):
+  /// pa janm global, sinon li ta kicke nouvo aparèy la tou.
+  Future<void> signOutLocal() => _signOut(localOnly: true);
+
+  Future<void> signOut() => _signOut(localOnly: false);
+
+  Future<void> _signOut({required bool localOnly}) async {
     // Retire token push la anvan (ak timeout: rezo pann pa dwe
     // bloke dekoneksyon an).
     try {
@@ -422,7 +428,13 @@ class AuthService {
     _contactsSharedUid = null;
     contactNamesNotifier.value = const {};
     try {
-      await _client.auth.signOut().timeout(const Duration(seconds: 10));
+      if (localOnly) {
+        await _client.auth
+            .signOut(scope: SignOutScope.local)
+            .timeout(const Duration(seconds: 10));
+      } else {
+        await _client.auth.signOut().timeout(const Duration(seconds: 10));
+      }
     } catch (_) {
       // Sèvè a pa reponn: dekoneksyon lokal la fèt kanmenm,
       // sesyon an efase sou telefòn lan.

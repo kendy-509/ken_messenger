@@ -674,6 +674,7 @@ class _ChatPageState extends State<ChatPage> {
     final p = _Palette(widget.dark);
     safeShowModalBottomSheet<void>(
       context: context,
+      guardKey: 'chat-settings',
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -792,6 +793,7 @@ class _ChatPageState extends State<ChatPage> {
     final p = _Palette(widget.dark);
     safeShowModalBottomSheet<void>(
       context: context,
+      guardKey: 'wallpaper-picker',
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -3213,7 +3215,12 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
     } catch (_) {
       _startedOnce = false;
       if (identical(_activeBubble, this)) _activeBubble = null;
-      if (mounted) setState(() => _playing = false);
+      if (mounted) {
+        setState(() => _playing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
+      }
     }
   }
 

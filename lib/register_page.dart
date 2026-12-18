@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'auth_service.dart';
 import 'country_picker.dart';
-import 'home_page.dart';
+import 'auth_gate.dart';
 import 'nav.dart';
 
 /// Enskripsyon: non, nimewo, modpas. Pa gen bio.
@@ -140,7 +140,7 @@ class _RegisterPageState extends State<RegisterPage>
       );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const HomePage()),
+        MaterialPageRoute<void>(builder: (_) => const AuthGate(freshLogin: true)),
         (_) => false,
       );
     } catch (e) {
