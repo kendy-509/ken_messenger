@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:ui';
 
@@ -20,7 +21,7 @@ import 'nav.dart';
 import 'status_service.dart';
 
 /// Pati STATUT la: sèk yo anlè Akèy la, kreyasyon (tèks ak 6 background,
-/// foto, videyo 15 segond ak trim, vokal), visualizè ak ti ba pwogrè
+/// foto, videyo 14 segond ak trim, vokal), visualizè ak ti ba pwogrè
 /// an senkwo, J'aime, repons, maske moun, efase. Tout sou sèvè a.
 
 const _blue = Color(0xFF2F7CF6);
@@ -577,6 +578,260 @@ class _CloseButton extends StatelessWidget {
   }
 }
 
+/// Chan lejand statut (foto + videyo): miltiliy, tèks la defile anndan
+/// chan an ak dwèt la, li pa janm maske ni defòme foto a. Stil pwòp
+/// tankou gwo app yo, pi bèl: bwat nwa awondi, bòdi ble lè w ap ekri.
+class StatusCaptionField extends StatelessWidget {
+  const StatusCaptionField(
+      {super.key, required this.controller, required this.hint});
+
+  final TextEditingController controller;
+  final String hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      maxLength: 140,
+      minLines: 1,
+      maxLines: 4,
+      keyboardType: TextInputType.multiline,
+      textInputAction: TextInputAction.newline,
+      scrollPadding: const EdgeInsets.only(bottom: 90),
+      style: const TextStyle(color: Colors.white, fontSize: 15.5, height: 1.35),
+      decoration: InputDecoration(
+        counterText: '',
+        hintText: hint,
+        hintStyle: const TextStyle(color: Colors.white70),
+        prefixIcon: const Icon(Icons.emoji_emotions_outlined,
+            color: Colors.white70, size: 22),
+        filled: true,
+        fillColor: Colors.black.withValues(alpha: 0.55),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28),
+          borderSide: const BorderSide(color: _blue, width: 1.6),
+        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+      ),
+    );
+  }
+}
+
+/// Liy trim videyo a: yon sèl liy ble pou pati 14 segond la, moun lan
+/// deplase l ak dwèt li sou liy lan (tape oswa glise), koulè a rete
+/// ble tout tan. Etikèt tan yo anba, yo pa janm kouvri tèks la.
+class StatusTrimLine extends StatelessWidget {
+  const StatusTrimLine({
+    super.key,
+    required this.durationSec,
+    required this.startSec,
+    required this.onChanged,
+    this.segmentSec = 14,
+  });
+
+  final double durationSec;
+  final double startSec;
+  final double segmentSec;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxStart = durationSec > segmentSec ? durationSec - segmentSec : 0.0;
+    final start = startSec.clamp(0.0, maxStart);
+    String fmt(double v) =>
+        '${v.floor() ~/ 60}:${(v.floor() % 60).toString().padLeft(2, '0')}';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final segW = durationSec <= 0
+            ? width
+            : (segmentSec / durationSec).clamp(0.0, 1.0) * width;
+        final left = durationSec <= 0 ? 0.0 : (start / durationSec) * width;
+        void moveTo(double dx) {
+          if (durationSec <= 0 || maxStart <= 0) return;
+          final center = dx - segW / 2;
+          final next = (center / width * durationSec).clamp(0.0, maxStart);
+          onChanged(next);
+        }
+
+        return Column(
+          children: [
+            GestureDetector(
+              key: const ValueKey('status-trim-line'),
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => moveTo(d.localPosition.dx),
+              onHorizontalDragUpdate: (d) => moveTo(d.localPosition.dx),
+              child: SizedBox(
+                height: 44,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    Container(
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                    Positioned(
+                      left: left,
+                      width: segW,
+                      child: Container(
+                        height: 9,
+                        decoration: BoxDecoration(
+                          color: _blue,
+                          borderRadius: BorderRadius.circular(5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: _blue.withValues(alpha: 0.55),
+                              blurRadius: 10,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: left - 2,
+                      child: _TrimHandle(),
+                    ),
+                    Positioned(
+                      left: left + segW - 10,
+                      child: _TrimHandle(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(fmt(start),
+                    style: const TextStyle(
+                        color: _blue,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700)),
+                Text('${segmentSec.toStringAsFixed(0)}s',
+                    style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                Text(fmt(start + segmentSec),
+                    style: const TextStyle(
+                        color: _blue,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _TrimHandle extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 12,
+      height: 26,
+      decoration: BoxDecoration(
+        color: _blue,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: Colors.white, width: 1.6),
+      ),
+    );
+  }
+}
+
+/// Animasyon audio k ap jwe a: ti ba yo danse pandan son an ap pase,
+/// pwogrè a ranpli an ble. Lè l an poz, ba yo rete kalm.
+class StatusVoiceWaveform extends StatefulWidget {
+  const StatusVoiceWaveform({
+    super.key,
+    required this.playing,
+    required this.progress,
+  });
+
+  final bool playing;
+  final double progress;
+
+  @override
+  State<StatusVoiceWaveform> createState() => _StatusVoiceWaveformState();
+}
+
+class _StatusVoiceWaveformState extends State<StatusVoiceWaveform>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 900));
+    if (widget.playing) _anim.repeat();
+  }
+
+  @override
+  void didUpdateWidget(StatusVoiceWaveform old) {
+    super.didUpdateWidget(old);
+    if (widget.playing && !_anim.isAnimating) {
+      _anim.repeat();
+    } else if (!widget.playing && _anim.isAnimating) {
+      _anim.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const bars = 28;
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (context, _) {
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            for (var i = 0; i < bars; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1.6),
+                child: Container(
+                  width: 3.4,
+                  height: widget.playing
+                      ? 10 +
+                          20 *
+                              (0.5 +
+                                  0.5 *
+                                      math.sin(
+                                          _anim.value * math.pi * 2 + i * 0.65))
+                      : 10 + 8 * (0.5 + 0.5 * math.sin(i * 0.65)),
+                  decoration: BoxDecoration(
+                    color: i / bars <= widget.progress
+                        ? _blue
+                        : _violet.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+
 /// Statut tèks: 6 background Kendy yo, koulè tèks, pibliye.
 class StatusTextPage extends StatefulWidget {
   const StatusTextPage({super.key, required this.dark});
@@ -788,9 +1043,12 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
+    final keyboard = MediaQuery.of(context).viewInsets.bottom;
     return Scaffold(
       backgroundColor: Colors.black,
-      resizeToAvoidBottomInset: true,
+      // Foto a pa defòme lè klavye a louvri: ekran an pa retresi,
+      // se chan lejand la sèlman ki monte anlè klavye a.
+      resizeToAvoidBottomInset: false,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -809,30 +1067,12 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
                   ],
                 ),
                 const Spacer(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 30),
-                  child: TextField(
+                AnimatedPadding(
+                  duration: const Duration(milliseconds: 180),
+                  padding: EdgeInsets.fromLTRB(18, 0, 18, keyboard + 18),
+                  child: StatusCaptionField(
                     controller: _caption,
-                    maxLength: 140,
-                    minLines: 1,
-                    maxLines: 4,
-                    keyboardType: TextInputType.multiline,
-                    style: const TextStyle(color: Colors.white, fontSize: 15.5),
-                    decoration: InputDecoration(
-                      counterText: '',
-                      hintText: t('addCaption'),
-                      hintStyle: const TextStyle(color: Colors.white70),
-                      filled: true,
-                      fillColor: Colors.black.withValues(alpha: 0.45),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(26),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 14,
-                      ),
-                    ),
+                    hint: t('addCaption'),
                   ),
                 ),
               ],
@@ -844,7 +1084,7 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
   }
 }
 
-/// Statut videyo: chwazi pati 15 segond la (trim), aperçu an bouk, pibliye.
+/// Statut videyo: chwazi pati 14 segond la (trim), aperçu an bouk, pibliye.
 class StatusVideoPage extends StatefulWidget {
   const StatusVideoPage({super.key, required this.dark, required this.file});
 
@@ -894,7 +1134,7 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
     final totalMs = controller.value.duration.inMilliseconds;
     final endedShort =
         totalMs > 0 && !controller.value.isPlaying && posMs >= totalMs - 120;
-    if (posMs >= startMs + 15000 || endedShort) {
+    if (posMs >= startMs + 14000 || endedShort) {
       controller.seekTo(Duration(milliseconds: startMs));
       controller.play();
     }
@@ -936,7 +1176,7 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
     final controller = _controller;
     final durationSec =
         _ready ? controller!.value.duration.inMilliseconds / 1000 : 0.0;
-    final maxStart = durationSec > 15 ? durationSec - 15 : 0.0;
+    final maxStart = durationSec > 14 ? durationSec - 14 : 0.0;
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: true,
@@ -990,48 +1230,26 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
                   ),
                 ),
               ),
-              Slider(
-                value: _startSec.clamp(0, maxStart),
-                min: 0,
-                max: maxStart,
-                activeColor: _blue,
-                inactiveColor: Colors.white30,
-                label:
-                    '${_startSec.toStringAsFixed(0)}s – ${(_startSec + 15).toStringAsFixed(0)}s',
-                divisions: maxStart.round().clamp(1, 600),
-                onChanged: (value) {
-                  setState(() => _startSec = value);
-                  controller?.seekTo(
-                    Duration(milliseconds: (value * 1000).round()),
-                  );
-                  controller?.play();
-                },
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: StatusTrimLine(
+                  durationSec: durationSec,
+                  startSec: _startSec,
+                  onChanged: (value) {
+                    setState(() => _startSec = value);
+                    controller?.seekTo(
+                      Duration(milliseconds: (value * 1000).round()),
+                    );
+                    controller?.play();
+                  },
+                ),
               ),
             ],
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 30),
-              child: TextField(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+              child: StatusCaptionField(
                 controller: _caption,
-                maxLength: 140,
-                minLines: 1,
-                maxLines: 4,
-                keyboardType: TextInputType.multiline,
-                style: const TextStyle(color: Colors.white, fontSize: 15.5),
-                decoration: InputDecoration(
-                  counterText: '',
-                  hintText: t('addCaption'),
-                  hintStyle: const TextStyle(color: Colors.white70),
-                  filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.14),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(26),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 14,
-                  ),
-                ),
+                hint: t('addCaption'),
               ),
             ),
           ],
@@ -1060,10 +1278,55 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
   bool _recording = false;
   bool _busy = false;
   bool _startingRecord = false;
+  bool _playing = false;
+  Duration _playPos = Duration.zero;
+  Duration _playDur = Duration.zero;
+  final List<StreamSubscription<dynamic>> _subs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _subs.add(_player.onPlayerStateChanged.listen((state) {
+      if (!mounted) return;
+      setState(() => _playing = state == PlayerState.playing);
+    }));
+    _subs.add(_player.onPositionChanged.listen((pos) {
+      if (!mounted) return;
+      setState(() => _playPos = pos);
+    }));
+    _subs.add(_player.onDurationChanged.listen((dur) {
+      if (!mounted) return;
+      setState(() => _playDur = dur);
+    }));
+    _subs.add(_player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _playing = false;
+        _playPos = Duration.zero;
+      });
+    }));
+  }
+
+  Future<void> _toggleListen() async {
+    final path = _path;
+    if (path == null) return;
+    if (_playing) {
+      await _player.pause();
+    } else if (_playPos > Duration.zero &&
+        _playDur > Duration.zero &&
+        _playPos < _playDur) {
+      await _player.resume();
+    } else {
+      await _player.play(DeviceFileSource(path));
+    }
+  }
 
   @override
   void dispose() {
     _timer?.cancel();
+    for (final sub in _subs) {
+      sub.cancel();
+    }
     final leftover = _path;
     _path = null;
     if (leftover != null) {
@@ -1104,6 +1367,9 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
         _recording = true;
         _seconds = 0;
         _path = null;
+        _playing = false;
+        _playPos = Duration.zero;
+        _playDur = Duration.zero;
       });
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
@@ -1222,8 +1488,22 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
             ),
             if (_path != null && !_recording) ...[
               const SizedBox(height: 26),
+              StatusVoiceWaveform(
+                playing: _playing,
+                progress: _playDur.inMilliseconds == 0
+                    ? 0
+                    : (_playPos.inMilliseconds / _playDur.inMilliseconds)
+                        .clamp(0.0, 1.0),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '${_playPos.inSeconds}s / '
+                '${(_playDur.inSeconds == 0 ? _seconds : _playDur.inSeconds)}s',
+                style: TextStyle(fontSize: 13.5, color: sub),
+              ),
+              const SizedBox(height: 14),
               FilledButton.icon(
-                onPressed: () => _player.play(DeviceFileSource(_path!)),
+                onPressed: _toggleListen,
                 style: FilledButton.styleFrom(
                   backgroundColor: _violet,
                   foregroundColor: Colors.white,
@@ -1233,8 +1513,9 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
                     borderRadius: BorderRadius.circular(26),
                   ),
                 ),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(t('listen')),
+                icon: Icon(
+                    _playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                label: Text(_playing ? t('pauseListen') : t('listen')),
               ),
             ],
             const Spacer(),

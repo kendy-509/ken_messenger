@@ -193,31 +193,31 @@ class ChatMessage {
 
   /// Liy pou kach pèsistan an (menm fòm ak liy sèvè a).
   Map<String, dynamic> toRow() => {
-    'id': id,
-    'conversation_id': conversationId,
-    'sender_id': senderId,
-    'kind': kind,
-    'body': body,
-    'media_url': mediaUrl,
-    'media_start_ms': mediaStartMs,
-    'duration_ms': durationMs,
-    'reply_to': replyToId,
-    'status_id': statusId,
-    'status_kind': statusKind,
-    'status_text': statusText,
-    'status_media_url': statusMediaUrl,
-    'status_owner_id': statusOwnerId,
-    'delivered_at': deliveredAt?.toUtc().toIso8601String(),
-    'read_at': readAt?.toUtc().toIso8601String(),
-    'created_at': createdAt.toUtc().toIso8601String(),
-    if (pending) '_pending': true,
-    if (failed) '_failed': true,
-    if (localMediaPath != null) '_local_path': localMediaPath,
-    if (mediaExtension != null) '_media_ext': mediaExtension,
-    '_reactions': [
-      for (final r in reactions) [r.userId, r.emoji],
-    ],
-  };
+        'id': id,
+        'conversation_id': conversationId,
+        'sender_id': senderId,
+        'kind': kind,
+        'body': body,
+        'media_url': mediaUrl,
+        'media_start_ms': mediaStartMs,
+        'duration_ms': durationMs,
+        'reply_to': replyToId,
+        'status_id': statusId,
+        'status_kind': statusKind,
+        'status_text': statusText,
+        'status_media_url': statusMediaUrl,
+        'status_owner_id': statusOwnerId,
+        'delivered_at': deliveredAt?.toUtc().toIso8601String(),
+        'read_at': readAt?.toUtc().toIso8601String(),
+        'created_at': createdAt.toUtc().toIso8601String(),
+        if (pending) '_pending': true,
+        if (failed) '_failed': true,
+        if (localMediaPath != null) '_local_path': localMediaPath,
+        if (mediaExtension != null) '_media_ext': mediaExtension,
+        '_reactions': [
+          for (final r in reactions) [r.userId, r.emoji],
+        ],
+      };
 }
 
 /// Eta tik yon mesaj mwen voye. Pa janm manti:
@@ -328,19 +328,19 @@ class ConversationSummary {
   }
 
   Map<String, dynamic> toJson() => {
-    'conversation_id': conversationId,
-    'other_id': otherId,
-    'other_name': otherName,
-    'other_phone': otherPhone,
-    'other_photo_url': otherPhotoUrl,
-    'last_message': lastMessage?.toRow(),
-    'unread_count': unreadCount,
-    'last_message_at': lastMessageAt.toUtc().toIso8601String(),
-    'archived': archived,
-    'pinned': pinned,
-    'deleted': deleted,
-    'other_is_admin': otherIsAdmin,
-  };
+        'conversation_id': conversationId,
+        'other_id': otherId,
+        'other_name': otherName,
+        'other_phone': otherPhone,
+        'other_photo_url': otherPhotoUrl,
+        'last_message': lastMessage?.toRow(),
+        'unread_count': unreadCount,
+        'last_message_at': lastMessageAt.toUtc().toIso8601String(),
+        'archived': archived,
+        'pinned': pinned,
+        'deleted': deleted,
+        'other_is_admin': otherIsAdmin,
+      };
 
   factory ConversationSummary.fromJson(Map<String, dynamic> json) {
     final last = json['last_message'];
@@ -354,8 +354,8 @@ class ConversationSummary {
           ? ChatMessage.fromRow(Map<String, dynamic>.from(last))
           : null,
       unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
-      lastMessageAt: DateTime.parse(json['last_message_at'].toString())
-          .toLocal(),
+      lastMessageAt:
+          DateTime.parse(json['last_message_at'].toString()).toLocal(),
       archived: json['archived'] == true,
       pinned: json['pinned'] == true,
       deleted: json['deleted'] == true,
@@ -497,22 +497,19 @@ List<ConversationSummary> buildSummaries({
     final messages = (byConversation[id] ?? <ChatMessage>[])
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     // RPC sèvè a konte non-li yo vre; san li, konte sou lis chaje a.
-    final unread =
-        unreadByConversation[id] ??
+    final unread = unreadByConversation[id] ??
         messages.where((m) => m.senderId != myId && m.readAt == null).length;
     final settings = settingsByConversation[id];
     final deletedAtRaw = settings?['deleted_at']?.toString();
-    final deletedAt = deletedAtRaw == null
-        ? null
-        : DateTime.parse(deletedAtRaw).toLocal();
+    final deletedAt =
+        deletedAtRaw == null ? null : DateTime.parse(deletedAtRaw).toLocal();
     final lastAt = messages.isEmpty
         ? DateTime.parse(row['last_message_at'].toString()).toLocal()
         : messages.last.createdAt;
     final otherPhone = (profile?['phone']?.toString()) ?? '';
     final resolvedOtherName = contactNamesByPhone != null
         ? resolveContactDisplayName(
-            savedContactName:
-                contactNamesByPhone[otherPhone] ??
+            savedContactName: contactNamesByPhone[otherPhone] ??
                 contactNamesByPhone[KmConfig.normalizePhone(otherPhone)],
             phone: otherPhone,
           )
@@ -577,7 +574,7 @@ class ChatService {
 
   final Map<String, RealtimeChannel> _chatBroadcastChannels = {};
   final Map<String, Set<void Function(Map<String, dynamic>)>>
-  _localMessageReceivers = {};
+      _localMessageReceivers = {};
   final Set<void Function()> _summaryRefreshCallbacks = {};
 
   // Hub lis Akèy / lis support la: payload dirèk olye refresh 6 requête.
@@ -693,14 +690,12 @@ class ChatService {
             if (_cachedMessagesByConv.containsKey(convId)) continue;
             final rows = entry.value;
             if (rows is! List) continue;
-            _cachedMessagesByConv[convId] =
-                [
-                    for (final r in rows)
-                      if (r is Map)
-                        ChatMessage.fromRow(Map<String, dynamic>.from(r)),
-                  ]
-                  ..removeWhere((m) => _deletedForMeIds.contains(m.id))
-                  ..sort(compareChatMessages);
+            _cachedMessagesByConv[convId] = [
+              for (final r in rows)
+                if (r is Map) ChatMessage.fromRow(Map<String, dynamic>.from(r)),
+            ]
+              ..removeWhere((m) => _deletedForMeIds.contains(m.id))
+              ..sort(compareChatMessages);
           }
         }
         final convByOther = data['conv_by_other'];
@@ -894,24 +889,25 @@ class ChatService {
   }
 
   Map<String, dynamic> _messageRow(ChatMessage message, {String? mediaUrl}) => {
-    'id': message.id,
-    'conversation_id': message.conversationId,
-    'sender_id': message.senderId,
-    'kind': message.kind,
-    'body': message.body,
-    if (mediaUrl != null || message.mediaUrl != null)
-      'media_url': mediaUrl ?? message.mediaUrl,
-    if (message.kind == 'video') 'media_start_ms': message.mediaStartMs,
-    if (message.kind == 'video' || message.kind == 'voice')
-      'duration_ms': message.durationMs,
-    'reply_to': message.replyToId,
-    if (message.statusId != null) 'status_id': message.statusId,
-    if (message.statusKind != null) 'status_kind': message.statusKind,
-    if (message.statusText != null) 'status_text': message.statusText,
-    if (message.statusMediaUrl != null)
-      'status_media_url': message.statusMediaUrl,
-    if (message.statusOwnerId != null) 'status_owner_id': message.statusOwnerId,
-  };
+        'id': message.id,
+        'conversation_id': message.conversationId,
+        'sender_id': message.senderId,
+        'kind': message.kind,
+        'body': message.body,
+        if (mediaUrl != null || message.mediaUrl != null)
+          'media_url': mediaUrl ?? message.mediaUrl,
+        if (message.kind == 'video') 'media_start_ms': message.mediaStartMs,
+        if (message.kind == 'video' || message.kind == 'voice')
+          'duration_ms': message.durationMs,
+        'reply_to': message.replyToId,
+        if (message.statusId != null) 'status_id': message.statusId,
+        if (message.statusKind != null) 'status_kind': message.statusKind,
+        if (message.statusText != null) 'status_text': message.statusText,
+        if (message.statusMediaUrl != null)
+          'status_media_url': message.statusMediaUrl,
+        if (message.statusOwnerId != null)
+          'status_owner_id': message.statusOwnerId,
+      };
 
   /// Voye yon mesaj an atant sou sèvè a. Retounen liy sèvè a, oswa
   /// null si rezo a poko tounen (li rete an atant, ti revèy la rete).
@@ -950,8 +946,7 @@ class ChatService {
       return Map<String, dynamic>.from(inserted);
     } catch (error) {
       final raw = error.toString().toLowerCase();
-      final duplicate =
-          raw.contains('23505') ||
+      final duplicate = raw.contains('23505') ||
           raw.contains('duplicate key') ||
           raw.contains('already exists');
       if (duplicate) {
@@ -1087,9 +1082,8 @@ class ChatService {
   void _removePendingFromCache(ChatMessage message) {
     final cached = _cachedMessagesByConv[message.conversationId];
     if (cached != null) {
-      _cachedMessagesByConv[message.conversationId] = cached
-          .where((m) => m.id != message.id)
-          .toList();
+      _cachedMessagesByConv[message.conversationId] =
+          cached.where((m) => m.id != message.id).toList();
     }
     // Reyaji diskisyon an si l louvri: menm chemen ak yon mesaj sèvè.
     final receivers = _localMessageReceivers[message.conversationId];
@@ -1138,6 +1132,11 @@ class ChatService {
   bool hasMoreOlder(String conversationId) =>
       _hasMoreOlderByConv[conversationId] ?? false;
 
+  /// Resinkronize yon sèl diskisyon (bouton re-esè ekran erè a).
+  void resyncConversation(String conversationId) {
+    _chatResyncCallbacks[conversationId]?.call();
+  }
+
   /// Resinkronize diskisyon louvri yo (rekoneksyon / retou devan).
   void resyncOpenChats() {
     for (final cb in List<void Function()>.from(_chatResyncCallbacks.values)) {
@@ -1150,20 +1149,20 @@ class ChatService {
     List<ConversationSummary> summaries,
   ) {
     if (_pendingMessages.isEmpty) return summaries;
-    final result =
-        summaries.map((s) {
-          final pending = pendingFor(s.conversationId);
-          if (pending.isEmpty) return s;
-          final newest = pending.last;
-          if (s.lastMessage != null &&
-              !newest.createdAt.isAfter(s.lastMessage!.createdAt)) {
-            return s;
-          }
-          return s.withLastMessage(newest);
-        }).toList()..sort((a, b) {
-          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-          return b.lastMessageAt.compareTo(a.lastMessageAt);
-        });
+    final result = summaries.map((s) {
+      final pending = pendingFor(s.conversationId);
+      if (pending.isEmpty) return s;
+      final newest = pending.last;
+      if (s.lastMessage != null &&
+          !newest.createdAt.isAfter(s.lastMessage!.createdAt)) {
+        return s;
+      }
+      return s.withLastMessage(newest);
+    }).toList()
+      ..sort((a, b) {
+        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+        return b.lastMessageAt.compareTo(a.lastMessageAt);
+      });
     return result;
   }
 
@@ -1244,6 +1243,7 @@ class ChatService {
   Set<String> _onlineIds = const {};
 
   Set<String> get onlineIds => _onlineIds;
+
   /// Kreye l nan build() san danje: chak nouvo moun k ap koute
   /// resevwa eta aktyèl la touswit (pa gen flash « Écrit... » /
   /// online ki disparèt), san nouvo channel.
@@ -1354,9 +1354,8 @@ class ChatService {
     final cached = _cachedConvIdByOther[otherId];
     if (cached != null && isUuid(cached)) return cached;
     if (cached != null) _cachedConvIdByOther.remove(otherId);
-    final result = await _client
-        .rpc('get_or_create_conversation', params: {'other_id': otherId})
-        .timeout(const Duration(seconds: 15));
+    final result = await _client.rpc('get_or_create_conversation',
+        params: {'other_id': otherId}).timeout(const Duration(seconds: 15));
     final convId = result?.toString();
     if (!isUuid(convId)) {
       throw StateError(AppSettings.instance.t('discussionNotFound'));
@@ -1368,8 +1367,7 @@ class ChatService {
 
   /// Lòt patisipan yon diskisyon, apati sèvè a (tap notifikasyon
   /// san sender_id/sender_phone nan payload la).
-  Future<Map<String, dynamic>?> conversationOther(
-      String conversationId) async {
+  Future<Map<String, dynamic>?> conversationOther(String conversationId) async {
     final uid = myId;
     if (uid == null) return null;
     try {
@@ -1440,8 +1438,7 @@ class ChatService {
     var closed = false;
     var refreshing = false;
     var refreshAgain = false;
-    List<ConversationSummary>? current =
-        isDirect ? _cachedSummaries : null;
+    List<ConversationSummary>? current = isDirect ? _cachedSummaries : null;
 
     void emit(List<ConversationSummary> summaries, {bool persist = true}) {
       current = summaries;
@@ -1471,17 +1468,15 @@ class ChatService {
         // Yon sèl RPC sèvè si SQL vag B a kouri: 1 requête, dènye
         // mesaj pa diskisyon (pa gen bug limit 400 la ankò).
         try {
-          final rows = await _client
-              .rpc('ken_summaries', params: {'p_kind': kind})
-              .timeout(const Duration(seconds: 15));
+          final rows = await _client.rpc('ken_summaries',
+              params: {'p_kind': kind}).timeout(const Duration(seconds: 15));
           if (closed) return;
           final list = (rows as List)
               .map((e) => Map<String, dynamic>.from(e as Map))
               .toList();
           final names = AuthService.instance.contactNamesNotifier.value;
           final summaries = [
-            for (final row in list)
-              _summaryFromRpcRow(row, names),
+            for (final row in list) _summaryFromRpcRow(row, names),
           ];
           sortSummaries(summaries);
           if (isDirect) _summariesSynced = true;
@@ -1556,8 +1551,8 @@ class ChatService {
               .toList(),
           deletedForMeIds: Set<String>.from(_deletedForMeIds),
           profilesById: {
-            for (final p in details[1]
-                .map((e) => Map<String, dynamic>.from(e as Map)))
+            for (final p
+                in details[1].map((e) => Map<String, dynamic>.from(e as Map)))
               p['id'].toString(): p,
           },
           myId: uid,
@@ -1749,8 +1744,7 @@ class ChatService {
             if (row == null || list == null) return;
             if (row['user_id']?.toString() != uid) return;
             final convId = row['conversation_id']?.toString();
-            final index =
-                list.indexWhere((s) => s.conversationId == convId);
+            final index = list.indexWhere((s) => s.conversationId == convId);
             if (index < 0) return;
             final deletedRaw = row['deleted_at']?.toString();
             final deletedAt = deletedRaw == null
@@ -1777,8 +1771,7 @@ class ChatService {
             if (row == null || list == null) return;
             if (row['user_id']?.toString() != uid) return;
             final msgId = row['message_id']?.toString();
-            if (msgId != null &&
-                list.any((s) => s.lastMessage?.id == msgId)) {
+            if (msgId != null && list.any((s) => s.lastMessage?.id == msgId)) {
               // Dènye mesaj la efase pou mwen: bezwen mesaj anvan an.
               scheduleRefresh();
             }
@@ -1871,7 +1864,6 @@ class ChatService {
     );
   }
 
-
   /// Mesaj yon diskisyon an tan reyèl, ak reyaksyon yo,
   /// san mesaj mwen efase pou mwen yo. Yon sèl abònman pataje
   /// pa diskisyon; 60 dènye yo an premye, pi ansyen yo pa
@@ -1886,8 +1878,7 @@ class ChatService {
         () => _messagesSource(uid, conversationId),
         onTeardown: () => _messagesShared.remove(conversationId),
       ),
-    ))
-        .stream;
+    )).stream;
   }
 
   Stream<List<ChatMessage>> _messagesSource(
@@ -1954,14 +1945,19 @@ class ChatService {
     }
 
     /// Reyaksyon + efasman pou mesaj chaje yo sèlman (pa tout tab la).
-    Future<({Map<String, List<({String userId, String emoji})>> reactions, Set<String> deleted})>
-        detailsFor(List<String> messageIds) async {
+    Future<
+        ({
+          Map<String, List<({String userId, String emoji})>> reactions,
+          Set<String> deleted
+        })> detailsFor(List<String> messageIds) async {
       if (messageIds.isEmpty) {
         return (
           reactions: <String, List<({String userId, String emoji})>>{},
           deleted: <String>{},
         );
       }
+      // Timeout 10 segond: detay yo pa janm pandye mesaj yo
+      // pou tout tan si rezo a koupe nan moman sa a.
       final res = await Future.wait<List<dynamic>>([
         _client
             .from('message_reactions')
@@ -1972,7 +1968,7 @@ class ChatService {
             .select('message_id')
             .eq('user_id', uid)
             .inFilter('message_id', messageIds),
-      ]);
+      ]).timeout(const Duration(seconds: 10));
       final reactionsByMessage =
           <String, List<({String userId, String emoji})>>{};
       for (final raw in res[0]) {
@@ -2001,29 +1997,27 @@ class ChatService {
             .limit(pageSize)
             .timeout(const Duration(seconds: 15));
         if (closed) return;
-        final rows =
-            messageRows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final rows = messageRows
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
         _hasMoreOlderByConv[conversationId] = rows.length >= pageSize;
-        final details =
-            await detailsFor(rows.map((r) => r['id'].toString()).toList());
-        if (closed) return;
-        deletedIds.addAll(details.deleted);
-        _deletedForMeIds.addAll(details.deleted);
         final fetchedIds = <String>{};
         DateTime? oldestFetched;
+        // Mesaj yo emèt AN PREMYE, san tann reyaksyon/efasman yo:
+        // bul yo parèt touswit, detay yo rantre apre an background.
         for (final row in rows.reversed) {
           final msg = ChatMessage.fromRow(row);
           fetchedIds.add(msg.id);
-          if (oldestFetched == null ||
-              msg.createdAt.isBefore(oldestFetched)) {
+          if (oldestFetched == null || msg.createdAt.isBefore(oldestFetched)) {
             oldestFetched = msg.createdAt;
           }
           if (deletedIds.contains(msg.id)) {
             byId.remove(msg.id);
             continue;
           }
+          final existing = byId[msg.id];
           byId[msg.id] =
-              msg.withReactions(details.reactions[msg.id] ?? const []);
+              existing == null ? msg : msg.withReactions(existing.reactions);
         }
         // Rekonsilye fenèt la: mesaj kach nan fenèt 60 yo ki pa
         // sou sèvè a ankò (efase pou tout moun) disparèt; sa ki
@@ -2035,14 +2029,40 @@ class ChatService {
               !m.createdAt.isBefore(oldestFetched!));
         }
         emitCurrent();
+        // Detay yo apre: timeout 10 segond, echèk la pa retire
+        // mesaj ki deja parèt yo.
+        try {
+          final details =
+              await detailsFor(rows.map((r) => r['id'].toString()).toList());
+          if (closed) return;
+          deletedIds.addAll(details.deleted);
+          _deletedForMeIds.addAll(details.deleted);
+          for (final id in details.deleted) {
+            byId.remove(id);
+          }
+          details.reactions.forEach((id, reactions) {
+            final msg = byId[id];
+            if (msg != null) byId[id] = msg.withReactions(reactions);
+          });
+          emitCurrent();
+        } catch (error) {
+          logError('messageDetails', error);
+        }
       } catch (error) {
-        if (!closed && _cachedMessagesByConv[conversationId] == null) {
+        logError('messagesRefresh', error);
+        if (closed) return;
+        if (byId.isNotEmpty) {
+          // Mesaj konnen yo rete afiche, erè a pa efase ekran an.
+          emitCurrent();
+        } else if (_cachedMessagesByConv[conversationId] == null) {
           await _ensurePersistedLoaded(uid);
           if (!closed && _cachedMessagesByConv[conversationId] != null) {
             emitCurrent();
           } else if (!closed) {
             controller.addError(error);
           }
+        } else {
+          emitCurrent();
         }
       }
     }
@@ -2065,21 +2085,30 @@ class ChatService {
             .or('created_at.lt.$iso,and(created_at.eq.$iso,id.lt.${oldest.id})')
             .order('created_at', ascending: false)
             .order('id', ascending: false)
-            .limit(pageSize);
+            .limit(pageSize)
+            .timeout(const Duration(seconds: 15));
         if (closed) return false;
-        final rows =
-            messageRows.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final rows = messageRows
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
         _hasMoreOlderByConv[conversationId] = rows.length >= pageSize;
-        final details =
-            await detailsFor(rows.map((r) => r['id'].toString()).toList());
-        if (closed) return false;
-        deletedIds.addAll(details.deleted);
+        // Detay yo ak timeout; si yo echwe, mesaj yo antre kanmenm.
+        var reactions = const <String, List<({String userId, String emoji})>>{};
+        try {
+          final details =
+              await detailsFor(rows.map((r) => r['id'].toString()).toList());
+          if (closed) return false;
+          deletedIds.addAll(details.deleted);
+          reactions = details.reactions;
+        } catch (error) {
+          logError('messageDetailsOlder', error);
+        }
         for (final row in rows) {
           final msg = ChatMessage.fromRow(row);
           if (deletedIds.contains(msg.id)) continue;
           byId.putIfAbsent(
             msg.id,
-            () => msg.withReactions(details.reactions[msg.id] ?? const []),
+            () => msg.withReactions(reactions[msg.id] ?? const []),
           );
         }
         emitCurrent();
@@ -2109,8 +2138,7 @@ class ChatService {
           for (final m in cached) {
             if (!m.pending && !deletedIds.contains(m.id)) byId[m.id] = m;
           }
-          _hasMoreOlderByConv[conversationId] =
-              cached.length >= pageSize;
+          _hasMoreOlderByConv[conversationId] = cached.length >= pageSize;
           controller.add(
             cached.where((m) => !deletedIds.contains(m.id)).toList()
               ..sort(compareChatMessages),
@@ -2208,9 +2236,10 @@ class ChatService {
               final emoji = row?['emoji']?.toString();
               final msg = msgId == null ? null : byId[msgId];
               if (msg != null && userId != null && emoji != null) {
-                final updated =
-                    msg.reactions.where((r) => r.userId != userId).toList()
-                      ..add((userId: userId, emoji: emoji));
+                final updated = msg.reactions
+                    .where((r) => r.userId != userId)
+                    .toList()
+                  ..add((userId: userId, emoji: emoji));
                 byId[msgId!] = msg.withReactions(updated);
                 emitCurrent();
                 return;
@@ -2222,9 +2251,8 @@ class ChatService {
               final userId = old?['user_id']?.toString();
               final msg = msgId == null ? null : byId[msgId];
               if (msg != null && userId != null) {
-                final updated = msg.reactions
-                    .where((r) => r.userId != userId)
-                    .toList();
+                final updated =
+                    msg.reactions.where((r) => r.userId != userId).toList();
                 byId[msgId!] = msg.withReactions(updated);
                 emitCurrent();
                 return;
@@ -2291,7 +2319,6 @@ class ChatService {
     );
     return controller.stream;
   }
-
 
   // --------------------------------------------------------------------------
   // Voye mesaj
@@ -2487,16 +2514,17 @@ class ChatService {
     required List<int> bytes,
     required int durationMs,
     String? replyToId,
-  }) => _sendMedia(
-    conversationId,
-    kind: 'voice',
-    bytes: bytes,
-    extension: 'm4a',
-    body: '',
-    mediaStartMs: 0,
-    durationMs: durationMs,
-    replyToId: replyToId,
-  );
+  }) =>
+      _sendMedia(
+        conversationId,
+        kind: 'voice',
+        bytes: bytes,
+        extension: 'm4a',
+        body: '',
+        mediaStartMs: 0,
+        durationMs: durationMs,
+        replyToId: replyToId,
+      );
 
   // --------------------------------------------------------------------------
   // Tik, reyaksyon, efase
@@ -2515,9 +2543,9 @@ class ChatService {
 
   Future<void> markDelivered(String conversationId) async {
     try {
-      await _client
-          .rpc('mark_messages_delivered', params: {'conv': conversationId})
-          .timeout(const Duration(seconds: 10));
+      await _client.rpc('mark_messages_delivered', params: {
+        'conv': conversationId
+      }).timeout(const Duration(seconds: 10));
     } catch (_) {
       // Tik la pa bloke mesaj yo.
     }
@@ -2555,9 +2583,9 @@ class ChatService {
       }
     }
     try {
-      await _client
-          .rpc('mark_messages_read', params: {'conv': conversationId})
-          .timeout(const Duration(seconds: 10));
+      await _client.rpc('mark_messages_read', params: {
+        'conv': conversationId
+      }).timeout(const Duration(seconds: 10));
       _markReadFailedAt.remove(conversationId);
     } catch (_) {
       _markReadFailedAt[conversationId] = DateTime.now();
@@ -2600,17 +2628,14 @@ class ChatService {
     }
     try {
       try {
-        await _client
-            .rpc(
-              'toggle_reaction',
-              params: {'p_message_id': message.id, 'p_emoji': emoji},
-            )
-            .timeout(const Duration(seconds: 15));
+        await _client.rpc(
+          'toggle_reaction',
+          params: {'p_message_id': message.id, 'p_emoji': emoji},
+        ).timeout(const Duration(seconds: 15));
         return;
       } catch (error) {
         final raw = error.toString().toLowerCase();
-        final missing =
-            raw.contains('toggle_reaction') &&
+        final missing = raw.contains('toggle_reaction') &&
             (raw.contains('does not exist') ||
                 raw.contains('could not find') ||
                 raw.contains('pgrst202'));
@@ -2626,15 +2651,12 @@ class ChatService {
             .timeout(const Duration(seconds: 15));
         return;
       }
-      await _client
-          .from('message_reactions')
-          .upsert({
-            'message_id': message.id,
-            'conversation_id': message.conversationId,
-            'user_id': uid,
-            'emoji': emoji,
-          }, onConflict: 'message_id,user_id')
-          .timeout(const Duration(seconds: 15));
+      await _client.from('message_reactions').upsert({
+        'message_id': message.id,
+        'conversation_id': message.conversationId,
+        'user_id': uid,
+        'emoji': emoji,
+      }, onConflict: 'message_id,user_id').timeout(const Duration(seconds: 15));
     } catch (_) {
       _chatResyncCallbacks[message.conversationId]?.call();
       rethrow;
@@ -2721,7 +2743,6 @@ class ChatService {
       }
     }
   }
-
 
   // --------------------------------------------------------------------------
   // Paramèt: fond d'écran, blokaj, verrouillage
@@ -2984,9 +3005,8 @@ class ChatService {
   /// eta enkoni pa janm trete kòm « pa gen kadna ».
   Future<bool> hasLock(String conversationId) async {
     _ensureCacheOwner(myId);
-    final result = await _client
-        .rpc('has_chat_lock', params: {'conv': conversationId})
-        .timeout(const Duration(seconds: 15));
+    final result = await _client.rpc('has_chat_lock',
+        params: {'conv': conversationId}).timeout(const Duration(seconds: 15));
     final locked = result == true;
     _cachedLockByConv[conversationId] = locked;
     _persistSoon();
@@ -2998,16 +3018,14 @@ class ChatService {
     required String password,
     required String keyword,
   }) async {
-    await _client
-        .rpc(
-          'set_chat_lock',
-          params: {
-            'conv': conversationId,
-            'new_password': password,
-            'new_keyword': keyword,
-          },
-        )
-        .timeout(const Duration(seconds: 15));
+    await _client.rpc(
+      'set_chat_lock',
+      params: {
+        'conv': conversationId,
+        'new_password': password,
+        'new_keyword': keyword,
+      },
+    ).timeout(const Duration(seconds: 15));
     _cachedLockByConv[conversationId] = true;
     _persistSoon();
   }
@@ -3015,12 +3033,10 @@ class ChatService {
   /// Verifye modpas la OSWA mo kle a sou sèvè a.
   Future<bool> verifyLock(String conversationId, String secret) async {
     try {
-      final result = await _client
-          .rpc(
-            'verify_chat_lock',
-            params: {'conv': conversationId, 'secret': secret},
-          )
-          .timeout(const Duration(seconds: 15));
+      final result = await _client.rpc(
+        'verify_chat_lock',
+        params: {'conv': conversationId, 'secret': secret},
+      ).timeout(const Duration(seconds: 15));
       return result == true;
     } catch (_) {
       return false;
@@ -3029,12 +3045,10 @@ class ChatService {
 
   Future<bool> removeLock(String conversationId, String secret) async {
     try {
-      final result = await _client
-          .rpc(
-            'remove_chat_lock',
-            params: {'conv': conversationId, 'secret': secret},
-          )
-          .timeout(const Duration(seconds: 15));
+      final result = await _client.rpc(
+        'remove_chat_lock',
+        params: {'conv': conversationId, 'secret': secret},
+      ).timeout(const Duration(seconds: 15));
       final removed = result == true;
       if (removed) {
         _cachedLockByConv[conversationId] = false;
@@ -3070,8 +3084,7 @@ class ChatPresence {
 
   bool get _otherTyping =>
       _otherTypingAt != null &&
-      DateTime.now().difference(_otherTypingAt!) <
-          const Duration(seconds: 4);
+      DateTime.now().difference(_otherTypingAt!) < const Duration(seconds: 4);
   bool get _otherRecording =>
       _otherRecordingAt != null &&
       DateTime.now().difference(_otherRecordingAt!) <

@@ -37,7 +37,9 @@ class SharedStream<T> {
         _listeners--;
         if (_listeners <= 0) _teardown();
       };
-    });
+      // isBroadcast: menm objè kouran an ka re-koute apre anilasyon
+      // (chanje onglet/ekran epi retounen) san « already listened to ».
+    }, isBroadcast: true);
   }
 
   StreamController<T> _ensure() {

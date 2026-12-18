@@ -63,10 +63,10 @@ void main() {
     expect(groups.single.hasUnseen, isFalse);
   });
 
-  test('trim videyo: pati a toujou 15 segond', () {
+  test('trim videyo: pati a toujou 14 segond', () {
     expect(clampTrimStartMs(0, 60000), 0);
     expect(clampTrimStartMs(20000, 60000), 20000);
-    expect(clampTrimStartMs(50000, 60000), 45000);
+    expect(clampTrimStartMs(50000, 60000), 46000);
     expect(clampTrimStartMs(5000, 10000), 0);
     expect(clampTrimStartMs(-100, 60000), 0);
   });

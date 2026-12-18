@@ -46,7 +46,7 @@ class StatusItem {
   final int bgIndex;
   final String? mediaUrl;
 
-  /// Kote pati 15 segond videyo a kòmanse (trim).
+  /// Kote pati 14 segond videyo a kòmanse (trim).
   final int mediaStartMs;
   final int durationMs;
   final DateTime createdAt;
@@ -171,10 +171,10 @@ List<StatusGroup> groupStatuses(
   return groups;
 }
 
-/// Trim videyo a: pati a toujou 15 segond, kòmansman an pa janm
-/// depase fen videyo a mwens 15 segond.
+/// Trim videyo a: pati a toujou 14 segond, kòmansman an pa janm
+/// depase fen videyo a mwens 14 segond.
 int clampTrimStartMs(int startMs, int videoDurationMs) {
-  const segmentMs = 15000;
+  const segmentMs = 14000;
   if (videoDurationMs <= segmentMs) return 0;
   if (startMs < 0) return 0;
   final maxStart = videoDurationMs - segmentMs;
@@ -660,7 +660,7 @@ class StatusService {
       'text_content': caption.trim(),
       'media_url': url,
       'media_start_ms': startMs,
-      'duration_ms': 15000,
+      'duration_ms': 14000,
     });
   }
 

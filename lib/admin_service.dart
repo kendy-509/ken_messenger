@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'chat_service.dart' show isUuid;
+import 'ken_log.dart';
 import 'offline_cache.dart';
 import 'shared_stream.dart';
 
@@ -39,9 +40,9 @@ class AppBackgrounds {
   }
 
   Map<String, dynamic> toCache() => {
-    'home': homeUrl,
-    'profile': profileUrl,
-  };
+        'home': homeUrl,
+        'profile': profileUrl,
+      };
 
   factory AppBackgrounds.fromCache(Map<dynamic, dynamic> data) {
     return AppBackgrounds(
@@ -73,24 +74,24 @@ class Announcement {
   final String? imageUrl;
 
   Map<String, dynamic> toRow() => {
-    'id': id,
-    'author_id': authorId,
-    'title': title,
-    'body': body,
-    'image_url': imageUrl,
-    'created_at': createdAt.toUtc().toIso8601String(),
-  };
+        'id': id,
+        'author_id': authorId,
+        'title': title,
+        'body': body,
+        'image_url': imageUrl,
+        'created_at': createdAt.toUtc().toIso8601String(),
+      };
 
   factory Announcement.fromRow(Map<String, dynamic> row) => Announcement(
-    id: row['id'].toString(),
-    authorId: (row['author_id'] ?? '').toString(),
-    title: (row['title'] ?? '').toString(),
-    body: (row['body'] ?? '').toString(),
-    imageUrl: (row['image_url'] as String?)?.isNotEmpty == true
-        ? row['image_url'].toString()
-        : null,
-    createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
-  );
+        id: row['id'].toString(),
+        authorId: (row['author_id'] ?? '').toString(),
+        title: (row['title'] ?? '').toString(),
+        body: (row['body'] ?? '').toString(),
+        imageUrl: (row['image_url'] as String?)?.isNotEmpty == true
+            ? row['image_url'].toString()
+            : null,
+        createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
+      );
 }
 
 class UserReport {
@@ -256,9 +257,8 @@ class AdminService {
     final uid = myId;
     if (uid == null) return false;
     try {
-      final result = await _client
-          .rpc('am_i_banned')
-          .timeout(const Duration(seconds: 10));
+      final result =
+          await _client.rpc('am_i_banned').timeout(const Duration(seconds: 10));
       return result == true;
     } catch (_) {
       try {
@@ -350,7 +350,8 @@ class AdminService {
     return (_supportUnreadShared ??= SharedStream<int>(
       _supportUnreadSource,
       onTeardown: () => _supportUnreadShared = null,
-    )).stream;
+    ))
+        .stream;
   }
 
   Stream<int> _supportUnreadSource() {
@@ -427,8 +428,8 @@ class AdminService {
               },
             )
             .subscribe((status, _) {
-              if (status == RealtimeSubscribeStatus.subscribed) schedule();
-            });
+          if (status == RealtimeSubscribeStatus.subscribed) schedule();
+        });
       },
       onCancel: () {
         closed = true;
@@ -456,7 +457,8 @@ class AdminService {
     return (_announcementsShared ??= SharedStream<List<Announcement>>(
       () => _announcementsSource(uid),
       onTeardown: () => _announcementsShared = null,
-    )).stream;
+    ))
+        .stream;
   }
 
   Stream<List<Announcement>> _announcementsSource(String uid) async* {
@@ -508,7 +510,8 @@ class AdminService {
     return (_bannerShared ??= SharedStream<AnnouncementBannerData>(
       _announcementBannerSource,
       onTeardown: () => _bannerShared = null,
-    )).stream;
+    ))
+        .stream;
   }
 
   Stream<AnnouncementBannerData> _announcementBannerSource() {
@@ -619,10 +622,10 @@ class AdminService {
                 },
               )
               .subscribe((status, _) {
-                if (status == RealtimeSubscribeStatus.subscribed) {
-                  scheduleReads();
-                }
-              });
+            if (status == RealtimeSubscribeStatus.subscribed) {
+              scheduleReads();
+            }
+          });
         }
       },
       onCancel: () {
@@ -656,7 +659,8 @@ class AdminService {
     return (_backgroundsShared ??= SharedStream<AppBackgrounds>(
       () => _backgroundsSource(uid),
       onTeardown: () => _backgroundsShared = null,
-    )).stream;
+    ))
+        .stream;
   }
 
   Stream<AppBackgrounds> _backgroundsSource(String uid) async* {
@@ -674,20 +678,19 @@ class AdminService {
     }
     yield* _client
         .from('app_backgrounds')
-        .stream(primaryKey: ['key'])
-        .map((rows) {
-          final backgrounds = AppBackgrounds.fromRows(rows);
-          _cachedBackgrounds = backgrounds;
-          if (backgrounds.signature != _backgroundsSignature) {
-            _backgroundsSignature = backgrounds.signature;
-            unawaited(
-              OfflineCache.instance.saveMerged(uid, {
-                'app_backgrounds': backgrounds.toCache(),
-              }),
-            );
-          }
-          return backgrounds;
-        });
+        .stream(primaryKey: ['key']).map((rows) {
+      final backgrounds = AppBackgrounds.fromRows(rows);
+      _cachedBackgrounds = backgrounds;
+      if (backgrounds.signature != _backgroundsSignature) {
+        _backgroundsSignature = backgrounds.signature;
+        unawaited(
+          OfflineCache.instance.saveMerged(uid, {
+            'app_backgrounds': backgrounds.toCache(),
+          }),
+        );
+      }
+      return backgrounds;
+    });
   }
 
   String? _backgroundPathFromUrl(String? url) {
@@ -726,8 +729,7 @@ class AdminService {
     final oldUrl = key == 'home'
         ? _cachedBackgrounds?.homeUrl
         : _cachedBackgrounds?.profileUrl;
-    final path =
-        '$key/${DateTime.now().millisecondsSinceEpoch}.$extension';
+    final path = '$key/${DateTime.now().millisecondsSinceEpoch}.$extension';
     await _client.storage
         .from('app-backgrounds')
         .uploadBinary(
@@ -830,7 +832,8 @@ class AdminService {
           })
           .select()
           .timeout(const Duration(seconds: 15));
-      if (rows.isEmpty) throw StateError(AppSettings.instance.t('publicationRefused'));
+      if (rows.isEmpty)
+        throw StateError(AppSettings.instance.t('publicationRefused'));
     } catch (_) {
       // Piblikasyon an echwe: foto a pa rete orfelen sou sèvè a.
       if (imageUrl != null) await _removeAnnouncementPhoto(imageUrl);
@@ -869,12 +872,10 @@ class AdminService {
   Future<void> markAnnouncementsRead(List<Announcement> list) async {
     final uid = myId;
     if (uid == null || list.isEmpty) return;
-    await _client
-        .from('announcement_reads')
-        .upsert([
-          for (final a in list) {'user_id': uid, 'announcement_id': a.id},
-        ], onConflict: 'user_id,announcement_id')
-        .timeout(const Duration(seconds: 15));
+    await _client.from('announcement_reads').upsert([
+      for (final a in list) {'user_id': uid, 'announcement_id': a.id},
+    ], onConflict: 'user_id,announcement_id').timeout(
+        const Duration(seconds: 15));
   }
 
   // ------------------------------------------------------------------------
@@ -918,9 +919,8 @@ class AdminService {
         .order('created_at', ascending: false)
         .limit(200)
         .asyncMap((rows) async {
-          final reports = rows
-              .map((r) => Map<String, dynamic>.from(r))
-              .toList();
+          final reports =
+              rows.map((r) => Map<String, dynamic>.from(r)).toList();
           if (reports.isEmpty) return const <UserReport>[];
           final ids = <String>{
             for (final r in reports) r['reporter_id'].toString(),
@@ -947,28 +947,26 @@ class AdminService {
                 reason: (r['reason'] ?? '').toString(),
                 status: (r['status'] ?? 'open').toString(),
                 createdAt: DateTime.parse(r['created_at'].toString()).toLocal(),
-                reporterName:
-                    (profilesById[r['reporter_id']
-                                .toString()]?['display_name'] ??
-                            '')
-                        .toString(),
+                reporterName: (profilesById[r['reporter_id'].toString()]
+                            ?['display_name'] ??
+                        '')
+                    .toString(),
                 reporterPhone:
                     (profilesById[r['reporter_id'].toString()]?['phone'] ?? '')
                         .toString(),
-                reporterPhotoUrl:
-                    profilesById[r['reporter_id'].toString()]?['photo_url']
-                        ?.toString(),
-                reportedName:
-                    (profilesById[r['reported_id']
-                                .toString()]?['display_name'] ??
-                            '')
-                        .toString(),
+                reporterPhotoUrl: profilesById[r['reporter_id'].toString()]
+                        ?['photo_url']
+                    ?.toString(),
+                reportedName: (profilesById[r['reported_id'].toString()]
+                            ?['display_name'] ??
+                        '')
+                    .toString(),
                 reportedPhone:
                     (profilesById[r['reported_id'].toString()]?['phone'] ?? '')
                         .toString(),
-                reportedPhotoUrl:
-                    profilesById[r['reported_id'].toString()]?['photo_url']
-                        ?.toString(),
+                reportedPhotoUrl: profilesById[r['reported_id'].toString()]
+                        ?['photo_url']
+                    ?.toString(),
               ),
           ];
         });
@@ -1002,9 +1000,8 @@ class AdminService {
       _client.from('user_bans').select('user_id').limit(1000),
       _client.from('user_reports').select('reported_id').limit(1000),
     ]).timeout(const Duration(seconds: 20));
-    final bannedIds = results[1]
-        .map((r) => (r as Map)['user_id'].toString())
-        .toSet();
+    final bannedIds =
+        results[1].map((r) => (r as Map)['user_id'].toString()).toSet();
     final reportCounts = <String, int>{};
     for (final r in results[2]) {
       final id = (r as Map)['reported_id'].toString();
@@ -1037,11 +1034,11 @@ class AdminService {
   /// Lis itilizatè yo an tan reyèl: nouvo kont, blokaj, rapò oswa
   /// chanjman wòl parèt pou kont yo, san rafrechi manyèl.
   Stream<List<AdminUserRow>> usersStream() => _liveStream(
-    channelName: 'ken-admin-users-list',
-    tables: const ['profiles', 'user_bans', 'user_reports', 'admin_users'],
-    fetch: users,
-    cached: () => _cachedUsers,
-  );
+        channelName: 'ken-admin-users-list',
+        tables: const ['profiles', 'user_bans', 'user_reports', 'admin_users'],
+        fetch: users,
+        cached: () => _cachedUsers,
+      );
 
   /// Bloke/debloke yon moun ki fè dezòd: RPC sèvè a verifye se admin
   /// vre, epi admin lan pa ka bloke tèt li ni yon lòt admin.
@@ -1050,18 +1047,15 @@ class AdminService {
     required bool banned,
     String reason = '',
   }) async {
-    await _client
-        .rpc(
-          'admin_set_ban',
-          params: {'target_id': userId, 'banned': banned, 'ban_reason': reason},
-        )
-        .timeout(const Duration(seconds: 15));
+    await _client.rpc(
+      'admin_set_ban',
+      params: {'target_id': userId, 'banned': banned, 'ban_reason': reason},
+    ).timeout(const Duration(seconds: 15));
   }
 
   Future<AdminStats> stats() async {
-    final result = await _client
-        .rpc('admin_stats')
-        .timeout(const Duration(seconds: 15));
+    final result =
+        await _client.rpc('admin_stats').timeout(const Duration(seconds: 15));
     final value = AdminStats.fromJson(Map<String, dynamic>.from(result as Map));
     _cachedStats = value;
     return value;
@@ -1075,54 +1069,64 @@ class AdminService {
   AdminStats? _cachedStats;
 
   Stream<AdminStats> statsStream() => _liveStream(
-    channelName: 'ken-admin-stats',
-    tables: const [
-      'profiles',
-      'user_reports',
-      'user_bans',
-      'announcements',
-      'conversations',
-    ],
-    fetch: stats,
-    cached: () => _cachedStats,
-  );
+        channelName: 'ken-admin-stats',
+        tables: const [
+          'profiles',
+          'user_reports',
+          'user_bans',
+          'announcements',
+          'conversations',
+        ],
+        fetch: stats,
+        cached: () => _cachedStats,
+      );
 
   /// Kouran an tan reyèl: nenpòt chanjman sou tab yo relanse kalkil
   /// sèvè a touswit (debounce 250 ms), san rafrechi manyèl.
+  /// Stream.multi: chak koute kreye pwòp abònman pa l, kidonk
+  /// chanje onglet epi retounen pa janm krache (« already listened
+  /// to » te bay ekran gri a nan panel la). Erè san kach = erè
+  /// vizib ak re-esè, pa ekran vid an silans.
   Stream<T> _liveStream<T>({
     required String channelName,
     required List<String> tables,
     required Future<T> Function() fetch,
     required T? Function() cached,
   }) {
-    late StreamController<T> controller;
-    RealtimeChannel? channel;
-    Timer? debounce;
-    var closed = false;
+    return Stream<T>.multi((multi) {
+      RealtimeChannel? channel;
+      Timer? debounce;
+      var closed = false;
 
-    Future<void> refresh() async {
-      try {
-        final value = await fetch();
-        if (!closed) controller.add(value);
-      } catch (_) {
-        // San net: dènye done konnen yo rete afiche.
-        final last = cached();
-        if (!closed && last != null) controller.add(last);
+      Future<void> refresh() async {
+        try {
+          final value = await fetch();
+          if (!closed && !multi.isClosed) multi.add(value);
+        } catch (error) {
+          logError(channelName, error);
+          if (closed || multi.isClosed) return;
+          // San net: dènye done konnen yo rete afiche; san kach,
+          // erè a parèt pou ekran an montre re-esè a.
+          final last = cached();
+          if (last != null) {
+            multi.add(last);
+          } else {
+            multi.addError(error);
+          }
+        }
       }
-    }
 
-    void schedule() {
-      debounce?.cancel();
-      debounce = Timer(const Duration(milliseconds: 250), () {
-        if (!closed) unawaited(refresh());
-      });
-    }
+      void schedule() {
+        debounce?.cancel();
+        debounce = Timer(const Duration(milliseconds: 250), () {
+          if (!closed) unawaited(refresh());
+        });
+      }
 
-    controller = StreamController<T>(
-      onListen: () {
-        final last = cached();
-        if (last != null) controller.add(last);
-        unawaited(refresh());
+      final last = cached();
+      if (last != null) multi.add(last);
+      unawaited(refresh());
+      try {
         final uid = myId ?? 'admin';
         var ch = _client.channel(
           '$channelName-$uid-${DateTime.now().microsecondsSinceEpoch}',
@@ -1136,14 +1140,24 @@ class AdminService {
           );
         }
         channel = ch.subscribe();
-      },
-      onCancel: () {
+      } catch (error) {
+        // Channel la pa dwe krache ekran an: done yo deja chaje
+        // pa refresh la, tan reyèl la ap reprann pwochen ouvèti.
+        logError('$channelName-channel', error);
+      }
+      multi.onCancel = () async {
         closed = true;
         debounce?.cancel();
         final ch = channel;
-        if (ch != null) unawaited(_client.removeChannel(ch));
-      },
-    );
-    return controller.stream;
+        channel = null;
+        if (ch != null) {
+          try {
+            await _client.removeChannel(ch);
+          } catch (error) {
+            logError('$channelName-removeChannel', error);
+          }
+        }
+      };
+    }, isBroadcast: true);
   }
 }

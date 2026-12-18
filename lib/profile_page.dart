@@ -28,8 +28,8 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   // Stream lan kreye yon sèl fwa: rebuild yo pa re-lanse SELECT/channel.
-  late final Stream<Map<String, dynamic>?> _profileStream = AuthService.instance
-      .myProfileStream();
+  late final Stream<Map<String, dynamic>?> _profileStream =
+      AuthService.instance.myProfileStream();
 
   @override
   void initState() {
@@ -212,8 +212,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           icon: Icons.shield_outlined,
                           label: t('twoStepTitle'),
                           trailing: pinOn ? t('twoStepOn') : t('twoStepOff'),
-                          onTap: () =>
-                              _push(context, SecurityPage(dark: dark)),
+                          onTap: () => _push(context, SecurityPage(dark: dark)),
                         ),
                       ),
                       _Row(
@@ -347,12 +346,13 @@ class _SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 26, 4, 10),
-    child: Text(
-      text,
-      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
-    ),
-  );
+        padding: const EdgeInsets.fromLTRB(4, 26, 4, 10),
+        child: Text(
+          text,
+          style: TextStyle(
+              fontSize: 14, fontWeight: FontWeight.w600, color: color),
+        ),
+      );
 }
 
 class _Group extends StatelessWidget {
@@ -540,8 +540,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                   child: Stack(
                     children: [
                       PersonAvatar(
-                        name:
-                            (live?['display_name'] as String?) ??
+                        name: (live?['display_name'] as String?) ??
                             'Ken Messenger',
                         radius: 52,
                         photoUrl: photo,
@@ -919,70 +918,91 @@ class _LanguagePageState extends State<LanguagePage> with _SubPageMixin {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final current = AppSettings.instance.language.value;
+    final entries = AppSettings.languageNames.entries.toList();
     return scaffold(
       context,
       t('language'),
       ListView(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
-          for (final entry in AppSettings.languageNames.entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Material(
-                color: field,
-                borderRadius: BorderRadius.circular(20),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: _saving
-                      ? null
-                      : () async {
-                          setState(() => _saving = true);
-                          final previous = AppSettings.instance.language.value;
-                          AppSettings.instance.language.value = entry.key;
-                          try {
-                            await AuthService.instance.saveSettings({
-                              'language': entry.key,
-                            });
-                          } catch (_) {
-                            AppSettings.instance.language.value = previous;
-                            if (!context.mounted) return;
-                            setState(() => _saving = false);
-                            snack(context, t('error'));
-                            return;
-                          }
-                          if (!context.mounted) return;
-                          safePop(context);
-                        },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 18,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            entry.value,
-                            style: TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w600,
-                              color: fg,
-                            ),
-                          ),
-                        ),
-                        if (entry.key == current)
-                          const Icon(
-                            Icons.check_circle_rounded,
-                            color: Colors.black,
-                            size: 24,
-                          ),
-                      ],
-                    ),
+          rise(
+            0,
+            gradientHeader(Icons.language_rounded, t('language')),
+          ),
+          const SizedBox(height: 14),
+          for (var i = 0; i < entries.length; i++) ...[
+            rise(i + 1, _languageCard(context, entries[i], current)),
+            if (i < entries.length - 1) const SizedBox(height: 12),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _languageCard(
+    BuildContext context,
+    MapEntry<String, String> entry,
+    String current,
+  ) {
+    final t = AppSettings.instance.t;
+    final selected = entry.key == current;
+    return Material(
+      color: field,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: _saving
+            ? null
+            : () async {
+                setState(() => _saving = true);
+                final previous = AppSettings.instance.language.value;
+                AppSettings.instance.language.value = entry.key;
+                try {
+                  await AuthService.instance.saveSettings({
+                    'language': entry.key,
+                  });
+                } catch (_) {
+                  AppSettings.instance.language.value = previous;
+                  if (!context.mounted) return;
+                  setState(() => _saving = false);
+                  snack(context, t('error'));
+                  return;
+                }
+                if (!context.mounted) return;
+                safePop(context);
+              },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: selected ? const Color(0xFF2F7CF6) : Colors.transparent,
+              width: 1.6,
+            ),
+          ),
+          child: Row(
+            children: [
+              _FlagIcon(entry.key),
+              const SizedBox(width: 15),
+              Expanded(
+                child: Text(
+                  entry.value,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
                   ),
                 ),
               ),
-            ),
-        ],
+              if (selected)
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF2F7CF6),
+                  size: 25,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1080,7 +1100,7 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
   }
 }
 
-/// À propos: vèsyon, Ken Messenger, DG Trading et Multiservices.
+/// À propos: logo, vèsyon, kreyatè a ak konpayi a, byen klase.
 class AboutPage extends StatelessWidget with _SubPageMixin {
   const AboutPage({super.key, required this.dark});
 
@@ -1093,70 +1113,253 @@ class AboutPage extends StatelessWidget with _SubPageMixin {
     return scaffold(
       context,
       t('about'),
-      Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          children: [
-            const SizedBox(height: 26),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(26),
-              child: Image.asset(
-                'assets/images/logo.jpg',
-                width: 104,
-                height: 104,
-                fit: BoxFit.cover,
+      ListView(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+        children: [
+          rise(
+            0,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(28),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.22),
+                          blurRadius: 18,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(28),
+                      child: Image.asset(
+                        'assets/images/logo.jpg',
+                        width: 104,
+                        height: 104,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'Ken Messenger',
+                    style: TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${t('version')} 1.0.1',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 20),
-            Text(
-              'Ken Messenger',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-                color: fg,
-              ),
+          ),
+          const SizedBox(height: 14),
+          rise(
+            1,
+            _creditCard(
+              icon: Icons.person_rounded,
+              label: t('createdBy'),
+              name: 'Metellus Kendy',
+              detail: t('tradingTrainer'),
             ),
-            const SizedBox(height: 8),
-            Text(
-              '${t('version')} 1.0.1',
-              style: TextStyle(fontSize: 15, color: sub),
+          ),
+          const SizedBox(height: 12),
+          rise(
+            2,
+            _creditCard(
+              icon: Icons.business_rounded,
+              label: t('developedBy'),
+              name: 'DG Trading et Multiservices',
             ),
-            const SizedBox(height: 26),
-            Text(
-              '${t('developedBy')}\nDG Trading et Multiservices',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                height: 1.5,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _creditCard({
+    required IconData icon,
+    required String label,
+    required String name,
+    String? detail,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: field,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: const Color(0xFF2F7CF6).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(15),
             ),
-          ],
-        ),
+            child: Icon(
+              icon,
+              color: const Color(0xFF2F7CF6),
+              size: 26,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                    color: sub,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  name,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+                if (detail != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF2F7CF6),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Sant èd.
+/// Sant èd: kat klase an Motion, menm stil ak Konfidansyalite a.
 class HelpPage extends StatelessWidget with _SubPageMixin {
   const HelpPage({super.key, required this.dark});
 
   @override
   final bool dark;
 
+  static const _icons = [
+    Icons.chat_bubble_rounded,
+    Icons.person_rounded,
+    Icons.language_rounded,
+    Icons.lock_rounded,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
-    final text = t('helpText');
+    final blocks = t('helpText')
+        .split('\n\n')
+        .map((b) => b.trim())
+        .where((b) => b.isNotEmpty)
+        .toList();
+    final welcome = blocks.isNotEmpty ? blocks.first : t('helpCenter');
+    final rest = blocks.length > 1 ? blocks.sublist(1) : <String>[];
+    final tips = rest.where((b) => b.startsWith('•')).toList();
+    final contact = rest.where((b) => !b.startsWith('•')).toList();
     return scaffold(
       context,
       t('helpCenter'),
       ListView(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
-          Text(text, style: TextStyle(fontSize: 15.5, height: 1.55, color: fg)),
+          rise(
+            0,
+            gradientHeader(Icons.help_center_rounded, t('helpCenter'), welcome),
+          ),
+          const SizedBox(height: 14),
+          for (var i = 0; i < tips.length; i++) ...[
+            rise(
+              i + 1,
+              _helpCard(
+                _icons[i < _icons.length ? i : _icons.length - 1],
+                tips[i].substring(1).trim(),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          for (var i = 0; i < contact.length; i++)
+            rise(
+              tips.length + i + 1,
+              _helpCard(Icons.support_agent_rounded, contact[i]),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _helpCard(IconData icon, String text) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: field,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: const Color(0xFF2F7CF6).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: const Color(0xFF2F7CF6), size: 24),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 15, height: 1.55, color: fg),
+            ),
+          ),
         ],
       ),
     );
@@ -1398,48 +1601,207 @@ mixin _SubPageMixin {
   }
 
   InputDecoration decoration(String hint) => InputDecoration(
-    hintText: hint,
-    hintStyle: TextStyle(color: sub),
-    filled: true,
-    fillColor: field,
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(18),
-      borderSide: BorderSide.none,
-    ),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
-  );
+        hintText: hint,
+        hintStyle: TextStyle(color: sub),
+        filled: true,
+        fillColor: field,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide.none,
+        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
+      );
 
   Widget blackButton(
     String label,
     VoidCallback? onPressed, {
     bool loading = false,
-  }) => SizedBox(
-    height: 54,
-    child: FilledButton(
-      onPressed: onPressed,
-      style: FilledButton.styleFrom(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
-      ),
-      child: loading
-          ? const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.4,
-                color: Colors.white,
-              ),
-            )
-          : Text(
-              label,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-    ),
-  );
+  }) =>
+      SizedBox(
+        height: 54,
+        child: FilledButton(
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
+          ),
+          child: loading
+              ? const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(
+                  label,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+        ),
+      );
 
   void snack(BuildContext context, String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
+
+  /// Monte dousman (Motion): kat yo antre youn apre lòt.
+  Widget rise(int index, Widget child) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 420 + index * 90),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  /// Gwo kat tit degrade ble/vyolè, menm stil ak Konfidansyalite a.
+  Widget gradientHeader(IconData icon, String title, [String? subtitle]) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(icon, color: Colors.white, size: 28),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    height: 1.25,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.white.withValues(alpha: 0.85),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Vrè drapo lang yo, desine nan kòd (pa gen imaj anplis):
+/// Fransè = Lafrans, Kreyòl = Ayiti, English = Etazini,
+/// Español = Espay.
+class _FlagIcon extends StatelessWidget {
+  const _FlagIcon(this.code);
+
+  final String code;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 46,
+      height: 33,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.10)),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: CustomPaint(painter: _FlagPainter(code)),
+      ),
+    );
+  }
+}
+
+class _FlagPainter extends CustomPainter {
+  const _FlagPainter(this.code);
+
+  final String code;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    void rect(double x, double y, double rw, double rh, Color color) {
+      canvas.drawRect(
+        Rect.fromLTWH(x, y, rw, rh),
+        Paint()..color = color,
+      );
+    }
+
+    switch (code) {
+      case 'ht': // Ayiti: ble anwo, wouj anba, kare blan nan mitan.
+        rect(0, 0, w, h / 2, const Color(0xFF00209F));
+        rect(0, h / 2, w, h / 2, const Color(0xFFD21034));
+        rect(w * 0.36, h * 0.28, w * 0.28, h * 0.44, Colors.white);
+      case 'en': // Etazini: bann wouj/blan + kare ble ak pwen blan.
+        for (var i = 0; i < 7; i++) {
+          rect(
+            0,
+            h * i / 7,
+            w,
+            h / 7 + 0.5,
+            i.isEven ? const Color(0xFFB22234) : Colors.white,
+          );
+        }
+        rect(0, 0, w * 0.42, h * 4 / 7, const Color(0xFF3C3B6E));
+        final dot = Paint()..color = Colors.white;
+        for (var r = 0; r < 3; r++) {
+          for (var c = 0; c < 4; c++) {
+            canvas.drawCircle(
+              Offset(w * (0.07 + c * 0.10), h * (0.11 + r * 0.17)),
+              1.15,
+              dot,
+            );
+          }
+        }
+      case 'es': // Espay: wouj, jòn, wouj.
+        rect(0, 0, w, h / 4, const Color(0xFFAA151B));
+        rect(0, h / 4, w, h / 2, const Color(0xFFF1BF00));
+        rect(0, h * 3 / 4, w, h / 4, const Color(0xFFAA151B));
+        rect(w * 0.20, h * 0.36, w * 0.13, h * 0.28, const Color(0xFFAA151B));
+      default: // Lafrans: ble, blan, wouj vètikal.
+        rect(0, 0, w / 3, h, const Color(0xFF0055A4));
+        rect(w / 3, 0, w / 3, h, Colors.white);
+        rect(w * 2 / 3, 0, w / 3 + 0.5, h, const Color(0xFFEF4135));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FlagPainter oldDelegate) => oldDelegate.code != code;
 }

@@ -12,6 +12,7 @@ import 'chat_page.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
+import 'skeleton.dart';
 
 /// Panel admin Ken Messenger (sèl Kendy, wòl sou sèvè a):
 /// diskisyon paralèl yo (mesaj chan anvlòp la), itilizatè + bloke/
@@ -49,8 +50,8 @@ class AnnouncementBanner extends StatefulWidget {
 }
 
 class _AnnouncementBannerState extends State<AnnouncementBanner> {
-  late final Stream<AnnouncementBannerData> _stream = AdminService.instance
-      .announcementBannerStream();
+  late final Stream<AnnouncementBannerData> _stream =
+      AdminService.instance.announcementBannerStream();
 
   @override
   Widget build(BuildContext context) {
@@ -231,8 +232,8 @@ class AnnouncementsPage extends StatefulWidget {
 }
 
 class _AnnouncementsPageState extends State<AnnouncementsPage> {
-  late final Stream<List<Announcement>> _stream = AdminService.instance
-      .announcementsStream();
+  late final Stream<List<Announcement>> _stream =
+      AdminService.instance.announcementsStream();
   final Set<String> _markedIds = {};
   bool _publishing = false;
 
@@ -290,9 +291,8 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
         builder: (context, snapshot) {
           final list = snapshot.data ?? const <Announcement>[];
           if (snapshot.hasData && list.isNotEmpty) {
-            final fresh = list
-                .where((a) => !_markedIds.contains(a.id))
-                .toList();
+            final fresh =
+                list.where((a) => !_markedIds.contains(a.id)).toList();
             if (fresh.isNotEmpty) {
               _markedIds.addAll(fresh.map((a) => a.id));
               unawaited(
@@ -630,19 +630,19 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
     final t = AppSettings.instance.t;
     final bottom = MediaQuery.of(context).viewInsets.bottom;
     InputDecoration fieldDecoration(String hint) => InputDecoration(
-      hintText: hint,
-      hintStyle: TextStyle(color: p.sub),
-      filled: true,
-      fillColor: p.field,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide.none,
-      ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 18,
-        vertical: 17,
-      ),
-    );
+          hintText: hint,
+          hintStyle: TextStyle(color: p.sub),
+          filled: true,
+          fillColor: p.field,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: BorderSide.none,
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 17,
+          ),
+        );
     return Container(
       margin: EdgeInsets.only(bottom: bottom),
       decoration: BoxDecoration(
@@ -809,14 +809,14 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                 child: FilledButton.icon(
                   onPressed: _canPublish
                       ? () => safePop(
-                          context,
-                          _AnnouncementDraft(
-                            title: _title.text.trim(),
-                            body: _body.text.trim(),
-                            imageBytes: _imageBytes,
-                            imageExtension: _imageExtension,
-                          ),
-                        )
+                            context,
+                            _AnnouncementDraft(
+                              title: _title.text.trim(),
+                              body: _body.text.trim(),
+                              imageBytes: _imageBytes,
+                              imageExtension: _imageExtension,
+                            ),
+                          )
                       : null,
                   style: FilledButton.styleFrom(
                     backgroundColor: _blue,
@@ -854,21 +854,20 @@ class AdminPanelPage extends StatefulWidget {
 }
 
 class _AdminPanelPageState extends State<AdminPanelPage> {
-  int _tab = 0; // 0 diskisyon, 1 itilizatè, 2 rapò, 3 anons, 4 fond, 5 estatistik
-  late final Stream<List<ConversationSummary>> _supportStream = ChatService
-      .instance
-      .supportSummariesStream();
-  late final Stream<List<UserReport>> _reportsStream = AdminService.instance
-      .reportsStream();
-  // Itilizatè an tan reyèl: okenn rafrechi manyèl.
-  late final Stream<List<AdminUserRow>> _usersStream = AdminService.instance
-      .usersStream();
+  int _tab =
+      0; // 0 diskisyon, 1 itilizatè, 2 rapò, 3 anons, 4 fond, 5 estatistik
+  late final Stream<List<ConversationSummary>> _supportStream =
+      ChatService.instance.supportSummariesStream();
+  late final Stream<List<UserReport>> _reportsStream =
+      AdminService.instance.reportsStream();
+  // Itilizatè an tan reyèl: okenn rafrechi manyèl. Pa final:
+  // bouton re-esè a kreye yon nouvo kouran si chajman an echwe.
+  Stream<List<AdminUserRow>> _usersStream = AdminService.instance.usersStream();
   // Estatistik an tan reyèl: chif yo chanje pou kont yo, san refresh.
-  late final Stream<AdminStats> _statsStream = AdminService.instance
-      .statsStream();
-  late final Stream<AppBackgrounds> _backgroundsStream = AdminService
-      .instance
-      .backgroundsStream();
+  late final Stream<AdminStats> _statsStream =
+      AdminService.instance.statsStream();
+  late final Stream<AppBackgrounds> _backgroundsStream =
+      AdminService.instance.backgroundsStream();
   String? _backgroundBusy;
 
   @override
@@ -939,8 +938,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                         color: selected
                             ? _blue
                             : (dark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : Colors.black.withValues(alpha: 0.06)),
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.black.withValues(alpha: 0.06)),
                       ),
                     ),
                     child: Row(
@@ -1039,13 +1038,36 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     return StreamBuilder<List<AdminUserRow>>(
       stream: _usersStream,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
+        final users = snapshot.data;
+        if (users == null && snapshot.hasError) {
           return Center(
-            child: Text(t('error'), style: TextStyle(color: p.sub)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(t('error'), style: TextStyle(color: p.sub)),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () => setState(
+                    () => _usersStream = AdminService.instance.usersStream(),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _blue,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: Text(t('retrySend')),
+                ),
+              ],
+            ),
           );
         }
-        final users = snapshot.data;
-        if (users == null) return const SizedBox.shrink();
+        if (users == null) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+            child: SkeletonRows(dark: widget.dark),
+          );
+        }
         return ListView.separated(
           padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
           itemCount: users.length,
@@ -1104,9 +1126,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                           ].join(' · '),
                           style: TextStyle(
                             fontSize: 13,
-                            color: user.banned
-                                ? const Color(0xFFE5484D)
-                                : p.sub,
+                            color:
+                                user.banned ? const Color(0xFFE5484D) : p.sub,
                             fontWeight: user.banned
                                 ? FontWeight.w700
                                 : FontWeight.normal,
@@ -1269,11 +1290,10 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color:
-                              (report.isOpen
-                                      ? const Color(0xFFE5484D)
-                                      : const Color(0xFF22C55E))
-                                  .withValues(alpha: 0.14),
+                          color: (report.isOpen
+                                  ? const Color(0xFFE5484D)
+                                  : const Color(0xFF22C55E))
+                              .withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
@@ -1415,9 +1435,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: custom
-                      ? _blue.withValues(alpha: 0.12)
-                      : p.field,
+                  color: custom ? _blue.withValues(alpha: 0.12) : p.field,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
@@ -1622,9 +1640,8 @@ String _supportPreview(ConversationSummary summary) {
   final t = AppSettings.instance.t;
   final m = summary.lastMessage;
   if (m == null) return summary.otherPhone;
-  final prefix = m.senderId == ChatService.instance.myId
-      ? '${t('you')} : '
-      : '';
+  final prefix =
+      m.senderId == ChatService.instance.myId ? '${t('you')} : ' : '';
   return switch (m.kind) {
     'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
     'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',

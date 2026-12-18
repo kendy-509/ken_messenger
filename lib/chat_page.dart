@@ -21,6 +21,7 @@ import 'game_page.dart';
 import 'game_service.dart';
 import 'nav.dart';
 import 'push_service.dart';
+import 'skeleton.dart';
 import 'contact_display.dart';
 import 'status_page.dart' show StatusViewerPage;
 import 'status_service.dart';
@@ -154,9 +155,9 @@ class _ChatPageState extends State<ChatPage> {
         ? null
         : ChatService.instance.cachedConversationId(widget.otherId);
     if (cachedConvId != null) {
-      // Fond la ak enfòmasyon yo apati kach la touswit, men MESAJ yo
-      // tann verifikasyon kadna a sou sèvè a: si kadna a te mete sou
-      // yon lòt telefòn, mesaj yo pa janm flache anvan ekran kadna a.
+      // Fond la, enfòmasyon yo ak mesaj yo apati kach la touswit
+      // si kach la konnen pa gen kadna; verifikasyon sèvè a fèt
+      // an background nan _open().
       _conversationId = cachedConvId;
       PushService.pushActiveConversation(cachedConvId);
       _messagesStream = ChatService.instance.messagesStream(cachedConvId);
@@ -166,17 +167,22 @@ class _ChatPageState extends State<ChatPage> {
           ChatService.instance.cachedBlocked(widget.otherId) ?? false;
       _bannerDismissed =
           ChatService.instance.cachedBannerDismissed(cachedConvId) ?? false;
-      _hasLock = ChatService.instance.cachedHasLock(cachedConvId) ?? false;
-      _unlocked = false;
-      _loading = true;
+      final cachedLock = ChatService.instance.cachedHasLock(cachedConvId);
+      _hasLock = cachedLock ?? false;
+      // Kach la konnen diskisyon an pa gen kadna: mesaj yo parèt
+      // ENSTANTANE, verifikasyon sèvè a kontinye an background
+      // nan _open() (si kadna a te mete sou yon lòt telefòn,
+      // ekran kadna a pran plas la touswit). Kach di gen kadna
+      // oswa li pa konnen: nou tann verifikasyon an, pa gen flash.
+      _unlocked = cachedLock == false;
+      _loading = cachedLock != false;
     }
     _open();
   }
 
   Future<void> _open() async {
     try {
-      final convId =
-          _conversationId ??
+      final convId = _conversationId ??
           (widget.support
               ? await AdminService.instance.supportConversationId()
               : await ChatService.instance.conversationWith(widget.otherId));
@@ -220,14 +226,12 @@ class _ChatPageState extends State<ChatPage> {
         profileFuture,
       ]);
       if (!mounted) return;
-      final settings =
-          results[0]
-              as ({
-                String wallpaper,
-                bool blocked,
-                bool hasLock,
-                bool bannerDismissed,
-              })?;
+      final settings = results[0] as ({
+        String wallpaper,
+        bool blocked,
+        bool hasLock,
+        bool bannerDismissed,
+      })?;
       final otherProfile = results[1] as Map<String, dynamic>?;
       setState(() {
         if (settings != null) {
@@ -325,8 +329,7 @@ class _ChatPageState extends State<ChatPage> {
     if (!mounted) return;
     final t = AppSettings.instance.t;
     final raw = error?.toString().toLowerCase() ?? '';
-    final blocked =
-        raw.contains('42501') ||
+    final blocked = raw.contains('42501') ||
         raw.contains('row-level security') ||
         raw.contains('policy');
     ScaffoldMessenger.of(context).showSnackBar(
@@ -877,11 +880,11 @@ class _ChatPageState extends State<ChatPage> {
                         );
                         if (picked == null) return;
                         try {
-                          final url = await ChatService.instance
-                              .uploadWallpaperPhoto(
-                                await picked.readAsBytes(),
-                                picked.path.split('.').last.toLowerCase(),
-                              );
+                          final url =
+                              await ChatService.instance.uploadWallpaperPhoto(
+                            await picked.readAsBytes(),
+                            picked.path.split('.').last.toLowerCase(),
+                          );
                           await _applyWallpaper(url);
                         } catch (_) {
                           _showError();
@@ -1368,8 +1371,7 @@ class _ChatPageState extends State<ChatPage> {
     if (_openingGames) return;
     _openingGames = true;
     try {
-      final convId =
-          _conversationId ??
+      final convId = _conversationId ??
           await ChatService.instance.conversationWith(widget.otherId);
       if (!mounted) return;
       setState(() => _conversationId = convId);
@@ -1410,8 +1412,7 @@ class _ChatPageState extends State<ChatPage> {
       builder: (context, snap) {
         final s = snap.data;
         final invited = s != null && s.isInvited && s.inviteeId == _myId;
-        final rematch =
-            s != null &&
+        final rematch = s != null &&
             s.isFinished &&
             s.rematchRequestedBy != null &&
             s.rematchRequestedBy != _myId;
@@ -1534,46 +1535,46 @@ class _ChatPageState extends State<ChatPage> {
                             ? const BoxDecoration()
                             : wallpaperDecoration(_wallpaper, widget.dark),
                         child: _loading
-                            // Pa gen chajman k ap vire: mesaj kach yo
-                            // parèt enstantane, senkronizasyon an
-                            // background. Ka ra (verrouillage poko konnen):
-                            // fond la sèlman, san spinner.
-                            ? const SizedBox.shrink()
+                            // Skeleton bul yo pandan verifikasyon
+                            // kadna a / ouvèti a: pa janm ekran vid,
+                            // pa gen spinner.
+                            ? SkeletonBubbles(dark: widget.dark)
                             : _failed || convId == null
-                            ? Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      t('error'),
-                                      style: TextStyle(
-                                        color: p.sub,
-                                        fontSize: 15,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    FilledButton(
-                                      onPressed: () {
-                                        setState(() {
-                                          _failed = false;
-                                          _loading = true;
-                                        });
-                                        _open();
-                                      },
-                                      style: FilledButton.styleFrom(
-                                        backgroundColor: _blue,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            16,
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          t('error'),
+                                          style: TextStyle(
+                                            color: p.sub,
+                                            fontSize: 15,
                                           ),
                                         ),
-                                      ),
-                                      child: Text(t('retrySend')),
+                                        const SizedBox(height: 14),
+                                        FilledButton(
+                                          onPressed: () {
+                                            setState(() {
+                                              _failed = false;
+                                              _loading = true;
+                                            });
+                                            _open();
+                                          },
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: _blue,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                16,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Text(t('retrySend')),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              )
-                            : _buildMessages(convId, t, p),
+                                  )
+                                : _buildMessages(convId, t, p),
                       ),
                     ],
                   ),
@@ -1902,9 +1903,40 @@ class _ChatPageState extends State<ChatPage> {
     return StreamBuilder<List<ChatMessage>>(
       stream: _messagesStream ??= ChatService.instance.messagesStream(convId),
       builder: (context, snapshot) {
-        // Pandan mesaj yo ap chaje, pa montre splash vid la (flash):
-        // splash la sèlman lè chajman fini epi vrèman pa gen mesaj.
-        if (!snapshot.hasData) return const SizedBox.shrink();
+        // Pandan mesaj yo ap chaje: skeleton bul yo, pa ekran vid.
+        // Erè san kach: mesaj erè + re-esè, pa vid an silans.
+        if (!snapshot.hasData) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    t('error'),
+                    style: TextStyle(color: p.sub, fontSize: 15),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: () {
+                      // Re-esè vre: resinkronize mesaj yo epi
+                      // re-verifye kadna a an background.
+                      ChatService.instance.resyncConversation(convId);
+                      _open();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: Text(t('retrySend')),
+                  ),
+                ],
+              ),
+            );
+          }
+          return SkeletonBubbles(dark: widget.dark);
+        }
         // Pajinasyon 60 pa 60 nan sèvis la (defile monte chaje
         // pi ansyen yo): stream lan pote fenèt la nèt.
         final messages = List<ChatMessage>.from(
@@ -2048,11 +2080,9 @@ class _ChatPageState extends State<ChatPage> {
                       final message = messages[i];
                       final mine = message.isMine(_myId);
                       final previous = i > 0 ? messages[i - 1] : null;
-                      final next = i + 1 < messages.length
-                          ? messages[i + 1]
-                          : null;
-                      final newDay =
-                          previous == null ||
+                      final next =
+                          i + 1 < messages.length ? messages[i + 1] : null;
+                      final newDay = previous == null ||
                           previous.createdAt.day != message.createdAt.day ||
                           previous.createdAt.month != message.createdAt.month ||
                           previous.createdAt.year != message.createdAt.year;
@@ -2110,9 +2140,9 @@ class _DateChip extends StatelessWidget {
     final label = day == today
         ? t('today')
         : day == today.subtract(const Duration(days: 1))
-        ? t('yesterday')
-        : '${date.day.toString().padLeft(2, '0')}/'
-              '${date.month.toString().padLeft(2, '0')}/${date.year}';
+            ? t('yesterday')
+            : '${date.day.toString().padLeft(2, '0')}/'
+                '${date.month.toString().padLeft(2, '0')}/${date.year}';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Container(
@@ -2172,9 +2202,8 @@ class ChatBubble extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
-        mainAxisAlignment: mine
-            ? MainAxisAlignment.end
-            : MainAxisAlignment.start,
+        mainAxisAlignment:
+            mine ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!mine) ...[
@@ -2193,14 +2222,12 @@ class ChatBubble extends StatelessWidget {
           ],
           Flexible(
             child: Column(
-              crossAxisAlignment: mine
-                  ? CrossAxisAlignment.end
-                  : CrossAxisAlignment.start,
+              crossAxisAlignment:
+                  mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
                 GestureDetector(
-                  onTap: message.kind == 'text' || message.failed
-                      ? onTap
-                      : null,
+                  onTap:
+                      message.kind == 'text' || message.failed ? onTap : null,
                   onLongPress: onLongPress,
                   child: Container(
                     constraints: BoxConstraints(maxWidth: maxWidth),
@@ -2231,18 +2258,15 @@ class ChatBubble extends StatelessWidget {
                           Container(
                             margin: EdgeInsets.only(
                               bottom: 6,
-                              left:
-                                  message.kind == 'photo' ||
+                              left: message.kind == 'photo' ||
                                       message.kind == 'video'
                                   ? 8
                                   : 0,
-                              right:
-                                  message.kind == 'photo' ||
+                              right: message.kind == 'photo' ||
                                       message.kind == 'video'
                                   ? 8
                                   : 0,
-                              top:
-                                  message.kind == 'photo' ||
+                              top: message.kind == 'photo' ||
                                       message.kind == 'video'
                                   ? 6
                                   : 0,
@@ -2278,18 +2302,15 @@ class ChatBubble extends StatelessWidget {
                         Padding(
                           padding: EdgeInsets.only(
                             top: 3,
-                            left:
-                                message.kind == 'photo' ||
+                            left: message.kind == 'photo' ||
                                     message.kind == 'video'
                                 ? 10
                                 : 0,
-                            right:
-                                message.kind == 'photo' ||
+                            right: message.kind == 'photo' ||
                                     message.kind == 'video'
                                 ? 10
                                 : 0,
-                            bottom:
-                                message.kind == 'photo' ||
+                            bottom: message.kind == 'photo' ||
                                     message.kind == 'video'
                                 ? 5
                                 : 0,
@@ -2365,16 +2386,15 @@ class ChatBubble extends StatelessWidget {
               onTap: message.mediaUrl == null || message.mediaUrl!.isEmpty
                   ? null
                   : () => safePush(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            _PhotoViewerPage(url: message.mediaUrl!),
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              _PhotoViewerPage(url: message.mediaUrl!),
+                        ),
                       ),
-                    ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(18),
-                child:
-                    message.localMediaPath != null &&
+                child: message.localMediaPath != null &&
                         (message.mediaUrl == null || message.mediaUrl!.isEmpty)
                     ? Image.file(
                         File(message.localMediaPath!),
@@ -2592,64 +2612,63 @@ class _StatusReplyCard extends StatelessWidget {
                 SizedBox(
                   width: 46,
                   child: switch (kind) {
-                    'photo' || 'video' =>
-                      mediaUrl == null
-                          ? const ColoredBox(
-                              color: Color(0xFFE9E9EE),
-                              child: Icon(
-                                Icons.image_outlined,
-                                color: Color(0xFF8A8A93),
-                              ),
-                            )
-                          : Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                CachedNetImage(
-                                  url: mediaUrl,
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 138,
-                                  placeholder: const ColoredBox(
-                                    color: Color(0xFFE9E9EE),
-                                  ),
-                                  errorWidget: const ColoredBox(
-                                    color: Color(0xFFE9E9EE),
-                                    child: Icon(
-                                      Icons.broken_image_outlined,
-                                      color: Color(0xFF8A8A93),
-                                    ),
+                    'photo' || 'video' => mediaUrl == null
+                        ? const ColoredBox(
+                            color: Color(0xFFE9E9EE),
+                            child: Icon(
+                              Icons.image_outlined,
+                              color: Color(0xFF8A8A93),
+                            ),
+                          )
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CachedNetImage(
+                                url: mediaUrl,
+                                fit: BoxFit.cover,
+                                cacheWidth: 138,
+                                placeholder: const ColoredBox(
+                                  color: Color(0xFFE9E9EE),
+                                ),
+                                errorWidget: const ColoredBox(
+                                  color: Color(0xFFE9E9EE),
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: Color(0xFF8A8A93),
                                   ),
                                 ),
-                                if (kind == 'video')
-                                  const Center(
-                                    child: Icon(
-                                      Icons.play_circle_fill_rounded,
-                                      color: Colors.white,
-                                      size: 22,
-                                    ),
+                              ),
+                              if (kind == 'video')
+                                const Center(
+                                  child: Icon(
+                                    Icons.play_circle_fill_rounded,
+                                    color: Colors.white,
+                                    size: 22,
                                   ),
-                              ],
-                            ),
+                                ),
+                            ],
+                          ),
                     'voice' => const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [Color(0xFF8B7CF0), Color(0xFF2F7CF6)],
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [Color(0xFF8B7CF0), Color(0xFF2F7CF6)],
+                          ),
                         ),
+                        child: Icon(Icons.mic_rounded, color: Colors.white),
                       ),
-                      child: Icon(Icons.mic_rounded, color: Colors.white),
-                    ),
                     _ => const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF8B7CF0), Color(0xFF2F7CF6)],
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFF8B7CF0), Color(0xFF2F7CF6)],
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.text_fields_rounded,
+                          color: Colors.white,
                         ),
                       ),
-                      child: Icon(
-                        Icons.text_fields_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
                   },
                 ),
               ],
@@ -3185,9 +3204,8 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
       final total = widget.message.durationMs;
       if (mounted && total > 0) {
         setState(() {
-          _progress = (position.inMilliseconds / total)
-              .clamp(0.0, 1.0)
-              .toDouble();
+          _progress =
+              (position.inMilliseconds / total).clamp(0.0, 1.0).toDouble();
         });
       }
     });
@@ -3589,8 +3607,7 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
       if (mounted) {
         setState(() => _sending = false);
         final raw = e.toString().toLowerCase();
-        final blocked =
-            raw.contains('42501') ||
+        final blocked = raw.contains('42501') ||
             raw.contains('row-level security') ||
             raw.contains('policy');
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3765,8 +3782,7 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
       if (mounted) {
         setState(() => _sending = false);
         final raw = e.toString().toLowerCase();
-        final blocked =
-            raw.contains('42501') ||
+        final blocked = raw.contains('42501') ||
             raw.contains('row-level security') ||
             raw.contains('policy');
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3904,26 +3920,41 @@ const wallpaperPresets = <WallpaperPreset>[
   WallpaperPreset('rose', [Color(0xFFFFE3EC), Color(0xFFFFC2D4)]),
   WallpaperPreset('sand', [Color(0xFFF6EBDD), Color(0xFFEAD9BE)]),
   WallpaperPreset('dark', [Color(0xFF17171B), Color(0xFF232329)]),
-  WallpaperPreset('photo1', [
-    Color(0xFFF7F7F9),
-    Color(0xFFEFF3FB),
-  ], asset: 'assets/images/chat_bg_1.jpg'),
-  WallpaperPreset('photo2', [
-    Color(0xFFF7F7F9),
-    Color(0xFFEFF3FB),
-  ], asset: 'assets/images/chat_bg_2.jpg'),
-  WallpaperPreset('photo3', [
-    Color(0xFFF7F7F9),
-    Color(0xFFEFF3FB),
-  ], asset: 'assets/images/chat_bg_3.jpg'),
-  WallpaperPreset('photo4', [
-    Color(0xFFF7F7F9),
-    Color(0xFFEFF3FB),
-  ], asset: 'assets/images/chat_bg_4.jpg'),
-  WallpaperPreset('photo5', [
-    Color(0xFFF7F7F9),
-    Color(0xFFEFF3FB),
-  ], asset: 'assets/images/chat_bg_5.jpg'),
+  WallpaperPreset(
+      'photo1',
+      [
+        Color(0xFFF7F7F9),
+        Color(0xFFEFF3FB),
+      ],
+      asset: 'assets/images/chat_bg_1.jpg'),
+  WallpaperPreset(
+      'photo2',
+      [
+        Color(0xFFF7F7F9),
+        Color(0xFFEFF3FB),
+      ],
+      asset: 'assets/images/chat_bg_2.jpg'),
+  WallpaperPreset(
+      'photo3',
+      [
+        Color(0xFFF7F7F9),
+        Color(0xFFEFF3FB),
+      ],
+      asset: 'assets/images/chat_bg_3.jpg'),
+  WallpaperPreset(
+      'photo4',
+      [
+        Color(0xFFF7F7F9),
+        Color(0xFFEFF3FB),
+      ],
+      asset: 'assets/images/chat_bg_4.jpg'),
+  WallpaperPreset(
+      'photo5',
+      [
+        Color(0xFFF7F7F9),
+        Color(0xFFEFF3FB),
+      ],
+      asset: 'assets/images/chat_bg_5.jpg'),
 ];
 
 BoxDecoration wallpaperDecoration(String value, bool dark) {

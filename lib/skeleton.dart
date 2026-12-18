@@ -98,3 +98,41 @@ class SkeletonBoard extends StatelessWidget {
     );
   }
 }
+
+/// Skeleton bul diskisyon yo: fòm mesaj yo parèt touswit pandan
+/// chajman an, olye ekran vid la. Pa gen spinner.
+class SkeletonBubbles extends StatelessWidget {
+  const SkeletonBubbles({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = dark ? const Color(0xFF1C1C21) : const Color(0xFFECECF0);
+    final widths = [0.52, 0.68, 0.44, 0.60, 0.38, 0.56];
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < widths.length; i++)
+              Align(
+                alignment:
+                    i.isEven ? Alignment.centerLeft : Alignment.centerRight,
+                child: Container(
+                  width: MediaQuery.sizeOf(context).width * widths[i],
+                  height: 44,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: base,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
