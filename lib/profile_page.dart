@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'admin_page.dart';
+import 'app_background.dart';
 import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
@@ -47,11 +48,10 @@ class _ProfilePageState extends State<ProfilePage> {
       fit: StackFit.expand,
       children: [
         // Background jewometrik blan an, dèyè kat paramèt yo.
-        Image.asset(
-          'assets/images/profile_background.jpg',
-          fit: BoxFit.cover,
-          color: dark ? Colors.black.withValues(alpha: 0.82) : null,
-          colorBlendMode: dark ? BlendMode.darken : null,
+        AppBackground(
+          bgKey: 'profile',
+          asset: 'assets/images/profile_background.jpg',
+          dark: dark,
         ),
         SafeArea(
           child: StreamBuilder<Map<String, dynamic>?>(

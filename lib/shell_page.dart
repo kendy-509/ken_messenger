@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import 'admin_page.dart';
+import 'app_background.dart';
 import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
@@ -579,11 +580,10 @@ class _HomeTabState extends State<_HomeTab> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.asset(
-          'assets/images/home_background.jpg',
-          fit: BoxFit.cover,
-          color: dark ? Colors.black.withValues(alpha: 0.82) : null,
-          colorBlendMode: dark ? BlendMode.darken : null,
+        AppBackground(
+          bgKey: 'home',
+          asset: 'assets/images/home_background.jpg',
+          dark: dark,
         ),
         SafeArea(
           bottom: false,

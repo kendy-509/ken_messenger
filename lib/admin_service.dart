@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:typed_data';
+
 import 'app_settings.dart';
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +16,42 @@ import 'shared_stream.dart';
 /// kach memwa a se yon kopi pou afichaj enstantane, sèvè a rete verite a.
 /// Admin lan pa li mesaj prive moun: li wè sèlman rapò yo voye ba li
 /// ak mesaj moun ekri l nan chan anvlòp la (diskisyon paralèl la).
+
+/// Fond Akèy / Pwofil admin lan chwazi pou tout moun (sèvè).
+/// null = fond defò a.
+class AppBackgrounds {
+  const AppBackgrounds({this.homeUrl, this.profileUrl});
+
+  final String? homeUrl;
+  final String? profileUrl;
+
+  factory AppBackgrounds.fromRows(List<dynamic> rows) {
+    String? home;
+    String? profile;
+    for (final r in rows) {
+      if (r is! Map) continue;
+      final url = r['image_url']?.toString();
+      if (url == null || url.isEmpty) continue;
+      if (r['key'] == 'home') home = url;
+      if (r['key'] == 'profile') profile = url;
+    }
+    return AppBackgrounds(homeUrl: home, profileUrl: profile);
+  }
+
+  Map<String, dynamic> toCache() => {
+    'home': homeUrl,
+    'profile': profileUrl,
+  };
+
+  factory AppBackgrounds.fromCache(Map<dynamic, dynamic> data) {
+    return AppBackgrounds(
+      homeUrl: data['home']?.toString(),
+      profileUrl: data['profile']?.toString(),
+    );
+  }
+
+  String get signature => '${homeUrl ?? ''}|${profileUrl ?? ''}';
+}
 
 class Announcement {
   const Announcement({
@@ -591,6 +629,149 @@ class AdminService {
   }
 
   bool _publishing = false;
+
+  // ------------------------------------------------------------------------
+  // Fond Akèy / Pwofil: sèl admin chwazi foto a nan panel la, tout
+  // moun wè l an tan reyèl. 0 local, 0 demo: foto a sou sèvè a
+  // (bucket app-backgrounds), URL la nan tab app_backgrounds.
+  // Kach la se kopi senkronize pou afichaj enstantane sèlman.
+  // ------------------------------------------------------------------------
+  static const int maxBackgroundBytes = 15 * 1024 * 1024;
+
+  SharedStream<AppBackgrounds>? _backgroundsShared;
+  AppBackgrounds? _cachedBackgrounds;
+  String? _backgroundsSignature;
+
+  Stream<AppBackgrounds> backgroundsStream() {
+    final uid = myId;
+    if (uid == null) return Stream.value(const AppBackgrounds());
+    return (_backgroundsShared ??= SharedStream<AppBackgrounds>(
+      () => _backgroundsSource(uid),
+      onTeardown: () => _backgroundsShared = null,
+    )).stream;
+  }
+
+  Stream<AppBackgrounds> _backgroundsSource(String uid) async* {
+    if (_cachedBackgrounds != null) {
+      yield _cachedBackgrounds!;
+    } else {
+      try {
+        final data = await OfflineCache.instance.load(uid);
+        final cached = data?['app_backgrounds'];
+        if (cached is Map) {
+          _cachedBackgrounds = AppBackgrounds.fromCache(cached);
+          yield _cachedBackgrounds!;
+        }
+      } catch (_) {}
+    }
+    yield* _client
+        .from('app_backgrounds')
+        .stream(primaryKey: ['key'])
+        .map((rows) {
+          final backgrounds = AppBackgrounds.fromRows(rows);
+          _cachedBackgrounds = backgrounds;
+          if (backgrounds.signature != _backgroundsSignature) {
+            _backgroundsSignature = backgrounds.signature;
+            unawaited(
+              OfflineCache.instance.saveMerged(uid, {
+                'app_backgrounds': backgrounds.toCache(),
+              }),
+            );
+          }
+          return backgrounds;
+        });
+  }
+
+  String? _backgroundPathFromUrl(String? url) {
+    if (url == null) return null;
+    const marker = '/app-backgrounds/';
+    final index = url.indexOf(marker);
+    if (index < 0) return null;
+    return url.substring(index + marker.length).split('?').first;
+  }
+
+  Future<void> _removeBackgroundFile(String? url) async {
+    final path = _backgroundPathFromUrl(url);
+    if (path == null || path.isEmpty) return;
+    try {
+      await _client.storage.from('app-backgrounds').remove([path]);
+    } catch (_) {}
+  }
+
+  /// Monte foto a jan li ye a (rezolisyon orijinal, san konpresyon)
+  /// epi mete l fond pou tout moun. Sèvè a refize si se pa admin.
+  Future<void> setBackground({
+    required String key,
+    required List<int> bytes,
+    required String extension,
+  }) async {
+    if (key != 'home' && key != 'profile') {
+      throw ArgumentError.value(key, 'key');
+    }
+    if (bytes.length > maxBackgroundBytes) {
+      throw const FormatException('backgroundTooLarge');
+    }
+    final uid = myId;
+    if (uid == null) {
+      throw StateError(AppSettings.instance.t('notSignedIn'));
+    }
+    final oldUrl = key == 'home'
+        ? _cachedBackgrounds?.homeUrl
+        : _cachedBackgrounds?.profileUrl;
+    final path =
+        '$key/${DateTime.now().millisecondsSinceEpoch}.$extension';
+    await _client.storage
+        .from('app-backgrounds')
+        .uploadBinary(
+          path,
+          Uint8List.fromList(bytes),
+          fileOptions: FileOptions(
+            contentType: extension == 'png' ? 'image/png' : 'image/jpeg',
+          ),
+        )
+        .timeout(const Duration(seconds: 120));
+    final url = _client.storage.from('app-backgrounds').getPublicUrl(path);
+    try {
+      final rows = await _client
+          .from('app_backgrounds')
+          .upsert({
+            'key': key,
+            'image_url': url,
+            'updated_by': uid,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }, onConflict: 'key')
+          .select()
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        throw StateError(AppSettings.instance.t('error'));
+      }
+    } catch (_) {
+      await _removeBackgroundFile(url);
+      rethrow;
+    }
+    // Ansyen foto a pa rete sou sèvè a.
+    if (oldUrl != url) await _removeBackgroundFile(oldUrl);
+  }
+
+  /// Remete fond defò a pou tout moun.
+  Future<void> resetBackground(String key) async {
+    if (key != 'home' && key != 'profile') {
+      throw ArgumentError.value(key, 'key');
+    }
+    final oldUrl = key == 'home'
+        ? _cachedBackgrounds?.homeUrl
+        : _cachedBackgrounds?.profileUrl;
+    final rows = await _client
+        .from('app_backgrounds')
+        .delete()
+        .eq('key', key)
+        .select()
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw StateError(AppSettings.instance.t('error'));
+    }
+    await _removeBackgroundFile(oldUrl);
+  }
 
   Future<void> publishAnnouncement({
     required String title,

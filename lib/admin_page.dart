@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
+import 'cached_image.dart';
 import 'chat_page.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
@@ -456,7 +458,7 @@ class AdminPanelPage extends StatefulWidget {
 }
 
 class _AdminPanelPageState extends State<AdminPanelPage> {
-  int _tab = 0; // 0 diskisyon, 1 itilizatè, 2 rapò, 3 anons, 4 estatistik
+  int _tab = 0; // 0 diskisyon, 1 itilizatè, 2 rapò, 3 anons, 4 fond, 5 estatistik
   late final Stream<List<ConversationSummary>> _supportStream = ChatService
       .instance
       .supportSummariesStream();
@@ -468,6 +470,10 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   // Estatistik an tan reyèl: chif yo chanje pou kont yo, san refresh.
   late final Stream<AdminStats> _statsStream = AdminService.instance
       .statsStream();
+  late final Stream<AppBackgrounds> _backgroundsStream = AdminService
+      .instance
+      .backgroundsStream();
+  String? _backgroundBusy;
 
   @override
   void initState() {
@@ -485,6 +491,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       (Icons.people_alt_rounded, t('adminUsers')),
       (Icons.flag_rounded, t('adminReports')),
       (Icons.campaign_rounded, t('announcements')),
+      (Icons.wallpaper_rounded, t('adminBackgrounds')),
       (Icons.bar_chart_rounded, t('adminStats')),
     ];
     return Scaffold(
@@ -571,6 +578,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               1 => _usersTab(p, t),
               2 => _reportsTab(p, t),
               3 => AnnouncementsPage(dark: widget.dark),
+              4 => _backgroundsTab(p, t),
               _ => _statsTab(p, t),
             },
           ),
@@ -921,6 +929,231 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         );
       },
     );
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Fond Akèy / Pwofil: admin chwazi foto a nan galri a, li monte
+  /// sou sèvè a nan rezolisyon orijinal li epi tout moun wè l an
+  /// tan reyèl. Remete defò a efase foto a sou sèvè a.
+  Widget _backgroundsTab(_Palette p, String Function(String) t) {
+    return StreamBuilder<AppBackgrounds>(
+      stream: _backgroundsStream,
+      builder: (context, snapshot) {
+        final backgrounds = snapshot.data ?? const AppBackgrounds();
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+          children: [
+            Text(
+              t('backgroundHint'),
+              style: TextStyle(fontSize: 14, color: p.sub),
+            ),
+            const SizedBox(height: 16),
+            _backgroundCard(
+              p,
+              t,
+              key: 'home',
+              title: t('backgroundHome'),
+              url: backgrounds.homeUrl,
+              asset: 'assets/images/home_background.jpg',
+            ),
+            const SizedBox(height: 16),
+            _backgroundCard(
+              p,
+              t,
+              key: 'profile',
+              title: t('backgroundProfile'),
+              url: backgrounds.profileUrl,
+              asset: 'assets/images/profile_background.jpg',
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _backgroundCard(
+    _Palette p,
+    String Function(String) t, {
+    required String key,
+    required String title,
+    required String? url,
+    required String asset,
+  }) {
+    final busy = _backgroundBusy == key;
+    final custom = url != null && url.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: widget.dark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.06),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: custom
+                      ? _blue.withValues(alpha: 0.12)
+                      : p.field,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  custom ? t('backgroundCustom') : t('backgroundDefault'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: custom ? _blue : p.sub,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              height: 180,
+              width: double.infinity,
+              child: custom
+                  ? CachedNetImage(
+                      url: url,
+                      fit: BoxFit.cover,
+                      cacheWidth: 1080,
+                      placeholder: Image.asset(asset, fit: BoxFit.cover),
+                      errorWidget: Image.asset(asset, fit: BoxFit.cover),
+                    )
+                  : Image.asset(asset, fit: BoxFit.cover),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: busy ? null : () => _pickBackground(key),
+                  icon: busy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.photo_library_rounded, size: 19),
+                  label: Text(t('backgroundChoose')),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _blue,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+              if (custom) ...[
+                const SizedBox(width: 10),
+                OutlinedButton(
+                  onPressed: busy ? null : () => _resetBackground(key),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.fg,
+                    minimumSize: const Size(0, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  child: Text(t('backgroundReset')),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickBackground(String key) async {
+    if (_backgroundBusy != null) return;
+    // Rezolisyon orijinal foto a: pa gen maxWidth, pa gen konpresyon.
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _backgroundBusy = key);
+    try {
+      final bytes = await picked.readAsBytes();
+      final ext = picked.path.split('.').last.toLowerCase();
+      await AdminService.instance.setBackground(
+        key: key,
+        bytes: bytes,
+        extension: ext == 'png' ? 'png' : 'jpg',
+      );
+      _snack(AppSettings.instance.t('saved'));
+    } catch (_) {
+      _snack(AppSettings.instance.t('error'));
+    } finally {
+      if (mounted) setState(() => _backgroundBusy = null);
+    }
+  }
+
+  Future<void> _resetBackground(String key) async {
+    if (_backgroundBusy != null) return;
+    final t = AppSettings.instance.t;
+    final confirmed = await safeShowDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(t('backgroundReset')),
+        content: Text(t('backgroundResetConfirm')),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(dialogContext, false),
+            child: Text(t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => safePop(dialogContext, true),
+            child: Text(t('backgroundReset')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _backgroundBusy = key);
+    try {
+      await AdminService.instance.resetBackground(key);
+      _snack(AppSettings.instance.t('saved'));
+    } catch (_) {
+      _snack(AppSettings.instance.t('error'));
+    } finally {
+      if (mounted) setState(() => _backgroundBusy = null);
+    }
   }
 
   Widget _statsTab(_Palette p, String Function(String) t) {
