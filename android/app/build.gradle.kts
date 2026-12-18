@@ -28,6 +28,11 @@ android {
     buildTypes {
         release { signingConfig = signingConfigs.getByName("debug") }
     }
+    lint {
+        // Lint vital AGP krache (List.removeLast, Java 21) sou plugin yo
+        // nan build release la; Analyze + tes yo rete verifikasyon an.
+        checkReleaseBuilds = false
+    }
 }
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")

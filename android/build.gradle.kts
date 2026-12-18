@@ -7,3 +7,12 @@ subprojects {
 }
 subprojects { project.evaluationDependsOn(":app") }
 tasks.register<Delete>("clean") { delete(rootProject.layout.buildDirectory) }
+
+// Lint vital AGP krache sou plugin yo (List.removeLast, Java 21)
+// nan build release la (Build #42). Dezaktive tach lint vital la
+// pou tout sou-pwoje; Analyze + tes yo rete verifikasyon an.
+subprojects {
+    tasks.matching { it.name == "lintVitalAnalyzeRelease" }.configureEach {
+        enabled = false
+    }
+}
