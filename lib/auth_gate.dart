@@ -34,6 +34,24 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SecurityService.instance.onSessionRevoked = _revoked;
+    // Demaraj enstantane: aparèy konfyans koni = antre touswit,
+    // verifikasyon sèvè a an background. PIN aktive + aparèy
+    // enkoni = ekran PIN lan touswit, san ekran nwa k ap reflechi.
+    final sec = SecurityService.instance;
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid != null && sec.gateUid == uid && !widget.freshLogin) {
+      if (sec.gateTrusted) {
+        _state = _GateState.trusted;
+        sec.watchRevocation();
+        _check(background: true);
+        return;
+      }
+      if (sec.gatePinEnabled) {
+        _state = _GateState.needsPin;
+        _check(background: true);
+        return;
+      }
+    }
     _check();
   }
 
@@ -72,7 +90,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _check() async {
+  Future<void> _check({bool background = false}) async {
     if (Supabase.instance.client.auth.currentSession == null) {
       if (mounted) setState(() => _state = _GateState.error);
       return;
@@ -89,7 +107,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         return;
       }
       if (status['pin_enabled'] == true) {
-        setState(() => _state = _GateState.needsPin);
+        if (_state != _GateState.trusted) {
+          setState(() => _state = _GateState.needsPin);
+        } else {
+          // Te antre depi kach la men sèvè a di aparèy la pa
+          // konfyans ankò: fèmen sesyon an.
+          await _revoked();
+        }
         return;
       }
       final registered = await SecurityService.instance.registerDevice();
@@ -100,7 +124,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         _enter();
       }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || background) return;
       // SQL poko deplwaye oswa san rezo nan demaraj frèt: pa bloke
       // moun lan deyò app li a. Login frèch: fail-closed ak re-esè.
       setState(
@@ -130,9 +154,21 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       case _GateState.checking:
         // Ekran net san spinner: verifikasyon an rapid (yon RPC),
         // fond app la sèlman, pa gen sèk k ap vire.
-        return const Scaffold(
-          backgroundColor: Color(0xFF0B0B0D),
-          body: SizedBox.expand(),
+        final dark = AppSettings.instance.dark.value;
+        return Scaffold(
+          backgroundColor: dark ? const Color(0xFF0B0B0D) : Colors.white,
+          body: Center(
+            child: Image.asset(
+              'assets/images/logo.jpg',
+              width: 96,
+              height: 96,
+              errorBuilder: (context, error, stack) => const Icon(
+                Icons.chat_bubble_rounded,
+                size: 72,
+                color: Color(0xFF2F7CF6),
+              ),
+            ),
+          ),
         );
       case _GateState.error:
         final t = AppSettings.instance.t;

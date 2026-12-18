@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -141,7 +142,19 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
                       ],
                     ),
                   ),
-                  if (unread > 0)
+                  if (latest.imageUrl != null) ...[
+                    const SizedBox(width: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: CachedNetImage(
+                        url: latest.imageUrl!,
+                        width: 52,
+                        height: 52,
+                      ),
+                    ),
+                  ],
+                  if (unread > 0) ...[
+                    const SizedBox(width: 10),
                     Container(
                       constraints: const BoxConstraints(
                         minWidth: 23,
@@ -170,6 +183,7 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
                         ),
                       ),
                     ),
+                  ],
                 ],
               ),
             ),
@@ -180,8 +194,33 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
   }
 }
 
+/// Monte dousman (Motion): kat anons yo antre youn apre lòt.
+class _AnnRise extends StatelessWidget {
+  const _AnnRise({required this.index, required this.child});
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 420 + index * 90),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
 /// Chan anons ofisyèl la: sèl admin pibliye/siprime, tout moun li,
-/// yo pa ka reponn. Siprime = efase sou sèvè a pou tout moun.
+/// yo pa ka reponn. Foto anons la parèt gwo pou tout moun.
+/// Siprime = efase sou sèvè a pou tout moun, foto a tou.
 class AnnouncementsPage extends StatefulWidget {
   const AnnouncementsPage({super.key, required this.dark});
 
@@ -240,7 +279,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
             ? FloatingActionButton.extended(
                 backgroundColor: _blue,
                 foregroundColor: Colors.white,
-                onPressed: () => _publish(context),
+                onPressed: _publishing ? null : () => _publish(context),
                 icon: const Icon(Icons.campaign_rounded),
                 label: Text(t('announcementNew')),
               )
@@ -251,8 +290,6 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
         builder: (context, snapshot) {
           final list = snapshot.data ?? const <Announcement>[];
           if (snapshot.hasData && list.isNotEmpty) {
-            // Chak nouvo anons ki parèt pandan paj la louvri make li;
-            // sou erè, make yo retire pou re-esè pwochen lis la.
             final fresh = list
                 .where((a) => !_markedIds.contains(a.id))
                 .toList();
@@ -267,82 +304,200 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
               );
             }
           }
-          if (snapshot.hasData && list.isEmpty) {
-            return Center(
-              child: Text(
-                t('noAnnouncement'),
-                style: TextStyle(fontSize: 15, color: p.sub),
-              ),
-            );
-          }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(22, 10, 22, 110),
-            itemCount: list.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final a = list[index];
-              return Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: p.card,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: _blue.withValues(alpha: 0.25)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 110),
+            children: [
+              _AnnRise(index: 0, child: _header(p, t)),
+              const SizedBox(height: 16),
+              if (snapshot.hasData && list.isEmpty)
+                _AnnRise(
+                  index: 1,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 38,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(26),
+                    ),
+                    child: Column(
                       children: [
-                        const AdminBadge(size: 18),
-                        const SizedBox(width: 6),
-                        Text(
-                          t('adminTitle'),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: adminBlue,
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: _blue.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.campaign_rounded,
+                            size: 32,
+                            color: _blue,
                           ),
                         ),
-                        const Spacer(),
+                        const SizedBox(height: 14),
                         Text(
-                          _dateLabel(a.createdAt),
-                          style: TextStyle(fontSize: 12, color: p.sub),
+                          t('noAnnouncement'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 15.5, color: p.sub),
                         ),
-                        if (AdminService.instance.iAmAdmin)
-                          IconButton(
-                            onPressed: () => _delete(context, a),
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 21,
-                              color: Color(0xFFE5484D),
-                            ),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                          ),
                       ],
                     ),
-                    if (a.title.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        a.title,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: p.fg,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 6),
-                    Text(
-                      a.body,
-                      style: TextStyle(fontSize: 15, color: p.fg, height: 1.4),
-                    ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              for (var i = 0; i < list.length; i++) ...[
+                _AnnRise(index: i + 1, child: _card(p, t, list[i])),
+                if (i < list.length - 1) const SizedBox(height: 14),
+              ],
+            ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _header(_Palette p, String Function(String) t) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(26),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Icon(
+              Icons.campaign_rounded,
+              color: Colors.white,
+              size: 30,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        t('announcements'),
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const AdminBadge(size: 18),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  t('announcementChannelSubtitle'),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: Colors.white.withValues(alpha: 0.88),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _card(_Palette p, String Function(String) t, Announcement a) {
+    return Container(
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: _blue.withValues(alpha: 0.22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (a.imageUrl != null)
+            AspectRatio(
+              aspectRatio: 16 / 10,
+              child: CachedNetImage(url: a.imageUrl!, fit: BoxFit.cover),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const AdminBadge(size: 18),
+                    const SizedBox(width: 6),
+                    Text(
+                      t('adminTitle'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: adminBlue,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      _dateLabel(a.createdAt),
+                      style: TextStyle(fontSize: 12, color: p.sub),
+                    ),
+                    if (AdminService.instance.iAmAdmin)
+                      IconButton(
+                        onPressed: () => _delete(context, a),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 21,
+                          color: Color(0xFFE5484D),
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                  ],
+                ),
+                if (a.title.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    a.title,
+                    style: TextStyle(
+                      fontSize: 18,
+                      height: 1.3,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                ],
+                if (a.body.isNotEmpty) ...[
+                  const SizedBox(height: 7),
+                  Text(
+                    a.body,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      color: p.fg,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -350,59 +505,23 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
   Future<void> _publish(BuildContext context) async {
     if (_publishing) return;
     final t = AppSettings.instance.t;
-    final titleController = TextEditingController();
-    final bodyController = TextEditingController();
-    final ok = await safeShowDialog<bool>(
+    final result = await safeShowModalBottomSheet<_AnnouncementDraft>(
       context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text(t('announcementNew')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleController,
-              autofocus: true,
-              decoration: InputDecoration(hintText: t('announcementTitle')),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: bodyController,
-              maxLines: 4,
-              decoration: InputDecoration(hintText: t('announcementBody')),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => safePop(context, false),
-            child: Text(t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () => safePop(context, true),
-            child: Text(t('publish')),
-          ),
-        ],
-      ),
+      isScrollControlled: true,
+      guardKey: 'announcement-publish',
+      backgroundColor: Colors.transparent,
+      builder: (_) => _PublishAnnouncementSheet(dark: widget.dark),
     );
-    final title = titleController.text.trim();
-    final body = bodyController.text.trim();
-    // Controller yo dispose apre animasyon fèmti dialog la.
-    Future<void>.delayed(const Duration(milliseconds: 300), () {
-      titleController.dispose();
-      bodyController.dispose();
-    });
-    if (ok != true) return;
-    if (title.isEmpty || body.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(t('error'))));
-      }
-      return;
-    }
+    if (result == null || !context.mounted) return;
     _publishing = true;
+    if (mounted) setState(() {});
     try {
-      await AdminService.instance.publishAnnouncement(title: title, body: body);
+      await AdminService.instance.publishAnnouncement(
+        title: result.title,
+        body: result.body,
+        imageBytes: result.imageBytes,
+        imageExtension: result.imageExtension,
+      );
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -410,6 +529,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
       }
     } finally {
       _publishing = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -437,13 +557,289 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
     );
     if (ok != true) return;
     try {
-      await AdminService.instance.deleteAnnouncement(a.id);
+      await AdminService.instance.deleteAnnouncement(a);
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(t('error'))));
       }
     }
+  }
+}
+
+class _AnnouncementDraft {
+  const _AnnouncementDraft({
+    required this.title,
+    required this.body,
+    this.imageBytes,
+    this.imageExtension = 'jpg',
+  });
+
+  final String title;
+  final String body;
+  final List<int>? imageBytes;
+  final String imageExtension;
+}
+
+/// Fèy piblikasyon an: gwo chan klè, foto opsyonèl ak apèsi,
+/// bouton pibliye anba. Tit obligatwa, mesaj oswa foto obligatwa.
+class _PublishAnnouncementSheet extends StatefulWidget {
+  const _PublishAnnouncementSheet({required this.dark});
+
+  final bool dark;
+
+  @override
+  State<_PublishAnnouncementSheet> createState() =>
+      _PublishAnnouncementSheetState();
+}
+
+class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
+  final _title = TextEditingController();
+  final _body = TextEditingController();
+  List<int>? _imageBytes;
+  String _imageExtension = 'jpg';
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  bool get _canPublish =>
+      _title.text.trim().isNotEmpty &&
+      (_body.text.trim().isNotEmpty || _imageBytes != null);
+
+  Future<void> _pickPhoto() async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+    );
+    if (picked == null || !mounted) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    final ext = picked.path.split('.').last.toLowerCase();
+    setState(() {
+      _imageBytes = bytes;
+      _imageExtension = ext == 'png' ? 'png' : 'jpg';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(widget.dark);
+    final t = AppSettings.instance.t;
+    final bottom = MediaQuery.of(context).viewInsets.bottom;
+    InputDecoration fieldDecoration(String hint) => InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: p.sub),
+      filled: true,
+      fillColor: p.field,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide.none,
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 18,
+        vertical: 17,
+      ),
+    );
+    return Container(
+      margin: EdgeInsets.only(bottom: bottom),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 12, 22, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: p.sub.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: _blue.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.campaign_rounded,
+                      color: _blue,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    t('announcementNew'),
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              TextField(
+                controller: _title,
+                autofocus: true,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: p.fg,
+                ),
+                decoration: fieldDecoration(t('announcementTitle')),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _body,
+                maxLines: 6,
+                minLines: 4,
+                onChanged: (_) => setState(() {}),
+                style: TextStyle(fontSize: 15.5, height: 1.45, color: p.fg),
+                decoration: fieldDecoration(t('announcementBody')),
+              ),
+              const SizedBox(height: 14),
+              if (_imageBytes == null)
+                GestureDetector(
+                  onTap: _pickPhoto,
+                  child: Container(
+                    height: 92,
+                    decoration: BoxDecoration(
+                      color: p.field,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: _blue.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.add_photo_alternate_rounded,
+                          color: _blue,
+                          size: 26,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          t('announcementAddPhoto'),
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: _blue,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Stack(
+                    children: [
+                      AspectRatio(
+                        aspectRatio: 16 / 10,
+                        child: Image.memory(
+                          Uint8List.fromList(_imageBytes!),
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                        ),
+                      ),
+                      Positioned(
+                        top: 10,
+                        right: 10,
+                        child: GestureDetector(
+                          onTap: () => setState(() => _imageBytes = null),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.white,
+                                  size: 17,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  t('announcementRemovePhoto'),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: FilledButton.icon(
+                  onPressed: _canPublish
+                      ? () => safePop(
+                          context,
+                          _AnnouncementDraft(
+                            title: _title.text.trim(),
+                            body: _body.text.trim(),
+                            imageBytes: _imageBytes,
+                            imageExtension: _imageExtension,
+                          ),
+                        )
+                      : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _blue,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                  ),
+                  icon: const Icon(Icons.campaign_rounded),
+                  label: Text(
+                    t('publish'),
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

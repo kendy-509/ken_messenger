@@ -14,6 +14,7 @@ import 'chat_service.dart';
 import 'call_service.dart';
 import 'config.dart';
 import 'push_service.dart';
+import 'security_service.dart';
 import 'status_service.dart';
 import 'welcome_page.dart';
 
@@ -45,6 +46,8 @@ Future<void> main() async {
     await Future.wait([
       ChatService.instance.preloadCache(),
       StatusService.instance.preloadCache(),
+      AuthService.instance.preloadProfile(),
+      SecurityService.instance.loadGateCache(),
     ]).timeout(const Duration(seconds: 2));
   } catch (_) {}
   // Sesyon ekspire nan demaraj la: eseye rafrechi l; si sèvè a

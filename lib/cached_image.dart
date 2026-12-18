@@ -61,6 +61,10 @@ class CachedImageCache {
     return dir;
   }
 
+  /// Fichye deja koni an memwa a, an senkron: premye frame lan
+  /// montre foto a touswit, san placeholder.
+  static File? knownFile(String url) => _known[url];
+
   /// Fichye kach la si l deja sou disk la (san telechajman).
   static Future<File?> cachedFile(String url) async {
     final known = _known[url];
@@ -204,6 +208,7 @@ class _CachedNetImageState extends State<CachedNetImage> {
   @override
   void initState() {
     super.initState();
+    _file = CachedImageCache.knownFile(widget.url);
     _load();
   }
 

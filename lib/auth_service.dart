@@ -9,8 +9,11 @@ import 'balon_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
 import 'game_service.dart';
+import 'cached_image.dart';
 import 'kat_service.dart';
+import 'offline_cache.dart';
 import 'push_service.dart';
+import 'security_service.dart';
 import 'shared_stream.dart';
 
 /// Sèvis otantifikasyon reyèl Supabase: nimewo + modpas.
@@ -407,6 +410,8 @@ class AuthService {
         const Duration(seconds: 5),
       );
     } catch (_) {}
+    SecurityService.instance.stopWatching();
+    unawaited(SecurityService.instance.clearGateCache());
     GameService.clearAllFeeds();
     KatService.clearAllFeeds();
     BalonService.clearAllFeeds();
@@ -451,6 +456,36 @@ class AuthService {
   /// Yon sèl abònman pataje (sèk statut + tab Profil): kreye l nan
   /// build() pa janm re-lanse yon SELECT ni yon channel ankò.
   /// Kach la parèt anvan, apre kouran sèvè a mete l ajou.
+
+  /// Demaraj enstantane: pwofil la (non, nimewo, foto) soti nan
+  /// kach senkronize a anvan premye ekran an, foto a prechaje
+  /// depi disk la. Sèvè a rete verite a: stream lan ranplase l.
+  Future<void> preloadProfile() async {
+    final uid = _tryUserId();
+    if (uid == null) return;
+    try {
+      final data = await OfflineCache.instance.load(uid);
+      final profile = data?['my_profile'];
+      if (profile is Map && profile['id']?.toString() == uid) {
+        _cachedProfileUserId = uid;
+        _cachedProfile = Map<String, dynamic>.from(profile);
+        final photo = _cachedProfile?['photo_url']?.toString();
+        if (photo != null && photo.isNotEmpty) {
+          await CachedImageCache.cachedFile(photo);
+          CachedImageCache.warm(photo);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _persistProfile(String uid, Map<String, dynamic> profile) {
+    unawaited(
+      OfflineCache.instance.saveMerged(uid, {'my_profile': profile}),
+    );
+    final photo = profile['photo_url']?.toString();
+    if (photo != null && photo.isNotEmpty) CachedImageCache.warm(photo);
+  }
+
   Stream<Map<String, dynamic>?> myProfileStream() {
     User? user;
     try {
@@ -476,6 +511,7 @@ class AuthService {
               if (profile != null) {
                 _cachedProfileUserId = uid;
                 _cachedProfile = profile;
+                _persistProfile(uid, profile);
               }
               return profile;
             });

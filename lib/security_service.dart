@@ -25,6 +25,65 @@ class SecurityService {
   bool pinEnabled = false;
   final ValueNotifier<bool> pinEnabledNotifier = ValueNotifier<bool>(false);
 
+
+  // Eta gate la an kach (uid + konfyans + PIN): demaraj la antre
+  // enstantane san tann RPC a, verifikasyon sèvè a fèt an
+  // background epi li revoke touswit si aparèy la pa konfyans ankò.
+  String? gateUid;
+  bool gateTrusted = false;
+  bool gatePinEnabled = false;
+
+  Future<File> _gateFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/ken_gate_state.json');
+  }
+
+  Future<void> loadGateCache() async {
+    try {
+      final file = await _gateFile();
+      if (!await file.exists()) return;
+      final data = jsonDecode(await file.readAsString());
+      if (data is Map) {
+        gateUid = data['uid']?.toString();
+        gateTrusted = data['trusted'] == true;
+        gatePinEnabled = data['pin_enabled'] == true;
+        deviceId = data['device_id']?.toString() ?? deviceId;
+        pinEnabled = gatePinEnabled;
+        pinEnabledNotifier.value = pinEnabled;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveGateCache({required bool trusted}) async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) return;
+    gateUid = uid;
+    gateTrusted = trusted;
+    gatePinEnabled = pinEnabled;
+    try {
+      final file = await _gateFile();
+      await file.writeAsString(
+        jsonEncode({
+          'uid': uid,
+          'trusted': trusted,
+          'pin_enabled': pinEnabled,
+          'device_id': deviceId,
+        }),
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> clearGateCache() async {
+    gateUid = null;
+    gateTrusted = false;
+    gatePinEnabled = false;
+    try {
+      final file = await _gateFile();
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
   RealtimeChannel? _deviceChannel;
   void Function()? onSessionRevoked;
 
@@ -60,6 +119,7 @@ class SecurityService {
     pinEnabled = map['pin_enabled'] == true;
     pinEnabledNotifier.value = pinEnabled;
     deviceId = map['device_id']?.toString();
+    unawaited(_saveGateCache(trusted: map['device_trusted'] == true));
     return map;
   }
 
@@ -78,6 +138,7 @@ class SecurityService {
         .timeout(_timeout);
     final map = _asMap(result);
     deviceId = map['device_id']?.toString() ?? deviceId;
+    if (map['status'] == 'ok') unawaited(_saveGateCache(trusted: true));
     return map['status']?.toString() ?? 'ok';
   }
 
@@ -97,6 +158,7 @@ class SecurityService {
         .timeout(_timeout);
     final map = _asMap(result);
     deviceId = map['device_id']?.toString() ?? deviceId;
+    if (map['status'] == 'ok') unawaited(_saveGateCache(trusted: true));
     return map;
   }
 
@@ -129,6 +191,55 @@ class SecurityService {
       pinEnabledNotifier.value = false;
     }
     return status;
+  }
+
+
+  /// Kesyon sekirite kont mwen an (null si m pa t mete youn).
+  Future<String?> myRecoveryQuestion() async {
+    final result = await _client
+        .rpc('get_my_recovery_question')
+        .timeout(_timeout);
+    final q = result?.toString().trim() ?? '';
+    return q.isEmpty ? null : q;
+  }
+
+  /// PIN bliye: repons kesyon sekirite + modpas kont lan =>
+  /// nouvo PIN, aparèy sa a vin konfyans, lòt sesyon yo revoke.
+  Future<Map<String, dynamic>> resetPin({
+    required String answer,
+    required String password,
+    required String newPin,
+  }) async {
+    final result = await _client
+        .rpc(
+          'reset_two_step_pin',
+          params: {
+            'p_answer': answer,
+            'p_password': password,
+            'p_new_pin': newPin,
+            'p_device_key': await deviceKey(),
+            'p_label': _label,
+            'p_platform': _platform,
+          },
+        )
+        .timeout(_timeout);
+    final map = _asMap(result);
+    if (map['status'] == 'ok') {
+      pinEnabled = true;
+      pinEnabledNotifier.value = true;
+      deviceId = map['device_id']?.toString() ?? deviceId;
+      unawaited(_saveGateCache(trusted: true));
+    }
+    return map;
+  }
+
+  /// Efase kont lan definitivman sou sèvè a (modpas obligatwa).
+  /// Retounen 'ok' oswa 'wrong_password'.
+  Future<String> deleteAccount(String password) async {
+    final result = await _client
+        .rpc('delete_my_account', params: {'p_password': password})
+        .timeout(_timeout);
+    return _asMap(result)['status']?.toString() ?? 'error';
   }
 
   Future<List<Map<String, dynamic>>> listDevices() async {

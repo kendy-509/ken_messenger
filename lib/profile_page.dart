@@ -231,6 +231,16 @@ class _ProfilePageState extends State<ProfilePage> {
                             .languageNames[AppSettings.instance.language.value],
                         onTap: () => _push(context, LanguagePage(dark: dark)),
                       ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.delete_forever_rounded,
+                        label: t('deleteAccount'),
+                        danger: true,
+                        onTap: () => _push(
+                          context,
+                          DeleteAccountPage(dark: dark),
+                        ),
+                      ),
                     ],
                   ),
                   _SectionTitle(t('preferences'), sub),
@@ -1153,27 +1163,205 @@ class HelpPage extends StatelessWidget with _SubPageMixin {
   }
 }
 
-/// Konfidansyalite: règleman konplè an fransè.
+/// Konfidansyalite: tit klè, seksyon nimewote nan kat klase, Motion.
 class PrivacyPage extends StatelessWidget with _SubPageMixin {
   const PrivacyPage({super.key, required this.dark});
 
   @override
   final bool dark;
 
+  static const _blue = Color(0xFF2F7CF6);
 
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
+    // Tèks la separe: tit, dat, epi seksyon nimewote yo.
+    final blocks = t('privacyText')
+        .split('\n\n')
+        .map((b) => b.trim())
+        .where((b) => b.isNotEmpty)
+        .toList();
+    final title = blocks.isNotEmpty ? blocks.first : t('privacy');
+    final updated = blocks.length > 1 ? blocks[1] : '';
+    final sections = blocks.length > 2 ? blocks.sublist(2) : <String>[];
     return scaffold(
       context,
       t('privacy'),
       ListView(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
-          Text(
-            t('privacyText'),
-            style: TextStyle(fontSize: 15.5, height: 1.55, color: fg),
+          _rise(
+            0,
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(
+                      Icons.shield_rounded,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            height: 1.25,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (updated.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            updated,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
+          const SizedBox(height: 14),
+          for (var i = 0; i < sections.length; i++) ...[
+            _rise(i + 1, _sectionCard(sections[i], i)),
+            if (i < sections.length - 1) const SizedBox(height: 12),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Monte dousman (Motion): kat yo antre youn apre lòt.
+  Widget _rise(int index, Widget child) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 420 + index * 90),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  /// Yon seksyon: nimewo nan sèk ble, tit an gra, tèks nòmal anba.
+  Widget _sectionCard(String block, int index) {
+    final lines = block.split('\n');
+    final head = lines.first.trim();
+    final match = RegExp(r'^(\d+)\.\s*(.*)$').firstMatch(head);
+    final number = match?.group(1) ?? '${index + 1}';
+    final heading = match?.group(2) ?? head;
+    final bodyLines = lines.skip(1).map((l) => l.trim()).toList();
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: field,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: _blue,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  number,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  heading,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          for (final line in bodyLines)
+            if (line.startsWith('•'))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.only(top: 8, right: 10),
+                      decoration: const BoxDecoration(
+                        color: _blue,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        line.substring(1).trim(),
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 1.5,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Text(
+                  line,
+                  style: TextStyle(fontSize: 15, height: 1.55, color: fg),
+                ),
+              ),
         ],
       ),
     );

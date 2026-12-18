@@ -667,7 +667,7 @@ class ChatService {
         if (deletedIds is List) {
           _deletedForMeIds.addAll(deletedIds.map((e) => e.toString()));
         }
-        final summaries = data['summaries'];
+        final summaries = data['summaries'] ?? data['home_skeleton'];
         if (summaries is List && _cachedSummaries == null) {
           _cachedSummaries = [
             for (final s in summaries)
@@ -829,13 +829,15 @@ class ChatService {
     // Avatar lis la an background: premye afichaj la enstantane
     // depi kach disk la (sèlman sa ki poko telechaje yo ale sou rezo).
     for (final summary
-        in (_cachedSummaries ?? const <ConversationSummary>[]).take(30)) {
+        in (_cachedSummaries ?? const <ConversationSummary>[]).take(60)) {
       CachedImageCache.warm(summary.otherPhotoUrl);
     }
   }
 
-  /// Dekoneksyon: efase kach kont lan nèt (memwa + fichye telefòn lan),
-  /// mesaj an atant yo tou. Pwochen kont lan pa wè anyen nan ansyen an.
+  /// Dekoneksyon: mesaj yo efase nèt (memwa + fichye telefòn lan),
+  /// mesaj an atant yo tou. Sèlman foto pwofil la ak foto Akèy yo
+  /// rete, mare ak kont lan, pou rekoneksyon an enstantane.
+  /// Pwochen kont lan pa wè anyen nan ansyen an.
   Future<void> clearAccountCache() async {
     for (final m in _pendingMessages) {
       final path = m.localMediaPath;
@@ -849,8 +851,28 @@ class ChatService {
     _persistDebounce?.cancel();
     _pendingRetryTimer?.cancel();
     _pendingRetryTimer = null;
+    final skeleton = <Map<String, dynamic>>[
+      for (final s
+          in (_cachedSummaries ?? const <ConversationSummary>[]).take(60))
+        {
+          'conversation_id': s.conversationId,
+          'other_id': s.otherId,
+          'other_name': s.otherName,
+          'other_phone': s.otherPhone,
+          'other_photo_url': s.otherPhotoUrl,
+          'last_message': null,
+          'unread_count': 0,
+          'last_message_at': s.lastMessageAt.toUtc().toIso8601String(),
+          'archived': s.archived,
+          'pinned': s.pinned,
+          'deleted': s.deleted,
+          'other_is_admin': s.otherIsAdmin,
+        },
+    ];
     _ensureCacheOwner(null);
-    if (uid != null) await OfflineCache.instance.clear(uid);
+    if (uid != null) {
+      await OfflineCache.instance.stripToHomePhotos(uid, skeleton);
+    }
   }
 
   /// UUID v4 pou id mesaj la: menm id a depi an atant jous sou

@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
+import 'auth_service.dart';
 import 'nav.dart';
+import 'offline_cache.dart';
 import 'security_service.dart';
+import 'welcome_page.dart';
 
 const _blue = Color(0xFF2F7CF6);
 
@@ -287,11 +290,11 @@ class _PinVerifyPageState extends State<PinVerifyPage> {
     return Scaffold(
       backgroundColor: dark ? const Color(0xFF0B0B0D) : Colors.white,
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: Column(
             children: [
-              const Spacer(),
+              const SizedBox(height: 36),
               _Rise(
                 index: 0,
                 child: Container(
@@ -355,10 +358,299 @@ class _PinVerifyPageState extends State<PinVerifyPage> {
                         ),
                       ),
               ),
-              const Spacer(),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        final done = await safePush<bool>(
+                          context,
+                          MaterialPageRoute<bool>(
+                            builder: (_) => PinResetPage(dark: dark),
+                          ),
+                        );
+                        if (done == true && mounted) widget.onVerified();
+                      },
+                child: Text(
+                  t('pinForgot'),
+                  style: const TextStyle(
+                    color: _blue,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// PIN bliye: kesyon sekirite + modpas => nouvo PIN.
+/// Tout verite sou sèvè a; esè yo limite (5 = bloke 15 minit).
+class PinResetPage extends StatefulWidget {
+  const PinResetPage({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  State<PinResetPage> createState() => _PinResetPageState();
+}
+
+class _PinResetPageState extends State<PinResetPage> {
+  final _answer = TextEditingController();
+  final _password = TextEditingController();
+  String? _question;
+  bool _loaded = false;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _answer.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final q = await SecurityService.instance.myRecoveryQuestion();
+      if (!mounted) return;
+      setState(() {
+        _question = q;
+        _loaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loaded = true);
+    }
+  }
+
+  Future<void> _continue() async {
+    final t = AppSettings.instance.t;
+    if (_busy || _answer.text.trim().isEmpty || _password.text.isEmpty) {
+      return;
+    }
+    final pin = await safePush<String>(
+      context,
+      MaterialPageRoute<String>(
+        builder: (_) => _PinSetupPage(dark: widget.dark),
+      ),
+    );
+    if (pin == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final result = await SecurityService.instance.resetPin(
+        answer: _answer.text,
+        password: _password.text,
+        newPin: pin,
+      );
+      if (!mounted) return;
+      switch (result['status']) {
+        case 'ok':
+          HapticFeedback.mediumImpact();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(t('pinResetDone')),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          safePop(context, true);
+        case 'locked':
+          setState(
+            () => _error = t('twoStepLocked')
+                .replaceAll('{n}', '${result['minutes'] ?? 15}'),
+          );
+        case 'wrong_password':
+          setState(() => _error = t('twoStepWrongPassword'));
+        case 'too_simple':
+          setState(() => _error = t('twoStepPinTooSimple'));
+        case 'no_question':
+          setState(() => _error = t('pinResetNoQuestion'));
+        default:
+          setState(
+            () => _error = t('pinResetWrongAnswer')
+                .replaceAll('{n}', '${result['remaining'] ?? 0}'),
+          );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = t('securityCheckFailed'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final dark = widget.dark;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    final card = dark ? const Color(0xFF17171C) : const Color(0xFFF7F7F9);
+    final canContinue = _loaded &&
+        _question != null &&
+        !_busy &&
+        _answer.text.trim().isNotEmpty &&
+        _password.text.isNotEmpty;
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0B0B0D) : Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: fg,
+        title: Text(
+          t('pinResetTitle'),
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        children: [
+          _Rise(
+            index: 0,
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          color: _blue,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.pin_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          t('pinResetTitle'),
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    t('pinResetSubtitle'),
+                    style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          if (_loaded && _question == null)
+            _Rise(
+              index: 1,
+              child: Text(
+                t('pinResetNoQuestion'),
+                style: TextStyle(fontSize: 14.5, height: 1.45, color: fg),
+              ),
+            )
+          else ...[
+            _Rise(
+              index: 1,
+              child: Text(
+                _question ?? '',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            _Rise(
+              index: 2,
+              child: TextField(
+                controller: _answer,
+                autofocus: true,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: t('pinResetAnswer'),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            _Rise(
+              index: 3,
+              child: TextField(
+                controller: _password,
+                obscureText: true,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _continue(),
+                decoration: InputDecoration(
+                  labelText: t('password'),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 14),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  color: Color(0xFFE5484D),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 22),
+            _Rise(
+              index: 4,
+              child: FilledButton(
+                onPressed: canContinue ? _continue : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  minimumSize: const Size.fromHeight(54),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                child: Text(
+                  t('pinResetContinue'),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -684,6 +976,37 @@ class _SecurityPageState extends State<SecurityPage> {
                   ),
                 ),
               ),
+          const SizedBox(height: 30),
+          _Rise(
+            index: 7,
+            child: Container(
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: ListTile(
+                leading: const Icon(
+                  Icons.delete_forever_rounded,
+                  color: Color(0xFFE5484D),
+                ),
+                title: Text(
+                  t('deleteAccount'),
+                  style: const TextStyle(
+                    color: Color(0xFFE5484D),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(t('deleteAccountSubtitle')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => safePush(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => DeleteAccountPage(dark: dark),
+                  ),
+                ),
+              ),
+            ),
+          ),
           if (_devices.length > 1)
             _Rise(
               index: 6,
@@ -791,6 +1114,218 @@ class _PinSetupPageState extends State<_PinSetupPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+/// Efase kont lan: avètisman klè, modpas obligatwa,
+/// konfimasyon, efasman sou sèvè a, dekoneksyon touswit.
+class DeleteAccountPage extends StatefulWidget {
+  const DeleteAccountPage({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  State<DeleteAccountPage> createState() => _DeleteAccountPageState();
+}
+
+class _DeleteAccountPageState extends State<DeleteAccountPage> {
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _delete() async {
+    final t = AppSettings.instance.t;
+    if (_busy || _password.text.isEmpty) return;
+    final ok = await safeShowDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(t('deleteAccountConfirmTitle')),
+        content: Text(t('deleteAccountConfirmBody')),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(dialogContext, false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFE5484D),
+            ),
+            onPressed: () => safePop(dialogContext, true),
+            child: Text(t('deleteAccount')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final status =
+          await SecurityService.instance.deleteAccount(_password.text);
+      if (!mounted) return;
+      if (status != 'ok') {
+        setState(
+          () => _error = status == 'wrong_password'
+              ? t('twoStepWrongPassword')
+              : t('error'),
+        );
+        return;
+      }
+      HapticFeedback.heavyImpact();
+      SecurityService.instance.stopWatching();
+      // Kont efase: okenn foto/kach pa rete sou telefòn lan.
+      final uid = AuthService.instance.currentUser?.id;
+      if (uid != null) await OfflineCache.instance.clear(uid);
+      await AuthService.instance.signOutLocal();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(t('deleteAccountDone')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => const WelcomePage()),
+        (_) => false,
+      );
+    } catch (_) {
+      if (mounted) setState(() => _error = t('securityCheckFailed'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final dark = widget.dark;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    final card = dark ? const Color(0xFF17171C) : const Color(0xFFF7F7F9);
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0B0B0D) : Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: fg,
+        title: Text(
+          t('deleteAccount'),
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        children: [
+          _Rise(
+            index: 0,
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFE5484D),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.delete_forever_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          t('deleteAccount'),
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    t('deleteAccountWarning'),
+                    style: TextStyle(fontSize: 14, height: 1.45, color: sub),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          _Rise(
+            index: 1,
+            child: TextField(
+              controller: _password,
+              obscureText: true,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _delete(),
+              decoration: InputDecoration(
+                labelText: t('deleteAccountPassword'),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 14),
+            Text(
+              _error!,
+              style: const TextStyle(
+                color: Color(0xFFE5484D),
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 22),
+          _Rise(
+            index: 2,
+            child: FilledButton(
+              onPressed: _busy || _password.text.isEmpty ? null : _delete,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFE5484D),
+                minimumSize: const Size.fromHeight(54),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              child: Text(
+                t('deleteAccount'),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

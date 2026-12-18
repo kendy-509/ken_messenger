@@ -78,7 +78,26 @@ class OfflineCache {
     }
   }
 
-  /// Dekoneksyon: efase kach kont lan nèt sou telefòn lan.
+  /// Dekoneksyon: mesaj yo efase, men foto pwofil la ak foto
+  /// Akèy yo rete (sèlman non + foto, okenn mesaj) pou menm
+  /// kont lan wè foto yo enstantane lè l rekonekte, san lenteur.
+  /// Fichye a rete mare ak kont lan: lòt kont pa janm li l.
+  Future<void> stripToHomePhotos(
+    String ownerId,
+    List<Map<String, dynamic>> homeSkeleton,
+  ) async {
+    try {
+      final existing = await load(ownerId);
+      if (existing == null) return;
+      final kept = <String, dynamic>{'owner': ownerId};
+      final profile = existing['my_profile'];
+      if (profile is Map) kept['my_profile'] = profile;
+      if (homeSkeleton.isNotEmpty) kept['home_skeleton'] = homeSkeleton;
+      await save(ownerId, kept);
+    } catch (_) {}
+  }
+
+  /// Efase kach kont lan nèt sou telefòn lan (efase kont).
   Future<void> clear(String ownerId) async {
     try {
       final file = await _fileFor(ownerId);
