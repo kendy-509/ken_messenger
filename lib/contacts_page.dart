@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'admin_service.dart';
@@ -32,10 +35,42 @@ Color darkDivider(bool dark) => dark
     ? Colors.white.withValues(alpha: 0.07)
     : Colors.black.withValues(alpha: 0.06);
 
-/// Envite yon nimewo ki pa sou Ken Messenger dirèkteman sou WhatsApp.
+const _shareChannel = MethodChannel('ken_messenger/share');
+
+/// Envite yon nimewo ki pa sou Ken Messenger sou WhatsApp:
+/// imaj Ken Messenger la + mesaj kout la (non moun ki envite a,
+/// lyen an, bientôt Play Store). Si pataj imaj la pa pase,
+/// nou tonbe sou lyen wa.me a ak menm mesaj la.
 Future<void> inviteOnWhatsApp(BuildContext context, String phone) async {
   final t = AppSettings.instance.t;
-  final uri = whatsAppInviteUri(phone: phone, message: t('inviteText'));
+  var inviterName = '';
+  try {
+    final profile = await AuthService.instance
+        .myProfileStream()
+        .first
+        .timeout(const Duration(seconds: 3));
+    inviterName = (profile?['display_name'] as String?)?.trim() ?? '';
+  } catch (_) {
+    // Non an pa bloke envitasyon an.
+  }
+  final message = inviteMessage(t('inviteText'), inviterName);
+  var shared = false;
+  try {
+    final data =
+        await rootBundle.load('assets/images/invite_ken_messenger.jpg');
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/invite_ken_messenger.jpg');
+    await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
+    shared = await _shareChannel.invokeMethod<bool>('shareImage', {
+          'path': file.path,
+          'text': message,
+        }) ??
+        false;
+  } catch (_) {
+    shared = false;
+  }
+  if (shared) return;
+  final uri = whatsAppInviteUri(phone: phone, message: message);
   final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
   if (!ok && context.mounted) {
     ScaffoldMessenger.of(context)
@@ -1479,6 +1514,18 @@ class PersonProfilePage extends StatelessWidget {
         final subtitle = displayName == phone.trim()
             ? t('unsavedContact')
             : phone;
+        void openEdit() => safePush(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => NewContactPage(
+              dark: dark,
+              initialPhone: phone,
+              initialName: hasSaved ? displayName : null,
+              popOnSave: true,
+              editing: hasSaved,
+            ),
+          ),
+        );
         return Scaffold(
           backgroundColor: p.bg,
           appBar: AppBar(
@@ -1493,208 +1540,280 @@ class PersonProfilePage extends StatelessWidget {
               t('profile'),
               style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
             ),
+            actions: [
+              // Modifier anlè, jan Kendy mande a.
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: _BounceTap(
+                  child: Material(
+                    color: p.card,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      onPressed: openEdit,
+                      tooltip: hasSaved
+                          ? t('editContactAction')
+                          : t('saveContactAction'),
+                      icon: Icon(
+                        hasSaved
+                            ? Icons.edit_outlined
+                            : Icons.person_add_alt_1_outlined,
+                        color: p.fg,
+                        size: 20,
+                      ),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 40,
+                        height: 40,
+                      ),
+                      padding: EdgeInsets.zero,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          body: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-            child: Column(
-              children: [
-                GestureDetector(
-                  onTap: photoUrl == null
-                      ? null
-                      : () => safePush(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => FullPhotoPage(
-                              dark: dark,
-                              name: displayName,
-                              photoUrl: photoUrl!,
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            children: [
+              // Kat idantite: foto, non, nimewo — gwoupe, san espas initil.
+              _Rise(
+                index: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 22,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  child: Column(
+                    children: [
+                      GestureDetector(
+                        onTap: photoUrl == null
+                            ? null
+                            : () => safePush(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => FullPhotoPage(
+                                    dark: dark,
+                                    name: displayName,
+                                    photoUrl: photoUrl!,
+                                  ),
+                                ),
+                              ),
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
+                          ),
+                          child: PersonAvatar(
+                            name: displayName,
+                            radius: 46,
+                            photoUrl: photoUrl,
                           ),
                         ),
-                  child: PersonAvatar(
-                    name: displayName,
-                    radius: 72,
-                    photoUrl: photoUrl,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                LiveAdminNameRow(
-                  userId: calleeId,
-                  name: displayName,
-                  alignment: MainAxisAlignment.center,
-                  badgeSize: 24,
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    color: p.fg,
-                  ),
-                ),
-                ValueListenableBuilder<Set<String>>(
-                  valueListenable: AdminService.instance.adminIdsNotifier,
-                  builder: (context, adminIds, _) =>
-                      calleeId != null && adminIds.contains(calleeId)
-                      ? Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            t('founderAdmin'),
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: adminBlue,
+                      ),
+                      const SizedBox(height: 14),
+                      LiveAdminNameRow(
+                        userId: calleeId,
+                        name: displayName,
+                        alignment: MainAxisAlignment.center,
+                        badgeSize: 22,
+                        style: TextStyle(
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                      ValueListenableBuilder<Set<String>>(
+                        valueListenable: AdminService.instance.adminIdsNotifier,
+                        builder: (context, adminIds, _) =>
+                            calleeId != null && adminIds.contains(calleeId)
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Text(
+                                  t('founderAdmin'),
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: adminBlue,
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.bg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.phone_outlined,
+                              size: 15,
+                              color: p.sub,
                             ),
+                            const SizedBox(width: 6),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.sub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              // Aksyon yo gwoupe nan yon sèl kat.
+              _Rise(
+                index: 1,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _ProfileAction(
+                          dark: dark,
+                          icon: Icons.chat_bubble_rounded,
+                          label: t('message'),
+                          color: const Color(0xFF8B7CF0),
+                          onTap: () => openChat(
+                            context,
+                            dark: dark,
+                            name: displayName,
+                            phone: phone,
+                            photoUrl: photoUrl,
+                            otherId: calleeId,
                           ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-                const SizedBox(height: 6),
-                Text(subtitle, style: TextStyle(fontSize: 17, color: p.sub)),
-                const SizedBox(height: 18),
-                OutlinedButton.icon(
-                  onPressed: () => safePush(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => NewContactPage(
-                        dark: dark,
-                        initialPhone: phone,
-                        initialName: hasSaved ? displayName : null,
-                        popOnSave: true,
-                        editing: hasSaved,
+                        ),
                       ),
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: p.fg,
-                    side: BorderSide(
-                      color: dark
-                          ? Colors.white.withValues(alpha: 0.16)
-                          : Colors.black.withValues(alpha: 0.12),
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
-                  ),
-                  icon: Icon(
-                    hasSaved
-                        ? Icons.edit_outlined
-                        : Icons.person_add_alt_1_outlined,
-                    size: 18,
-                  ),
-                  label: Text(
-                    hasSaved ? t('editContactAction') : t('saveContactAction'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                      Expanded(
+                        child: _ProfileAction(
+                          dark: dark,
+                          icon: Icons.call_rounded,
+                          label: t('call'),
+                          color: const Color(0xFF22C55E),
+                          onTap: () => CallService.instance.startCall(
+                            context: context,
+                            callType: CallType.audio,
+                            phone: phone,
+                            calleeId: calleeId,
+                            displayName: displayName,
+                            photoUrl: photoUrl,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: _ProfileAction(
+                          dark: dark,
+                          icon: Icons.videocam_rounded,
+                          label: t('video'),
+                          color: const Color(0xFF2F7CF6),
+                          onTap: () => CallService.instance.startCall(
+                            context: context,
+                            callType: CallType.video,
+                            phone: phone,
+                            calleeId: calleeId,
+                            displayName: displayName,
+                            photoUrl: photoUrl,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                if (hasSaved) ...[
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final deleted = await confirmDeleteContact(
-                        context,
-                        dark: dark,
-                        name: displayName,
-                        phone: phone,
-                      );
-                      if (deleted && context.mounted) {
-                        safePop(context);
-                      }
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFE5484D),
-                      side: const BorderSide(color: Color(0xFFE5484D)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
+              ),
+              ...[
+                const SizedBox(height: 14),
+                // Opsyon yo klase nan yon lis pwòp, pa gwo bouton.
+                _Rise(
+                  index: 2,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(28),
                     ),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: Text(
-                      t('deleteContact'),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    child: Column(
+                      children: [
+                        _OptionRow(
+                          dark: dark,
+                          icon: hasSaved
+                              ? Icons.edit_outlined
+                              : Icons.person_add_alt_1_outlined,
+                          label: hasSaved
+                              ? t('editContactAction')
+                              : t('saveContactAction'),
+                          color: const Color(0xFF2F7CF6),
+                          onTap: openEdit,
+                        ),
+                        if (hasSaved)
+                          Divider(
+                            height: 1,
+                            indent: 68,
+                            color: darkDivider(dark),
+                          ),
+                        if (hasSaved)
+                          _OptionRow(
+                            dark: dark,
+                            icon: Icons.delete_outline_rounded,
+                            label: t('deleteContact'),
+                            color: const Color(0xFFE5484D),
+                            onTap: () async {
+                              final deleted = await confirmDeleteContact(
+                                context,
+                                dark: dark,
+                                name: displayName,
+                                phone: phone,
+                              );
+                              if (deleted && context.mounted) {
+                                safePop(context);
+                              }
+                            },
+                          ),
+                        if (calleeId != null &&
+                            calleeId != AdminService.instance.myId)
+                          Divider(
+                            height: 1,
+                            indent: 68,
+                            color: darkDivider(dark),
+                          ),
+                        if (calleeId != null &&
+                            calleeId != AdminService.instance.myId)
+                          _OptionRow(
+                            dark: dark,
+                            icon: Icons.flag_outlined,
+                            label: t('report'),
+                            color: const Color(0xFFE5484D),
+                            onTap: () => _reportPerson(context, calleeId!),
+                          ),
+                      ],
                     ),
                   ),
-                ],
-                const SizedBox(height: 28),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _ProfileAction(
-                      dark: dark,
-                      icon: Icons.chat_bubble_rounded,
-                      label: t('message'),
-                      color: const Color(0xFF8B7CF0),
-                      onTap: () => openChat(
-                        context,
-                        dark: dark,
-                        name: displayName,
-                        phone: phone,
-                        photoUrl: photoUrl,
-                        otherId: calleeId,
-                      ),
-                    ),
-                    const SizedBox(width: 22),
-                    _ProfileAction(
-                      dark: dark,
-                      icon: Icons.call_rounded,
-                      label: t('call'),
-                      color: const Color(0xFF22C55E),
-                      onTap: () => CallService.instance.startCall(
-                        context: context,
-                        callType: CallType.audio,
-                        phone: phone,
-                        calleeId: calleeId,
-                        displayName: displayName,
-                        photoUrl: photoUrl,
-                      ),
-                    ),
-                    const SizedBox(width: 22),
-                    _ProfileAction(
-                      dark: dark,
-                      icon: Icons.videocam_rounded,
-                      label: t('video'),
-                      color: const Color(0xFF2F7CF6),
-                      onTap: () => CallService.instance.startCall(
-                        context: context,
-                        callType: CallType.video,
-                        phone: phone,
-                        calleeId: calleeId,
-                        displayName: displayName,
-                        photoUrl: photoUrl,
-                      ),
-                    ),
-                  ],
                 ),
-                if (calleeId != null &&
-                    calleeId != AdminService.instance.myId) ...[
-                  const SizedBox(height: 30),
-                  OutlinedButton.icon(
-                    onPressed: () => _reportPerson(context, calleeId!),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFE5484D),
-                      side: const BorderSide(color: Color(0xFFE5484D)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                    ),
-                    icon: const Icon(Icons.flag_outlined, size: 18),
-                    label: Text(
-                      t('report'),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         );
       },
@@ -1805,6 +1924,133 @@ class FullPhotoPage extends StatelessWidget {
   }
 }
 
+
+/// Antre Motion: kat yo monte dousman youn apre lòt.
+class _Rise extends StatelessWidget {
+  const _Rise({required this.index, required this.child});
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 420 + index * 110),
+      curve: Curves.easeOutCubic,
+      builder: (context, v, child) => Opacity(
+        opacity: v,
+        child: Transform.translate(
+          offset: Offset(0, 18 * (1 - v)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Ti rebondi lè w peze, menm jan ak tab bar la.
+class _BounceTap extends StatefulWidget {
+  const _BounceTap({required this.child});
+  final Widget child;
+
+  @override
+  State<_BounceTap> createState() => _BounceTapState();
+}
+
+class _BounceTapState extends State<_BounceTap>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+    lowerBound: 0.88,
+    upperBound: 1,
+    value: 1,
+  );
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => _c.animateTo(
+        0.88,
+        duration: const Duration(milliseconds: 90),
+        curve: Curves.easeOut,
+      ),
+      onPointerUp: (_) => _c.animateTo(1, curve: Curves.elasticOut),
+      onPointerCancel: (_) => _c.animateTo(1, curve: Curves.elasticOut),
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, child) =>
+            Transform.scale(scale: _c.value, child: child),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Yon liy opsyon pwòp nan lis la.
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({
+    required this.dark,
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final bool dark;
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(dark);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(28),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: color, size: 20),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: p.sub, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ProfileAction extends StatelessWidget {
   const _ProfileAction({
     required this.dark,
@@ -1826,17 +2072,19 @@ class _ProfileAction extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Material(
+        _BounceTap(
+          child: Material(
           color: color,
           shape: const CircleBorder(),
           child: IconButton(
             onPressed: onTap,
-            icon: Icon(icon, color: Colors.white, size: 26),
-            constraints: const BoxConstraints.tightFor(width: 62, height: 62),
+            icon: Icon(icon, color: Colors.white, size: 23),
+            constraints: const BoxConstraints.tightFor(width: 52, height: 52),
             padding: EdgeInsets.zero,
           ),
+          ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 7),
         Text(
           label,
           style: TextStyle(

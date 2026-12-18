@@ -75,6 +75,14 @@ String smartContactPhone(String countryCode, String rawInput) {
   return '$countryCode$local';
 }
 
+/// Mesaj envitasyon an: non moun ki envite a antre nan {name}.
+/// Si non an vid, se « Ken Messenger » ki parèt — mesaj la rete klè.
+String inviteMessage(String template, String inviterName) {
+  final name = inviterName.trim();
+  return template.replaceAll(
+      '{name}', name.isEmpty ? 'Ken Messenger' : name);
+}
+
 /// Lyen envitasyon WhatsApp dirèk sou nimewo a (wa.me), ak tèks envitasyon an.
 Uri whatsAppInviteUri({required String phone, required String message}) {
   final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');

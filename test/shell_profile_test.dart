@@ -10,13 +10,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // Tab bar: kay, + New Chat, pwofil
-    expect(find.text('+  Nouvelle discussion'), findsOneWidget);
+    expect(find.text('+  Démarrer'), findsOneWidget);
     expect(find.byIcon(Icons.home_rounded), findsOneWidget);
     expect(find.byIcon(Icons.person_outline), findsOneWidget);
     expect(find.text('Discussions'), findsOneWidget);
 
     // New Chat: kat sou fon flou + Cancel
-    await tester.tap(find.text('+  Nouvelle discussion'));
+    await tester.tap(find.text('+  Démarrer'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.contacts_outlined), findsOneWidget);
     expect(find.text('Contacts'), findsOneWidget);

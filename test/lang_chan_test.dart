@@ -29,7 +29,7 @@ void main() {
         }
       }
       AppSettings.instance.language.value = 'fr';
-      expect(AppSettings.instance.t('newChat'), 'Nouvelle discussion');
+      expect(AppSettings.instance.t('newChat'), 'Démarrer');
       expect(AppSettings.instance.t('cancel'), 'Annuler');
     });
 

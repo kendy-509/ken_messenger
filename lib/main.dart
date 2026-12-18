@@ -17,6 +17,12 @@ import 'push_service.dart';
 import 'status_service.dart';
 import 'welcome_page.dart';
 
+/// Locale sistèm lan pou MaterialApp la. Flutter pa sipòte kreyòl
+/// (ht) nan delegasyon sistèm yo, kidonk ht pase an fransè pou
+/// widget sistèm yo sèlman; tèks app la rete kreyòl atravè t().
+Locale systemLocaleFor(String language) =>
+    Locale(language == 'ht' ? 'fr' : language);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -131,10 +137,13 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
       valueListenable: AppSettings.instance.language,
       builder: (context, language, _) => MaterialApp(
       title: 'Ken Messenger',
-      locale: Locale(language),
+      // Flutter pa sipòte kreyòl (ht) nan delegasyon sistèm yo:
+      // si locale sistèm lan ta ht, MaterialLocalizations pa chaje
+      // epi ekran an vin gri. Kidonk ht pase an fransè pou widget
+      // sistèm yo sèlman; tout tèks app la rete kreyòl atravè t().
+      locale: systemLocaleFor(language),
       supportedLocales: const [
         Locale('fr'),
-        Locale('ht'),
         Locale('en'),
         Locale('es'),
       ],

@@ -467,6 +467,53 @@ class _SheetOption extends StatelessWidget {
   }
 }
 
+/// Ti animasyon rebondi lè yo peze: bouton an retresi yon ti kras
+/// epi li rebondi tounen nòmal (Akèy / Démarrer / Pwofil).
+class _BounceTap extends StatefulWidget {
+  const _BounceTap({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_BounceTap> createState() => _BounceTapState();
+}
+
+class _BounceTapState extends State<_BounceTap>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+    value: 1,
+  );
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _down(PointerDownEvent _) => _c.animateTo(0.88,
+      duration: const Duration(milliseconds: 90), curve: Curves.easeOut);
+
+  void _up(PointerEvent _) => _c.animateTo(1,
+      duration: const Duration(milliseconds: 320), curve: Curves.elasticOut);
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: _down,
+      onPointerUp: _up,
+      onPointerCancel: _up,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, child) =>
+            Transform.scale(scale: _c.value, child: child),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _TabBar extends StatelessWidget {
   const _TabBar({
     required this.dark,
@@ -506,40 +553,61 @@ class _TabBar extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                child: IconButton(
-                  onPressed: onHome,
-                  icon: Icon(
-                    tab == 0 ? Icons.home_rounded : Icons.home_outlined,
-                    size: 28,
-                    color: tab == 0 ? fg : inactive,
+                child: _BounceTap(
+                  child: IconButton(
+                    onPressed: onHome,
+                    icon: Icon(
+                      tab == 0 ? Icons.home_rounded : Icons.home_outlined,
+                      size: 28,
+                      color: tab == 0 ? fg : inactive,
+                    ),
                   ),
                 ),
               ),
-              SizedBox(
-                width: 168,
-                height: 52,
-                child: FilledButton(
-                  onPressed: onNewChat,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(27),
+              _BounceTap(
+                child: SizedBox(
+                  width: 168,
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: onNewChat,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(27),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    '+  ${AppSettings.instance.t('newChat')}',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          const TextSpan(
+                            text: '+  ',
+                            style: TextStyle(color: Color(0xFF2F7CF6)),
+                          ),
+                          TextSpan(
+                            text: AppSettings.instance.t('newChat'),
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
                 ),
               ),
               Expanded(
-                child: IconButton(
-                  onPressed: onProfile,
-                  icon: Icon(
-                    tab == 1 ? Icons.person_rounded : Icons.person_outline,
-                    size: 28,
-                    color: tab == 1 ? fg : inactive,
+                child: _BounceTap(
+                  child: IconButton(
+                    onPressed: onProfile,
+                    icon: Icon(
+                      tab == 1 ? Icons.person_rounded : Icons.person_outline,
+                      size: 28,
+                      color: tab == 1 ? fg : inactive,
+                    ),
                   ),
                 ),
               ),
