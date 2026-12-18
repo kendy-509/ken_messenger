@@ -84,7 +84,7 @@ void main() {
     // Ouvri New Contact depi ikòn anlè a : chan senp (Nom + Numéro + Enregistrer)
     await tester.tap(find.byIcon(Icons.person_add_alt_1_rounded).first);
     await tester.pumpAndSettle();
-    expect(find.text('New Contact'), findsOneWidget);
+    expect(find.text('Nouveau contact'), findsOneWidget);
     expect(find.text('Nom'), findsOneWidget);
     expect(find.text('Numéro de téléphone'), findsOneWidget);
     expect(find.text('+509'), findsOneWidget);

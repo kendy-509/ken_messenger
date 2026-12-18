@@ -389,7 +389,7 @@ class _RegisterPageState extends State<RegisterPage>
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              {T}('rememberAnswer'),
+                              AppSettings.instance.t('rememberAnswer'),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 height: 1.4,
@@ -457,7 +457,7 @@ class _RegisterPageState extends State<RegisterPage>
                                   safePop(context);
                                 },
                                 child: Text(
-                                  {T}('signIn'),
+                                  AppSettings.instance.t('signIn'),
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,

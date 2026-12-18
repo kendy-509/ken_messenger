@@ -528,7 +528,7 @@ class _TabBar extends StatelessWidget {
                     ),
                   ),
                   child: Text(
-                    '+  ${t('newChat')}',
+                    '+  ${AppSettings.instance.t('newChat')}',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),
