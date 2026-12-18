@@ -7,6 +7,7 @@ import 'cached_image.dart';
 import 'balon_page.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
+import 'kesyon_page.dart';
 import 'nav.dart';
 
 /// Jwèt nan diskisyon an: kategori Amis / Couple, Tic-Tac-Toe an
@@ -227,9 +228,27 @@ class _GamePageState extends State<GamePage>
         ]
         else ...[
           _gameCard(
-            logo: const Icon(Icons.favorite_rounded,
-                color: Colors.white, size: 32),
-            title: t('gameCouple'),
+            logo: const KesyonLogo(),
+            title: 'Kesyon kè',
+            subtitle: t('kesyonSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'kesyon_ke')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const Icon(Icons.psychology_rounded,
+                color: Colors.white, size: 30),
+            title: 'Devin mwen',
+            subtitle: t('soon'),
+            enabled: false,
+            onTap: null,
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const Icon(Icons.local_fire_department_rounded,
+                color: Colors.white, size: 30),
+            title: 'Verite oswa Aksyon',
             subtitle: t('soon'),
             enabled: false,
             onTap: null,
@@ -352,7 +371,7 @@ class _GamePageState extends State<GamePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        if ((!s.isKat && !s.isBalon) || s.isInvited) ...[
+        if ((!s.isKat && !s.isBalon && !s.isKesyon) || s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
@@ -365,6 +384,17 @@ class _GamePageState extends State<GamePage>
             session: s,
             myId: _myId,
             otherId: widget.otherId,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isKesyon &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          KesyonTable(
+            key: ValueKey('kesyon-${s.id}'),
+            dark: widget.dark,
+            session: s,
             myName: widget.myName,
             otherName: widget.otherName,
             myPhotoUrl: widget.myPhotoUrl,

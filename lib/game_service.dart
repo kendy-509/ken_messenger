@@ -64,8 +64,9 @@ class GameSession {
   final String game; // 'tic_tac_toe' | 'kat' | 'balon'
   bool get isKat => game == 'kat';
   bool get isBalon => game == 'balon';
+  bool get isKesyon => game == 'kesyon_ke';
   String get gameName =>
-      isKat ? 'Kat' : (isBalon ? 'Flèch Pete Balon' : 'Tic-Tac-Toe');
+      isKat ? 'Kat' : (isBalon ? 'Flèch Pete Balon' : (isKesyon ? 'Kesyon kè' : 'Tic-Tac-Toe'));
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;
@@ -298,7 +299,7 @@ class _SessionFeed {
       ? 'null'
       : '${s.id}|${s.game}|${s.status}|${s.board}|${s.turnId}|${s.winnerId}|'
           '${s.winningLine}|${s.rematchRequestedBy}|${s.round}|'
-          '${s.scoreX}|${s.scoreO}|${s.draws}|${s.xPlayerId}';
+          '${s.scoreX}|${s.scoreO}|${s.draws}|${s.xPlayerId}|${s.updatedAt}';
 
   void emit(GameSession? session) {
     final sig = _sig(session);
