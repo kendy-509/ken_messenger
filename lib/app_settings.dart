@@ -36,6 +36,9 @@ class AppSettings {
       'search': 'Rechercher',
       'emptyTitle': 'Aucune discussion pour le moment',
       'emptyText': 'Appuyez sur + Démarrer pour commencer une conversation.',
+      'homeWelcomeTitle': 'Bienvenue sur Ken Messenger',
+      'homeWelcomeText':
+          'Vos discussions apparaîtront ici. Commencez votre première conversation dès maintenant.',
       'newChat': 'Démarrer',
       'newChatSub': 'Envoyer un message à votre contact',
       'contacts': 'Contacts',
@@ -196,7 +199,7 @@ class AppSettings {
       'deleteMessageConfirm': 'Supprimer ce message pour tout le monde ?',
       'clearChat': 'Effacer toute la discussion',
       'clearChatConfirm':
-          'Effacer tous les messages de cette discussion ? Ils disparaîtront pour vous, sur le serveur aussi.',
+          'Effacer tous les messages de cette discussion ? Ils disparaîtront pour vous.',
       'messageDeleted': 'Message supprimé',
       'sendPhoto': 'Envoyer une photo',
       'sendVideo': 'Envoyer une vidéo (15 s)',
@@ -496,6 +499,9 @@ class AppSettings {
       'search': 'Chèche',
       'emptyTitle': 'Pa gen diskisyon pou kounya',
       'emptyText': 'Peze + Kòmanse pou kòmanse yon konvèsasyon.',
+      'homeWelcomeTitle': 'Byenveni sou Ken Messenger',
+      'homeWelcomeText':
+          'Diskisyon ou yo ap parèt isit la. Kòmanse premye konvèsasyon ou kounya.',
       'newChat': 'Kòmanse',
       'newChatSub': 'Voye yon mesaj bay kontak ou',
       'contacts': 'Kontak',
@@ -656,7 +662,7 @@ class AppSettings {
       'deleteMessageConfirm': 'Efase mesaj sa a pou tout moun ?',
       'clearChat': 'Efase tout diskisyon an',
       'clearChatConfirm':
-          'Efase tout mesaj diskisyon sa a? Yo ap disparèt pou ou, sou sèvè a tou.',
+          'Efase tout mesaj diskisyon sa a? Yo ap disparèt pou ou.',
       'messageDeleted': 'Mesaj efase',
       'sendPhoto': 'Voye yon foto',
       'sendVideo': 'Voye yon videyo (15 s)',
@@ -952,6 +958,9 @@ class AppSettings {
       'search': 'Search',
       'emptyTitle': 'No chats yet',
       'emptyText': 'Tap + Start to start a conversation.',
+      'homeWelcomeTitle': 'Welcome to Ken Messenger',
+      'homeWelcomeText':
+          'Your chats will appear here. Start your first conversation now.',
       'newChat': 'Start',
       'newChatSub': 'Send a message to your contact',
       'contacts': 'Contacts',
@@ -1112,7 +1121,7 @@ class AppSettings {
       'deleteMessageConfirm': 'Delete this message for everyone?',
       'clearChat': 'Clear whole chat',
       'clearChatConfirm':
-          'Delete all messages in this chat? They will disappear for you, on the server too.',
+          'Delete all messages in this chat? They will disappear for you.',
       'messageDeleted': 'Message deleted',
       'sendPhoto': 'Send a photo',
       'sendVideo': 'Send a video (15 s)',
@@ -1410,6 +1419,9 @@ class AppSettings {
       'search': 'Buscar',
       'emptyTitle': 'Aún no hay chats',
       'emptyText': 'Toca + Empezar para iniciar una conversación.',
+      'homeWelcomeTitle': 'Bienvenido a Ken Messenger',
+      'homeWelcomeText':
+          'Tus chats aparecerán aquí. Empieza tu primera conversación ahora.',
       'newChat': 'Empezar',
       'newChatSub': 'Enviar un mensaje a tu contacto',
       'contacts': 'Contactos',
@@ -1570,7 +1582,7 @@ class AppSettings {
       'deleteMessageConfirm': '¿Eliminar este mensaje para todos?',
       'clearChat': 'Borrar toda la conversación',
       'clearChatConfirm':
-          '¿Borrar todos los mensajes de esta conversación? Desaparecerán para ti, también en el servidor.',
+          '¿Borrar todos los mensajes de esta conversación? Desaparecerán para ti.',
       'messageDeleted': 'Mensaje eliminado',
       'sendPhoto': 'Enviar una foto',
       'sendVideo': 'Enviar un video (15 s)',

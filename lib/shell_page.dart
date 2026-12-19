@@ -695,6 +695,132 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
+  // Akèy vid pwofesyonèl: kat byenvini modèn (gradient ble/vyolè,
+  // menm stil ak lòt kat yo) olye gwo espas vid ak tèks fèb sou
+  // fond la. Bouton an louvri menm paj NewChat ak + Démarrer la.
+  Widget _emptyHomeCard(
+    BuildContext context,
+    bool dark,
+    String Function(String) t,
+  ) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 18),
+        child: _HomeRise(
+          index: 2,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
+              ),
+              borderRadius: BorderRadius.circular(26),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF2F7CF6).withValues(alpha: 0.35),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: const Icon(
+                        Icons.forum_rounded,
+                        color: Colors.white,
+                        size: 30,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            t('homeWelcomeTitle'),
+                            style: const TextStyle(
+                              fontSize: 19,
+                              height: 1.15,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            t('homeWelcomeText'),
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.35,
+                              color: Colors.white.withValues(alpha: 0.88),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => safePush(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => NewChatPage(dark: dark),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.add_rounded,
+                            color: Color(0xFF2F7CF6),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            t('newChat'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF2F7CF6),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // Bouton rechèch la: SAN bul/kat. Menm jan ak Support la: ti
   // etikèt ble anlè (tèks blan, menm koulè ak Support), ikon foto
   // Kendy a anba l. Li chita sou menm liy ak Support la, separe
@@ -763,7 +889,6 @@ class _HomeTabState extends State<_HomeTab> {
     final dark = widget.dark;
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
-    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
     // Background Akèy la, epi kontak sove yo parèt la menm:
     // Akèy la se lis kontak/diskisyon an.
     return Stack(
@@ -874,46 +999,7 @@ class _HomeTabState extends State<_HomeTab> {
                               otherContacts.isEmpty &&
                               contactSnap.hasData &&
                               ChatService.instance.summariesSynced) {
-                            return Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 92,
-                                    height: 92,
-                                    decoration: BoxDecoration(
-                                      color: dark
-                                          ? const Color(0xFF1C1C20)
-                                          : Colors.white.withValues(
-                                              alpha: 0.75,
-                                            ),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(
-                                      Icons.chat_bubble_outline_rounded,
-                                      size: 40,
-                                      color: Color(0xFF8B7CF0),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 20),
-                                  Text(
-                                    t('emptyTitle'),
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w700,
-                                      color: fg,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    t('emptyText'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(fontSize: 14, color: sub),
-                                  ),
-                                  const SizedBox(height: 110),
-                                ],
-                              ),
-                            );
+                            return _emptyHomeCard(context, dark, t);
                           }
                           final archivedCount = archived.isEmpty ? 0 : 1;
                           return ListView.builder(

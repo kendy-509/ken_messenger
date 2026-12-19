@@ -20,6 +20,7 @@ import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'game_page.dart';
 import 'game_service.dart';
+import 'ken_log.dart';
 import 'nav.dart';
 import 'push_service.dart';
 import 'skeleton.dart';
@@ -827,7 +828,8 @@ class _ChatPageState extends State<ChatPage> {
     if (confirmed != true) return;
     try {
       await ChatService.instance.clearConversation(convId);
-    } catch (_) {
+    } catch (e) {
+      logError('clearChat', e);
       _showError();
     }
   }

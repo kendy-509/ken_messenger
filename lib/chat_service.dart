@@ -2737,12 +2737,18 @@ class ChatService {
       ids.addAll(rows.map((r) => r['id'].toString()));
       if (rows.length < pageSize) break;
     }
-    // Make yo efase pou mwen sou sèvè a, pakè pa pakè. Si yon pakè
-    // refize (0 liy), erè klè: anyen pa retire lokalman anvan.
+    // Make yo efase pou mwen sou sèvè a, pakè pa pakè.
+    // ignoreDuplicates obligatwa: diskisyon an ka deja gen mesaj
+    // ki te efase pou mwen anvan (liy yo deja nan
+    // message_deletions). San li, upsert la eseye UPDATE liy ki
+    // egziste yo, men tab la pa gen policy UPDATE (SELECT +
+    // INSERT sèlman) — sèvè a refize tout pakè a epi anyen pa
+    // efase. Avèk ignoreDuplicates, liy ki deja la yo rete jan
+    // yo ye (se sa nou vle a), nouvo yo antre.
     const chunkSize = 500;
     for (var i = 0; i < ids.length; i += chunkSize) {
       final chunk = ids.skip(i).take(chunkSize).toList();
-      final rows = await _client
+      await _client
           .from('message_deletions')
           .upsert(
             [
@@ -2754,10 +2760,18 @@ class ChatService {
                 },
             ],
             onConflict: 'message_id,user_id',
+            ignoreDuplicates: true,
           )
-          .select()
           .timeout(const Duration(seconds: 15));
-      if (rows.isEmpty) {
+      // Verifye sèvè a kenbe tout pakè a anvan retire lokalman:
+      // si yon liy manke, erè klè, mesaj yo rete.
+      final kept = await _client
+          .from('message_deletions')
+          .select('message_id')
+          .eq('user_id', uid)
+          .inFilter('message_id', chunk)
+          .timeout(const Duration(seconds: 15));
+      if (kept.length < chunk.length) {
         throw StateError(AppSettings.instance.t('deleteRefused'));
       }
     }

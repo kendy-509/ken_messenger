@@ -14,5 +14,15 @@ void main() {
     AppSettings.instance.language.value = 'fr';
     expect(AppSettings.instance.t('clearChat'),
         'Effacer toute la discussion');
+    // Kendy pa vle fraz sèvè a nan konfimasyon an, okenn lang.
+    for (final lang in ['fr', 'ht', 'en', 'es']) {
+      AppSettings.instance.language.value = lang;
+      final confirm = AppSettings.instance.t('clearChatConfirm');
+      expect(confirm, isNot(contains('serveur')));
+      expect(confirm, isNot(contains('sèvè')));
+      expect(confirm, isNot(contains('server')));
+      expect(confirm, isNot(contains('servidor')));
+    }
+    AppSettings.instance.language.value = 'fr';
   });
 }
