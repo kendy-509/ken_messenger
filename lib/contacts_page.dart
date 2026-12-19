@@ -429,6 +429,8 @@ class PersonTile extends StatelessWidget {
     this.photoUrl,
     this.calleeId,
     this.subtitle,
+    this.subtitleDeleted = false,
+    this.subtitleMasked = false,
     this.trailingTime,
     this.badgeCount = 0,
     this.onTileTap,
@@ -446,6 +448,15 @@ class PersonTile extends StatelessWidget {
 
   /// Dènye mesaj la (lis diskisyon Akèy la); si li vid, nimewo a parèt.
   final String? subtitle;
+
+  /// Aperçu mesaj siprime: ti ikon diskre + tèks italik dous,
+  /// menm style pwòp ak bul diskisyon an, an ti fòm.
+  final bool subtitleDeleted;
+
+  /// Aperçu kache jous premye senkronizasyon sèvè a nan sesyon an:
+  /// si lòt moun lan te efase pandan app la fèmen, ansyen kontni an
+  /// pa janm flache devan je moun lan. Menm wotè, okenn sote.
+  final bool subtitleMasked;
   final String? trailingTime;
   final int badgeCount;
   final VoidCallback? onTileTap;
@@ -539,18 +550,53 @@ class PersonTile extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    effectiveSubtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: badgeCount > 0
-                          ? FontWeight.w700
-                          : FontWeight.normal,
-                      color: badgeCount > 0 ? p.fg : p.sub,
+                  if (subtitleMasked)
+                    Container(
+                      width: 118,
+                      height: 12,
+                      margin: const EdgeInsets.only(top: 3, bottom: 2),
+                      decoration: BoxDecoration(
+                        color: p.sub.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    )
+                  else if (subtitleDeleted)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.block_rounded,
+                          size: 14,
+                          color: p.sub.withValues(alpha: 0.85),
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            effectiveSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontStyle: FontStyle.italic,
+                              color: p.sub,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    Text(
+                      effectiveSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: badgeCount > 0
+                            ? FontWeight.w700
+                            : FontWeight.normal,
+                        color: badgeCount > 0 ? p.fg : p.sub,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),

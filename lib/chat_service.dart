@@ -55,6 +55,7 @@ class ChatMessage {
     this.reactions = const [],
     this.pending = false,
     this.failed = false,
+    this.deletedForEveryone = false,
     this.localMediaPath,
     this.mediaExtension,
   });
@@ -95,6 +96,10 @@ class ChatMessage {
   /// janm efase an silans.
   final bool failed;
 
+  /// Tras mesaj siprime pou tout moun: kontni an efase nèt sou
+  /// sèvè a, sèlman eta a rete pou bul/aperçu « mesaj siprime » a.
+  final bool deletedForEveryone;
+
   /// Medya an atant: fichye a sou telefòn lan jous upload la pase.
   final String? localMediaPath;
   final String? mediaExtension;
@@ -126,8 +131,28 @@ class ChatMessage {
       reactions: value,
       pending: pending,
       failed: failed,
+      deletedForEveryone: deletedForEveryone,
       localMediaPath: localMediaPath,
       mediaExtension: mediaExtension,
+    );
+  }
+
+  /// Vèsyon tras la: okenn kontni, okenn medya, okenn reyaksyon.
+  ChatMessage tombstone() {
+    return ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: senderId,
+      kind: 'text',
+      body: '',
+      mediaUrl: null,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: null,
+      deliveredAt: deliveredAt,
+      readAt: readAt,
+      createdAt: createdAt,
+      deletedForEveryone: true,
     );
   }
 
@@ -153,6 +178,7 @@ class ChatMessage {
       reactions: reactions,
       pending: pending ?? this.pending,
       failed: failed ?? this.failed,
+      deletedForEveryone: deletedForEveryone,
       localMediaPath: localMediaPath,
       mediaExtension: mediaExtension,
     );
@@ -161,30 +187,37 @@ class ChatMessage {
   factory ChatMessage.fromRow(Map<String, dynamic> row) {
     DateTime? parse(Object? value) =>
         value == null ? null : DateTime.parse(value.toString()).toLocal();
+    final deletedEveryone = row['deleted_for_everyone_at'] != null ||
+        row['_deleted_everyone'] == true;
     return ChatMessage(
       id: row['id'].toString(),
       conversationId: row['conversation_id'].toString(),
       senderId: row['sender_id'].toString(),
-      kind: (row['kind']?.toString()) ?? 'text',
-      body: (row['body']?.toString()) ?? '',
-      mediaUrl: row['media_url']?.toString(),
+      kind: deletedEveryone ? 'text' : ((row['kind']?.toString()) ?? 'text'),
+      body: deletedEveryone ? '' : ((row['body']?.toString()) ?? ''),
+      mediaUrl: deletedEveryone ? null : row['media_url']?.toString(),
       mediaStartMs: (row['media_start_ms'] as num?)?.toInt() ?? 0,
       durationMs: (row['duration_ms'] as num?)?.toInt() ?? 0,
-      replyToId: row['reply_to']?.toString(),
-      statusId: row['status_id']?.toString(),
-      statusKind: row['status_kind']?.toString(),
-      statusText: row['status_text']?.toString(),
-      statusMediaUrl: row['status_media_url']?.toString(),
-      statusOwnerId: row['status_owner_id']?.toString(),
+      replyToId: deletedEveryone ? null : row['reply_to']?.toString(),
+      statusId: deletedEveryone ? null : row['status_id']?.toString(),
+      statusKind: deletedEveryone ? null : row['status_kind']?.toString(),
+      statusText: deletedEveryone ? null : row['status_text']?.toString(),
+      statusMediaUrl:
+          deletedEveryone ? null : row['status_media_url']?.toString(),
+      statusOwnerId:
+          deletedEveryone ? null : row['status_owner_id']?.toString(),
       deliveredAt: parse(row['delivered_at']),
       readAt: parse(row['read_at']),
       createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
       pending: row['_pending'] == true,
       failed: row['_failed'] == true,
+      deletedForEveryone: deletedEveryone,
       localMediaPath: row['_local_path']?.toString(),
       mediaExtension: row['_media_ext']?.toString(),
-      reactions: [
-        for (final r in (row['_reactions'] as List? ?? const []))
+      reactions: deletedEveryone
+          ? const []
+          : [
+              for (final r in (row['_reactions'] as List? ?? const []))
           if (r is List && r.length == 2)
             (userId: r[0].toString(), emoji: r[1].toString()),
       ],
@@ -196,17 +229,18 @@ class ChatMessage {
         'id': id,
         'conversation_id': conversationId,
         'sender_id': senderId,
-        'kind': kind,
-        'body': body,
-        'media_url': mediaUrl,
-        'media_start_ms': mediaStartMs,
-        'duration_ms': durationMs,
-        'reply_to': replyToId,
-        'status_id': statusId,
-        'status_kind': statusKind,
-        'status_text': statusText,
-        'status_media_url': statusMediaUrl,
-        'status_owner_id': statusOwnerId,
+        'kind': deletedForEveryone ? 'text' : kind,
+        'body': deletedForEveryone ? '' : body,
+        'media_url': deletedForEveryone ? null : mediaUrl,
+        'media_start_ms': deletedForEveryone ? 0 : mediaStartMs,
+        'duration_ms': deletedForEveryone ? 0 : durationMs,
+        'reply_to': deletedForEveryone ? null : replyToId,
+        'status_id': deletedForEveryone ? null : statusId,
+        'status_kind': deletedForEveryone ? null : statusKind,
+        'status_text': deletedForEveryone ? null : statusText,
+        'status_media_url': deletedForEveryone ? null : statusMediaUrl,
+        'status_owner_id': deletedForEveryone ? null : statusOwnerId,
+        if (deletedForEveryone) '_deleted_everyone': true,
         'delivered_at': deliveredAt?.toUtc().toIso8601String(),
         'read_at': readAt?.toUtc().toIso8601String(),
         'created_at': createdAt.toUtc().toIso8601String(),
@@ -214,9 +248,11 @@ class ChatMessage {
         if (failed) '_failed': true,
         if (localMediaPath != null) '_local_path': localMediaPath,
         if (mediaExtension != null) '_media_ext': mediaExtension,
-        '_reactions': [
-          for (final r in reactions) [r.userId, r.emoji],
-        ],
+        '_reactions': deletedForEveryone
+            ? const []
+            : [
+                for (final r in reactions) [r.userId, r.emoji],
+              ],
       };
 }
 
@@ -400,6 +436,49 @@ void sortSummaries(List<ConversationSummary> summaries) {
   });
 }
 
+/// Diferansyasyon lis la: de lis ki montre menm bagay la pa dwe
+/// janm ranplase youn lòt devan je moun lan (refresh vizib).
+bool summariesVisiblyEqual(
+  List<ConversationSummary> a,
+  List<ConversationSummary> b,
+) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i], y = b[i];
+    if (x.conversationId != y.conversationId ||
+        x.otherId != y.otherId ||
+        x.otherName != y.otherName ||
+        x.otherPhone != y.otherPhone ||
+        x.otherPhotoUrl != y.otherPhotoUrl ||
+        x.unreadCount != y.unreadCount ||
+        x.archived != y.archived ||
+        x.pinned != y.pinned ||
+        x.deleted != y.deleted ||
+        x.otherIsAdmin != y.otherIsAdmin ||
+        x.lastMessageAt != y.lastMessageAt) {
+      return false;
+    }
+    final m = x.lastMessage, n = y.lastMessage;
+    if ((m == null) != (n == null)) return false;
+    if (m != null && n != null) {
+      if (m.id != n.id ||
+          m.senderId != n.senderId ||
+          m.kind != n.kind ||
+          m.body != n.body ||
+          m.mediaUrl != n.mediaUrl ||
+          m.deletedForEveryone != n.deletedForEveryone ||
+          m.deliveredAt != n.deliveredAt ||
+          m.readAt != n.readAt ||
+          m.createdAt != n.createdAt ||
+          m.pending != n.pending ||
+          m.failed != n.failed) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /// Mizajou siblé lis Akèy la apati payload realtime la, san okenn
 /// requête: nouvo mesaj la monte diskisyon an anlè, non-li +1 si
 /// se lòt moun lan epi diskisyon an pa louvri. Retounen null si
@@ -421,7 +500,7 @@ List<ConversationSummary>? applyMessageToSummaries(
     var unread = current.unreadCount;
     if (message.senderId != myId &&
         last.readAt == null &&
-        message.readAt != null &&
+        (message.readAt != null || message.deletedForEveryone) &&
         unread > 0) {
       unread -= 1;
     }
@@ -436,7 +515,7 @@ List<ConversationSummary>? applyMessageToSummaries(
   next[index] = current.copyWith(
     lastMessage: message,
     unreadCount: current.unreadCount +
-        (countUnread && message.senderId != myId && message.readAt == null
+        (countUnread && message.senderId != myId && message.readAt == null && !message.deletedForEveryone
             ? 1
             : 0),
     deleted: false,
@@ -498,7 +577,12 @@ List<ConversationSummary> buildSummaries({
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     // RPC sèvè a konte non-li yo vre; san li, konte sou lis chaje a.
     final unread = unreadByConversation[id] ??
-        messages.where((m) => m.senderId != myId && m.readAt == null).length;
+        messages
+            .where((m) =>
+                m.senderId != myId &&
+                m.readAt == null &&
+                !m.deletedForEveryone)
+            .length;
     final settings = settingsByConversation[id];
     final deletedAtRaw = settings?['deleted_at']?.toString();
     final deletedAt =
@@ -567,6 +651,10 @@ class ChatService {
   /// Mesaj mwen efase pou mwen yo (sèvè + kach pèsistan): kach la
   /// filtre avè l anvan premye afichaj la, mesaj efase pa flache.
   final Set<String> _deletedForMeIds = {};
+
+  /// Mesaj siprime pou tout moun mwen deja konnen: kach la transfòme
+  /// yo an tras san kontni anvan premye afichaj la, okenn flash.
+  final Set<String> _deletedEveryoneIds = {};
   final Map<String, String> _markReadDoneFor = {};
   final Map<String, DateTime> _markReadFailedAt = {};
   final Set<String> _reactionInFlight = {};
@@ -614,10 +702,12 @@ class ChatService {
     _cachedBannerByConv.clear();
     _hasMoreOlderByConv.clear();
     _deletedForMeIds.clear();
+    _deletedEveryoneIds.clear();
     _markReadDoneFor.clear();
     _markReadFailedAt.clear();
     _pendingMediaBytes.clear();
     _reactionInFlight.clear();
+    _summariesSynced = false;
     _summariesShared?.reset();
     _summariesShared = null;
     _supportShared?.reset();
@@ -664,6 +754,11 @@ class ChatService {
         if (deletedIds is List) {
           _deletedForMeIds.addAll(deletedIds.map((e) => e.toString()));
         }
+        final deletedEveryoneIds = data['deleted_everyone_ids'];
+        if (deletedEveryoneIds is List) {
+          _deletedEveryoneIds
+              .addAll(deletedEveryoneIds.map((e) => e.toString()));
+        }
         final summaries = data['summaries'] ?? data['home_skeleton'];
         if (summaries is List && _cachedSummaries == null) {
           _cachedSummaries = [
@@ -674,9 +769,15 @@ class ChatService {
                     Map<String, dynamic>.from(s),
                   );
                   final last = summary.lastMessage;
-                  return last != null && _deletedForMeIds.contains(last.id)
-                      ? summary.withoutLastMessage()
-                      : summary;
+                  if (last != null && _deletedForMeIds.contains(last.id)) {
+                    return summary.withoutLastMessage();
+                  }
+                  if (last != null &&
+                      _deletedEveryoneIds.contains(last.id) &&
+                      !last.deletedForEveryone) {
+                    return summary.withLastMessage(last.tombstone());
+                  }
+                  return summary;
                 }(),
           ];
           for (final s in _cachedSummaries!) {
@@ -692,7 +793,15 @@ class ChatService {
             if (rows is! List) continue;
             _cachedMessagesByConv[convId] = [
               for (final r in rows)
-                if (r is Map) ChatMessage.fromRow(Map<String, dynamic>.from(r)),
+                if (r is Map)
+                  () {
+                    final m =
+                        ChatMessage.fromRow(Map<String, dynamic>.from(r));
+                    return _deletedEveryoneIds.contains(m.id) &&
+                            !m.deletedForEveryone
+                        ? m.tombstone()
+                        : m;
+                  }(),
             ]
               ..removeWhere((m) => _deletedForMeIds.contains(m.id))
               ..sort(compareChatMessages);
@@ -783,6 +892,7 @@ class ChatService {
           ],
       },
       'deleted_ids': _deletedForMeIds.toList(),
+      'deleted_everyone_ids': _deletedEveryoneIds.toList(),
       'pending': [for (final m in _pendingMessages) m.toRow()],
       'conv_by_other': Map<String, String>.from(_cachedConvIdByOther),
       'wallpapers': Map<String, String>.from(_cachedWallpaperByConv),
@@ -1439,8 +1549,20 @@ class ChatService {
     var refreshing = false;
     var refreshAgain = false;
     List<ConversationSummary>? current = isDirect ? _cachedSummaries : null;
+    List<ConversationSummary>? lastEmitted;
 
-    void emit(List<ConversationSummary> summaries, {bool persist = true}) {
+    void emit(List<ConversationSummary> summaries,
+        {bool persist = true, bool force = false}) {
+      // Diferansyasyon: repons sèvè a ki montre menm bagay ak kach
+      // la pa ranplase lis la devan je moun lan.
+      final visible = _withPendingSummaries(summaries);
+      if (!force &&
+          lastEmitted != null &&
+          summariesVisiblyEqual(lastEmitted!, visible)) {
+        current = summaries;
+        if (isDirect) _cachedSummaries = summaries;
+        return;
+      }
       current = summaries;
       if (!isDirect) {
         _supportConvIds
@@ -1454,7 +1576,10 @@ class ChatService {
         }
         if (persist) _persistSoon();
       }
-      if (!closed) controller.add(_withPendingSummaries(summaries));
+      if (!closed) {
+        lastEmitted = visible;
+        controller.add(visible);
+      }
     }
 
     Future<void> refresh() async {
@@ -1479,8 +1604,9 @@ class ChatService {
             for (final row in list) _summaryFromRpcRow(row, names),
           ];
           sortSummaries(summaries);
+          final firstSync = isDirect && !_summariesSynced;
           if (isDirect) _summariesSynced = true;
-          emit(summaries);
+          emit(summaries, force: firstSync);
           return;
         } catch (_) {
           // RPC a poko la (SQL poko kouri): ansyen chemen an anba a.
@@ -1509,8 +1635,9 @@ class ChatService {
         final conversations =
             initial[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
         if (conversations.isEmpty) {
+          final firstSync = isDirect && !_summariesSynced;
           if (isDirect) _summariesSynced = true;
-          emit(const []);
+          emit(const [], force: firstSync);
           return;
         }
         final deletionRows =
@@ -1562,8 +1689,9 @@ class ChatService {
           contactNamesByPhone: indexContactNamesByPhone(contactRows),
           adminIds: await AdminService.instance.loadAdminIds(),
         );
+        final firstSync = isDirect && !_summariesSynced;
         if (isDirect) _summariesSynced = true;
-        emit(summaries);
+        emit(summaries, force: firstSync);
       } catch (error) {
         if (!closed && current == null) {
           await _ensurePersistedLoaded(uid);
@@ -1597,6 +1725,10 @@ class ChatService {
 
     void applyMessage(ChatMessage message) {
       if (_deletedForMeIds.contains(message.id)) return;
+      if (message.deletedForEveryone &&
+          _deletedEveryoneIds.add(message.id)) {
+        _persistSoon();
+      }
       final list = current;
       if (list == null) {
         scheduleRefresh();
@@ -1628,7 +1760,12 @@ class ChatService {
       }
       final list = current;
       if (list != null && !closed) {
-        controller.add(_withPendingSummaries(list));
+        final visible = _withPendingSummaries(list);
+        if (lastEmitted == null ||
+            !summariesVisiblyEqual(lastEmitted!, visible)) {
+          lastEmitted = visible;
+          controller.add(visible);
+        }
       }
     }
 
@@ -1675,7 +1812,8 @@ class ChatService {
     controller = StreamController<List<ConversationSummary>>(
       onListen: () {
         if (current != null) {
-          controller.add(_withPendingSummaries(current!));
+          lastEmitted = _withPendingSummaries(current!);
+          controller.add(lastEmitted!);
         } else if (isDirect) {
           unawaited(_ensurePersistedLoaded(uid).then((_) {
             if (!closed && current == null && _cachedSummaries != null) {
@@ -1771,9 +1909,15 @@ class ChatService {
             if (row == null || list == null) return;
             if (row['user_id']?.toString() != uid) return;
             final msgId = row['message_id']?.toString();
-            if (msgId != null && list.any((s) => s.lastMessage?.id == msgId)) {
-              // Dènye mesaj la efase pou mwen: bezwen mesaj anvan an.
-              scheduleRefresh();
+            if (msgId != null) {
+              _deletedForMeIds.add(msgId);
+              // Mizajou lokal imedya aperçu a; refresh la se
+              // konfimasyon an silans sèlman.
+              _applyDeletionToCachedSummaries(msgId, forEveryone: false);
+              applyLocalChange();
+              if (list.any((s) => s.lastMessage?.id == msgId)) {
+                scheduleRefresh();
+              }
             }
           },
         );
@@ -1936,6 +2080,12 @@ class ChatService {
         }
         final parsed = ChatMessage.fromRow(row);
         if (deletedIds.contains(parsed.id)) return;
+        if (parsed.deletedForEveryone) {
+          if (_deletedEveryoneIds.add(parsed.id)) _persistSoon();
+          byId[parsed.id] = parsed;
+          emitCurrent();
+          return;
+        }
         final existing = byId[parsed.id];
         byId[parsed.id] = existing == null
             ? parsed
@@ -2007,6 +2157,7 @@ class ChatService {
         // bul yo parèt touswit, detay yo rantre apre an background.
         for (final row in rows.reversed) {
           final msg = ChatMessage.fromRow(row);
+          if (msg.deletedForEveryone) _deletedEveryoneIds.add(msg.id);
           fetchedIds.add(msg.id);
           if (oldestFetched == null || msg.createdAt.isBefore(oldestFetched)) {
             oldestFetched = msg.createdAt;
@@ -2603,6 +2754,7 @@ class ChatService {
   /// Bul la mete ajou optimisteman; RPC sèvè a toggle atomikman;
   /// gad kliyan an anpeche doub tap la. Sou erè, resinkronizasyon.
   Future<void> toggleReaction(ChatMessage message, String emoji) async {
+    if (message.deletedForEveryone) return;
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final key = '${message.id}|$emoji';
@@ -2665,12 +2817,83 @@ class ChatService {
     }
   }
 
-  void _removeMessageLocally(ChatMessage message) {
+  /// Mizajou aperçu lis la touswit lè yon mesaj efase, anvan
+  /// kach la sove: pou tout moun = tras la; pou mwen = mesaj
+  /// anvan an apati kach mesaj yo, oswa anyen si pa genyen.
+  void _applyDeletionToCachedSummaries(
+    String messageId, {
+    required bool forEveryone,
+    ChatMessage? tombstone,
+  }) {
+    final summaries = _cachedSummaries;
+    if (summaries == null) return;
+    final index =
+        summaries.indexWhere((s) => s.lastMessage?.id == messageId);
+    if (index < 0) return;
+    final summary = summaries[index];
+    final next = List<ConversationSummary>.from(summaries);
+    if (forEveryone) {
+      final last = summary.lastMessage!;
+      var unread = summary.unreadCount;
+      if (last.senderId != myId && last.readAt == null && unread > 0) {
+        unread -= 1;
+      }
+      next[index] = summary.copyWith(
+        lastMessage: tombstone ?? last.tombstone(),
+        unreadCount: unread,
+      );
+    } else {
+      final cached = _cachedMessagesByConv[summary.conversationId] ??
+          const <ChatMessage>[];
+      final previous = cached
+          .where((m) =>
+              m.id != messageId && !_deletedForMeIds.contains(m.id))
+          .toList()
+        ..sort(compareChatMessages);
+      next[index] = previous.isEmpty
+          ? summary.withoutLastMessage()
+          : summary.withLastMessage(previous.last);
+    }
+    sortSummaries(next);
+    _cachedSummaries = next;
+  }
+
+  void _removeMessageLocally(
+    ChatMessage message, {
+    bool forEveryone = false,
+  }) {
+    if (forEveryone) {
+      _deletedEveryoneIds.add(message.id);
+      final tombstone = message.tombstone();
+      final cached = _cachedMessagesByConv[message.conversationId];
+      if (cached != null) {
+        _cachedMessagesByConv[message.conversationId] = [
+          for (final m in cached) m.id == message.id ? tombstone : m,
+        ];
+      }
+      _applyDeletionToCachedSummaries(
+        message.id,
+        forEveryone: true,
+        tombstone: tombstone,
+      );
+      final receivers = _localMessageReceivers[message.conversationId];
+      if (receivers != null) {
+        for (final cb
+            in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+          cb(tombstone.toRow());
+        }
+      }
+      _summariesOnLocalChange?.call();
+      _supportOnLocalChange?.call();
+      persistNow();
+      return;
+    }
     final cached = _cachedMessagesByConv[message.conversationId];
     if (cached != null) {
       _cachedMessagesByConv[message.conversationId] =
           cached.where((m) => m.id != message.id).toList();
     }
+    _applyDeletionToCachedSummaries(message.id, forEveryone: false);
     final receivers = _localMessageReceivers[message.conversationId];
     if (receivers != null) {
       for (final cb
@@ -2678,14 +2901,12 @@ class ChatService {
         cb({'id': message.id, '_pending_removed': true});
       }
     }
-    _persistSoon();
-    // Si se te dènye mesaj lis la, refresh la jwenn mesaj anvan an;
-    // sinon lis la pa bezwen bouje ditou.
-    final summaries = _cachedSummaries;
-    if (summaries != null &&
-        summaries.any((s) => s.lastMessage?.id == message.id)) {
-      _notifySummaryWatchers();
-    }
+    _summariesOnLocalChange?.call();
+    _supportOnLocalChange?.call();
+    persistNow();
+    // Refresh la se konfimasyon an silans sèlman kounya: aperçu a
+    // deja kòrèk lokalman, diferansyasyon an anpeche lis la sote.
+    _notifySummaryWatchers();
   }
 
   /// Efase pou mwen sèlman: lòt moun lan kontinye wè l.
@@ -2776,44 +2997,65 @@ class ChatService {
       }
     }
     _deletedForMeIds.addAll(ids);
-    // Retire sa ki nan kach la touswit, epi resync pou rès la.
+    // Retire sa ki nan kach la touswit: diskisyon an vid, aperçu a
+    // vid tou, anvan kach la sove. Lòt moun lan pa afekte.
     final cached = _cachedMessagesByConv[conversationId];
     if (cached != null) {
-      for (final message in List<ChatMessage>.from(cached)) {
-        _removeMessageLocally(message);
+      final receivers = _localMessageReceivers[conversationId];
+      if (receivers != null) {
+        for (final message in List<ChatMessage>.from(cached)) {
+          for (final cb
+              in List<void Function(Map<String, dynamic>)>.from(receivers)) {
+            cb({'id': message.id, '_pending_removed': true});
+          }
+        }
+      }
+      _cachedMessagesByConv[conversationId] = const [];
+    }
+    final summaries = _cachedSummaries;
+    if (summaries != null) {
+      final index =
+          summaries.indexWhere((s) => s.conversationId == conversationId);
+      if (index >= 0) {
+        final next = List<ConversationSummary>.from(summaries);
+        next[index] =
+            summaries[index].withoutLastMessage().copyWith(unreadCount: 0);
+        _cachedSummaries = next;
       }
     }
+    _summariesOnLocalChange?.call();
+    _supportOnLocalChange?.call();
+    persistNow();
     _chatResyncCallbacks[conversationId]?.call();
     _notifySummaryWatchers();
-    _persistSoon();
   }
 
-  /// Efase pou tout moun: liy la ale nèt sou sèvè a, fichye medya a tou.
-  /// Sèlman moun ki voye l la ka fè sa (RLS la veye sa tou).
+  /// Efase pou tout moun: sèvè a efase kontni an nèt epi li kite
+  /// sèlman tras la (eta « mesaj siprime » a), fichye medya a efase
+  /// tou. Sèlman moun ki voye l la ka fè sa (RPC a veye sa).
   Future<void> deleteForEveryone(ChatMessage message) async {
     if (message.pending) {
       await discardPending(message.id);
       return;
     }
-    // Verifye liy la efase vre anvan retire kach/medya a: si RLS
-    // la refize an silans (0 liy), erè a parèt, mesaj la rete.
-    final rows = await _client
-        .from('messages')
-        .delete()
-        .eq('id', message.id)
-        .select()
-        .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) {
-      throw StateError(AppSettings.instance.t('deleteRefused'));
-    }
-    _removeMessageLocally(message);
-    final url = message.mediaUrl;
+    if (message.deletedForEveryone) return;
+    final result = await _client.rpc(
+      'delete_message_for_everyone',
+      params: {'p_message_id': message.id},
+    ).timeout(const Duration(seconds: 15));
+    // RPC a retounen URL medya a ki te la a (oswa null) pou fichye
+    // a efase sou sèvè a tou, san depo ki konsome plan gratis la.
+    final mediaUrl = result?.toString();
+    _removeMessageLocally(message, forEveryone: true);
+    final url = (mediaUrl != null && mediaUrl.isNotEmpty && mediaUrl != 'null')
+        ? mediaUrl
+        : message.mediaUrl;
     if (url != null && url.contains('/chat-media/')) {
       try {
         final path = url.split('/chat-media/').last.split('?').first;
         await _client.storage.from('chat-media').remove([path]);
-      } catch (_) {
-        // Fichye a pa bloke efasman an.
+      } catch (e) {
+        logError('deleteForEveryoneMedia', e);
       }
     }
   }

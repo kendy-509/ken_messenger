@@ -200,7 +200,7 @@ class AppSettings {
       'clearChat': 'Effacer toute la discussion',
       'clearChatConfirm':
           'Effacer tous les messages de cette discussion ? Ils disparaîtront pour vous.',
-      'messageDeleted': 'Message supprimé',
+      'messageDeleted': 'Ce message a été supprimé',
       'sendPhoto': 'Envoyer une photo',
       'sendVideo': 'Envoyer une vidéo (15 s)',
       'trimVideoChat': 'Choisissez les 15 secondes à envoyer',
@@ -686,7 +686,7 @@ class AppSettings {
       'clearChat': 'Efase tout diskisyon an',
       'clearChatConfirm':
           'Efase tout mesaj diskisyon sa a? Yo ap disparèt pou ou.',
-      'messageDeleted': 'Mesaj efase',
+      'messageDeleted': 'Mesaj sa a efase',
       'sendPhoto': 'Voye yon foto',
       'sendVideo': 'Voye yon videyo (15 s)',
       'trimVideoChat': 'Chwazi 15 segond pou voye a',
@@ -1168,7 +1168,7 @@ class AppSettings {
       'clearChat': 'Clear whole chat',
       'clearChatConfirm':
           'Delete all messages in this chat? They will disappear for you.',
-      'messageDeleted': 'Message deleted',
+      'messageDeleted': 'This message was deleted',
       'sendPhoto': 'Send a photo',
       'sendVideo': 'Send a video (15 s)',
       'trimVideoChat': 'Choose the 15 seconds to send',
@@ -1652,7 +1652,7 @@ class AppSettings {
       'clearChat': 'Borrar toda la conversación',
       'clearChatConfirm':
           '¿Borrar todos los mensajes de esta conversación? Desaparecerán para ti.',
-      'messageDeleted': 'Mensaje eliminado',
+      'messageDeleted': 'Este mensaje fue eliminado',
       'sendPhoto': 'Enviar una foto',
       'sendVideo': 'Enviar un video (15 s)',
       'trimVideoChat': 'Elige los 15 segundos para enviar',

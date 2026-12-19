@@ -635,8 +635,14 @@ class _HomeRise extends StatelessWidget {
   final int index;
   final Widget child;
 
+  /// Animasyon tit yo jwe yon sèl fwa pa sesyon: retou sou Akèy la
+  /// pa janm rejwe yo (santiman refresh la disparèt).
+  static final Set<int> _played = {};
+
   @override
   Widget build(BuildContext context) {
+    if (_played.contains(index)) return child;
+    _played.add(index);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: Duration(milliseconds: 380 + index * 90),
@@ -942,11 +948,17 @@ class _HomeTabState extends State<_HomeTab> {
                   stream: AdminService.instance.announcementBannerStream(),
                   builder: (context, snap) {
                     final hasBanner = snap.data?.latest != null;
-                    if (hasBanner) {
+                    // Espas rezève pandan banyè a poko konnen: tit
+                    // Discussions la pa janm pouse desann devan je w.
+                    final waitingBanner = !snap.hasData;
+                    if (hasBanner || waitingBanner) {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          AnnouncementBanner(dark: dark),
+                          if (waitingBanner)
+                            const SizedBox(height: 94)
+                          else
+                            AnnouncementBanner(dark: dark),
                           const SizedBox(height: 6),
                           _HomeRise(
                             index: 1,
@@ -1126,6 +1138,9 @@ class _HomeTabState extends State<_HomeTab> {
       photoUrl: summary.otherPhotoUrl,
       calleeId: summary.otherId,
       subtitle: chatPreview(summary),
+      subtitleDeleted: summary.lastMessage?.deletedForEveryone ?? false,
+      subtitleMasked: summary.lastMessage != null &&
+          !ChatService.instance.summariesSynced,
       trailingTime: summary.lastMessage == null
           ? null
           : formatChatTime(summary.lastMessage!.createdAt),
@@ -1155,6 +1170,7 @@ String chatPreview(ConversationSummary summary) {
   final t = AppSettings.instance.t;
   final m = summary.lastMessage;
   if (m == null) return summary.otherPhone;
+  if (m.deletedForEveryone) return t('messageDeleted');
   final prefix = m.senderId == ChatService.instance.myId
       ? '${t('you')} : '
       : '';
@@ -1328,6 +1344,11 @@ class _ArchivedPageState extends State<_ArchivedPage> {
                           photoUrl: summary.otherPhotoUrl,
                           calleeId: summary.otherId,
                           subtitle: chatPreview(summary),
+                          subtitleDeleted:
+                              summary.lastMessage?.deletedForEveryone ??
+                                  false,
+                          subtitleMasked: summary.lastMessage != null &&
+                              !ChatService.instance.summariesSynced,
                           trailingTime: summary.lastMessage == null
                               ? null
                               : formatChatTime(summary.lastMessage!.createdAt),

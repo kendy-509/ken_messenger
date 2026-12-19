@@ -584,16 +584,17 @@ class _ChatPageState extends State<ChatPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _SheetOption(
-                      dark: widget.dark,
-                      icon: Icons.reply_rounded,
-                      color: _blue,
-                      title: t('reply'),
-                      onTap: () {
-                        if (!safePop(sheetContext)) return;
-                        setState(() => _replyTo = message);
-                      },
-                    ),
+                    if (!message.deletedForEveryone)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.reply_rounded,
+                        color: _blue,
+                        title: t('reply'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          setState(() => _replyTo = message);
+                        },
+                      ),
                     _SheetOption(
                       dark: widget.dark,
                       icon: Icons.delete_outline_rounded,
@@ -608,7 +609,8 @@ class _ChatPageState extends State<ChatPage> {
                         }
                       },
                     ),
-                    if (message.isMine(_myId))
+                    if (message.isMine(_myId) &&
+                        !message.deletedForEveryone)
                       _SheetOption(
                         dark: widget.dark,
                         icon: Icons.delete_forever_rounded,
@@ -658,6 +660,7 @@ class _ChatPageState extends State<ChatPage> {
     final t = AppSettings.instance.t;
     final m = byId[message.replyToId];
     if (m == null) return '';
+    if (m.deletedForEveryone) return '🚫 ${t('messageDeleted')}';
     return switch (m.kind) {
       'photo' => m.body.isEmpty ? '📷 ${t('photo')}' : m.body,
       'video' => m.body.isEmpty ? '🎥 ${t('video')}' : m.body,
@@ -668,6 +671,7 @@ class _ChatPageState extends State<ChatPage> {
 
   String _composerReplyPreview(ChatMessage message) {
     final t = AppSettings.instance.t;
+    if (message.deletedForEveryone) return '🚫 ${t('messageDeleted')}';
     return switch (message.kind) {
       'photo' => message.body.isEmpty ? '📷 ${t('photo')}' : message.body,
       'video' => message.body.isEmpty ? '🎥 ${t('video')}' : message.body,
@@ -2248,8 +2252,13 @@ class ChatBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = _Palette(dark);
-    final bubbleColor = mine ? const Color(0xFF111114) : p.otherBubble;
-    final textColor = mine ? Colors.white : p.otherText;
+    final deleted = message.deletedForEveryone;
+    final bubbleColor = deleted
+        ? (dark ? const Color(0xFF232329) : const Color(0xFFF1F1F5))
+        : (mine ? const Color(0xFF111114) : p.otherBubble);
+    final textColor = deleted
+        ? (dark ? const Color(0xFFB9B9C2) : const Color(0xFF6E6E78))
+        : (mine ? Colors.white : p.otherText);
     final metaColor = mine ? Colors.white.withValues(alpha: 0.65) : p.sub;
     final maxWidth = MediaQuery.of(context).size.width * 0.76;
     return Padding(
@@ -2429,6 +2438,55 @@ class ChatBubble extends StatelessWidget {
   }
 
   Widget _bubbleContent(BuildContext context, Color textColor) {
+    if (message.deletedForEveryone) {
+      final t = AppSettings.instance.t;
+      // Style pwòp Ken Messenger: ti sèk diskre ak ikon entèdi,
+      // tèks italik dous, animasyon Motion kout lè l parèt.
+      return TweenAnimationBuilder<double>(
+        key: ValueKey('deleted-${message.id}'),
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        builder: (context, value, child) => Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 5 * (1 - value)),
+            child: child,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: textColor.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.block_rounded,
+                size: 15,
+                color: textColor.withValues(alpha: 0.9),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Flexible(
+              child: Text(
+                t('messageDeleted'),
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.25,
+                  fontStyle: FontStyle.italic,
+                  fontWeight: FontWeight.w500,
+                  color: textColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     switch (message.kind) {
       case 'photo':
         return Column(
