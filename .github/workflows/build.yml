@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
     - uses: actions/checkout@v4
     - name: Set up Java
@@ -51,3 +53,11 @@ jobs:
       with:
         name: Ken Messenger AAB
         path: build/app/outputs/bundle/release/app-release.aab
+    - name: Publish APK to Releases
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+        cp build/app/outputs/flutter-apk/app-release.apk KenMessenger.apk
+        gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --title "Ken Messenger $VERSION" --notes "Ken Messenger $VERSION"
+        gh release upload "v$VERSION" KenMessenger.apk --clobber
