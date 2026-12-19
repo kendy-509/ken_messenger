@@ -54,7 +54,7 @@ void main() {
     // Antèt la kole anlè: Statut pa desann lwen, Discussions swiv
     // touswit apre ranje statut a (pa gen gwo espas vid).
     expect(statutY, lessThan(75));
-    expect(discussionsY, lessThan(200));
+    expect(discussionsY, lessThan(192));
     expect(discussionsY, greaterThan(statutY));
     // Rechèch la vizib kòm opsyon: mo « Rechercher » sou menm liy
     // ak Support la, anlè nèt, pa bò Discussions ankò.

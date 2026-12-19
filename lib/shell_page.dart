@@ -806,9 +806,9 @@ class _HomeTabState extends State<_HomeTab> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 2),
                 _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
-                const SizedBox(height: 6),
+                const SizedBox(height: 2),
                 StatusRow(dark: dark),
                 // Anons ofisyèl la ant Statut ak Discussions. Tit
                 // Discussions la monte pi pre Vous la, san espas
@@ -822,24 +822,23 @@ class _HomeTabState extends State<_HomeTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           AnnouncementBanner(dark: dark),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           _HomeRise(
                             index: 1,
                             child: _sectionTitle(t('chats'), fg),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 4),
                         ],
                       );
                     }
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SizedBox(height: 2),
                         _HomeRise(
                           index: 1,
                           child: _sectionTitle(t('chats'), fg),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                       ],
                     );
                   },
