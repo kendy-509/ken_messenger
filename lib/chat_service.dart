@@ -2714,6 +2714,66 @@ class ChatService {
     _removeMessageLocally(message);
   }
 
+  /// Efase tout diskisyon an yon sèl kou, sou sèvè a tou: tout
+  /// mesaj ki la yo make efase pou mwen nan message_deletions
+  /// (lòt moun lan kontinye wè pa l, tankou WhatsApp). Nouvo mesaj
+  /// ki vini apre yo parèt nòmal.
+  Future<void> clearConversation(String conversationId) async {
+    final uid = myId;
+    if (uid == null) {
+      throw AuthException(AppSettings.instance.t('notSignedIn'));
+    }
+    // Tout id mesaj diskisyon an sou sèvè a, paj pa paj.
+    final ids = <String>[];
+    const pageSize = 1000;
+    for (var from = 0;; from += pageSize) {
+      final rows = await _client
+          .from('messages')
+          .select('id')
+          .eq('conversation_id', conversationId)
+          .order('created_at', ascending: true)
+          .range(from, from + pageSize - 1)
+          .timeout(const Duration(seconds: 15));
+      ids.addAll(rows.map((r) => r['id'].toString()));
+      if (rows.length < pageSize) break;
+    }
+    // Make yo efase pou mwen sou sèvè a, pakè pa pakè. Si yon pakè
+    // refize (0 liy), erè klè: anyen pa retire lokalman anvan.
+    const chunkSize = 500;
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final chunk = ids.skip(i).take(chunkSize).toList();
+      final rows = await _client
+          .from('message_deletions')
+          .upsert(
+            [
+              for (final id in chunk)
+                {
+                  'message_id': id,
+                  'conversation_id': conversationId,
+                  'user_id': uid,
+                },
+            ],
+            onConflict: 'message_id,user_id',
+          )
+          .select()
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        throw StateError(AppSettings.instance.t('deleteRefused'));
+      }
+    }
+    _deletedForMeIds.addAll(ids);
+    // Retire sa ki nan kach la touswit, epi resync pou rès la.
+    final cached = _cachedMessagesByConv[conversationId];
+    if (cached != null) {
+      for (final message in List<ChatMessage>.from(cached)) {
+        _removeMessageLocally(message);
+      }
+    }
+    _chatResyncCallbacks[conversationId]?.call();
+    _notifySummaryWatchers();
+    _persistSoon();
+  }
+
   /// Efase pou tout moun: liy la ale nèt sou sèvè a, fichye medya a tou.
   /// Sèlman moun ki voye l la ka fè sa (RLS la veye sa tou).
   Future<void> deleteForEveryone(ChatMessage message) async {

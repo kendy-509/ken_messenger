@@ -747,6 +747,17 @@ class _ChatPageState extends State<ChatPage> {
                       }
                     },
                   ),
+                if (_conversationId != null)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.delete_sweep_rounded,
+                    color: const Color(0xFFEF4444),
+                    title: t('clearChat'),
+                    onTap: () {
+                      if (!safePop(sheetContext)) return;
+                      _confirmClearChat();
+                    },
+                  ),
               ],
             ),
           ),
@@ -787,6 +798,35 @@ class _ChatPageState extends State<ChatPage> {
     try {
       await ChatService.instance.block(widget.otherId);
       if (mounted) setState(() => _blockedByMe = true);
+    } catch (_) {
+      _showError();
+    }
+  }
+
+  Future<void> _confirmClearChat() async {
+    final convId = _conversationId;
+    if (convId == null) return;
+    final t = AppSettings.instance.t;
+    final confirmed = await safeShowDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(t('clearChat')),
+        content: Text(t('clearChatConfirm')),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(dialogContext, false),
+            child: Text(t('no')),
+          ),
+          TextButton(
+            onPressed: () => safePop(dialogContext, true),
+            child: Text(t('yes')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await ChatService.instance.clearConversation(convId);
     } catch (_) {
       _showError();
     }
@@ -3173,6 +3213,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
   bool _playing = false;
   bool _startedOnce = false;
   double _progress = 0;
+  double? _pendingSeek;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<void>? _completeSub;
 
@@ -3238,6 +3279,15 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
         );
         _startedOnce = true;
       }
+      final pendingSeek = _pendingSeek;
+      if (pendingSeek != null) {
+        _pendingSeek = null;
+        await _player.seek(
+          Duration(
+            milliseconds: (widget.message.durationMs * pendingSeek).round(),
+          ),
+        );
+      }
       if (mounted) setState(() => _playing = true);
     } catch (_) {
       _startedOnce = false;
@@ -3248,6 +3298,25 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
           SnackBar(content: Text(AppSettings.instance.t('error'))),
         );
       }
+    }
+  }
+
+  /// Glise dwèt sou ba yo: vwa a avanse kote moun lan vle tande a,
+  /// pandan l ap jwe, an pòz, oswa anvan l kòmanse (seek la aplike
+  /// lè l kòmanse jwe).
+  void _seekToFraction(double fraction) {
+    final total = widget.message.durationMs;
+    if (total <= 0) return;
+    final f = fraction.clamp(0.0, 1.0).toDouble();
+    if (mounted) setState(() => _progress = f);
+    if (_startedOnce) {
+      unawaited(
+        _player
+            .seek(Duration(milliseconds: (total * f).round()))
+            .catchError((_) {}),
+      );
+    } else {
+      _pendingSeek = f;
     }
   }
 
@@ -3290,11 +3359,26 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                _VoiceWaveform(
-                  playing: _playing,
-                  progress: _progress,
-                  activeColor: widget.mine ? Colors.white : _blue,
-                  idleColor: fg.withValues(alpha: 0.28),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    void seekAt(Offset local) {
+                      if (constraints.maxWidth <= 0) return;
+                      _seekToFraction(local.dx / constraints.maxWidth);
+                    }
+
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => seekAt(d.localPosition),
+                      onHorizontalDragStart: (d) => seekAt(d.localPosition),
+                      onHorizontalDragUpdate: (d) => seekAt(d.localPosition),
+                      child: _VoiceWaveform(
+                        playing: _playing,
+                        progress: _progress,
+                        activeColor: widget.mine ? Colors.white : _blue,
+                        idleColor: fg.withValues(alpha: 0.28),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 5),
                 Text(

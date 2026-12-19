@@ -194,6 +194,9 @@ class AppSettings {
       'deleteForMe': 'Supprimer pour moi',
       'deleteForEveryone': 'Supprimer pour tout le monde',
       'deleteMessageConfirm': 'Supprimer ce message pour tout le monde ?',
+      'clearChat': 'Effacer toute la discussion',
+      'clearChatConfirm':
+          'Effacer tous les messages de cette discussion ? Ils disparaîtront pour vous, sur le serveur aussi.',
       'messageDeleted': 'Message supprimé',
       'sendPhoto': 'Envoyer une photo',
       'sendVideo': 'Envoyer une vidéo (15 s)',
@@ -651,6 +654,9 @@ class AppSettings {
       'deleteForMe': 'Efase pou mwen',
       'deleteForEveryone': 'Efase pou tout moun',
       'deleteMessageConfirm': 'Efase mesaj sa a pou tout moun ?',
+      'clearChat': 'Efase tout diskisyon an',
+      'clearChatConfirm':
+          'Efase tout mesaj diskisyon sa a? Yo ap disparèt pou ou, sou sèvè a tou.',
       'messageDeleted': 'Mesaj efase',
       'sendPhoto': 'Voye yon foto',
       'sendVideo': 'Voye yon videyo (15 s)',
@@ -1104,6 +1110,9 @@ class AppSettings {
       'deleteForMe': 'Delete for me',
       'deleteForEveryone': 'Delete for everyone',
       'deleteMessageConfirm': 'Delete this message for everyone?',
+      'clearChat': 'Clear whole chat',
+      'clearChatConfirm':
+          'Delete all messages in this chat? They will disappear for you, on the server too.',
       'messageDeleted': 'Message deleted',
       'sendPhoto': 'Send a photo',
       'sendVideo': 'Send a video (15 s)',
@@ -1559,6 +1568,9 @@ class AppSettings {
       'deleteForMe': 'Eliminar para mí',
       'deleteForEveryone': 'Eliminar para todos',
       'deleteMessageConfirm': '¿Eliminar este mensaje para todos?',
+      'clearChat': 'Borrar toda la conversación',
+      'clearChatConfirm':
+          '¿Borrar todos los mensajes de esta conversación? Desaparecerán para ti, también en el servidor.',
       'messageDeleted': 'Mensaje eliminado',
       'sendPhoto': 'Enviar una foto',
       'sendVideo': 'Enviar un video (15 s)',
