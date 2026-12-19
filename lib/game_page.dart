@@ -8,6 +8,7 @@ import 'balon_page.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
 import 'kesyon_page.dart';
+import 'ludo_page.dart';
 import 'vrai_page.dart';
 import 'nav.dart';
 
@@ -210,6 +211,15 @@ class _GamePageState extends State<GamePage>
           ),
           const SizedBox(height: 10),
           _gameCard(
+            logo: const _KatLogo(),
+            title: t('gameKat'),
+            subtitle: t('katSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'kat')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
             logo: const BalonLogo(),
             title: t('gameBalon'),
             subtitle: t('balonSubtitle'),
@@ -219,12 +229,12 @@ class _GamePageState extends State<GamePage>
           ),
           const SizedBox(height: 10),
           _gameCard(
-            logo: const _KatLogo(),
-            title: t('gameKat'),
-            subtitle: t('katSubtitle'),
+            logo: const LudoLogo(),
+            title: t('gameLudo'),
+            subtitle: t('ludoSubtitle'),
             enabled: true,
             onTap: () => _run(() => GameService.instance
-                .invite(widget.conversationId, game: 'kat')),
+                .invite(widget.conversationId, game: 'ludo')),
           ),
         ]
         else ...[
@@ -238,12 +248,12 @@ class _GamePageState extends State<GamePage>
           ),
           const SizedBox(height: 10),
           _gameCard(
-            logo: const Icon(Icons.psychology_rounded,
-                color: Colors.white, size: 30),
-            title: t('gameDevin'),
-            subtitle: t('devinSubtitle'),
-            enabled: false,
-            onTap: null,
+            logo: const LudoLogo(),
+            title: t('gameLudo'),
+            subtitle: t('ludoSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'ludo')),
           ),
           const SizedBox(height: 10),
           _gameCard(
@@ -253,6 +263,33 @@ class _GamePageState extends State<GamePage>
             enabled: true,
             onTap: () => _run(() => GameService.instance
                 .invite(widget.conversationId, game: 'vrai_amour')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const _KatLogo(),
+            title: t('gameKat'),
+            subtitle: t('katSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'kat')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const _TicTacToeLogo(),
+            title: 'Tic-Tac-Toe',
+            subtitle: '${t('gamePlay')} · ${widget.otherName}',
+            enabled: true,
+            onTap: () =>
+                _run(() => GameService.instance.invite(widget.conversationId)),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const BalonLogo(),
+            title: t('gameBalon'),
+            subtitle: t('balonSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'balon')),
           ),
         ],
       ],
@@ -372,7 +409,7 @@ class _GamePageState extends State<GamePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai) || s.isInvited) ...[
+        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai && !s.isLudo) || s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
@@ -405,6 +442,17 @@ class _GamePageState extends State<GamePage>
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           VraiTable(
             key: ValueKey('vrai-${s.id}'),
+            dark: widget.dark,
+            session: s,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isLudo &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          LudoTable(
+            key: ValueKey('ludo-${s.id}'),
             dark: widget.dark,
             session: s,
             myName: widget.myName,
