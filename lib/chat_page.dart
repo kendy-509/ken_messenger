@@ -885,7 +885,13 @@ class _ChatPageState extends State<ChatPage> {
                             await picked.readAsBytes(),
                             picked.path.split('.').last.toLowerCase(),
                           );
-                          await _applyWallpaper(url);
+                          final applied = await _applyWallpaper(url);
+                          if (!applied) {
+                            // Anrejistreman an echwe: foto ki fenk
+                            // monte a òfelen, efase l sou sèvè a.
+                            await ChatService.instance
+                                .deleteOwnWallpaperFile(url);
+                          }
                         } catch (_) {
                           _showError();
                         }
@@ -919,17 +925,19 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Future<void> _applyWallpaper(String value) async {
+  Future<bool> _applyWallpaper(String value) async {
     final convId = _conversationId;
-    if (convId == null) return;
+    if (convId == null) return false;
     final previous = _wallpaper;
     setState(() => _wallpaper = value);
     try {
       await ChatService.instance.setWallpaper(convId, value);
+      return true;
     } catch (_) {
       // Sèvè a pa konfime: ansyen fond la retounen, pa manti.
       if (mounted) setState(() => _wallpaper = previous);
       _showError();
+      return false;
     }
   }
 

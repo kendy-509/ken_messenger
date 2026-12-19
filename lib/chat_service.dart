@@ -2772,10 +2772,52 @@ class ChatService {
     }
   }
 
+  /// Chemen fichye chat-media pa m nan yon URL fond, oswa null si
+  /// valè a se preset/defò oswa fichye yon lòt moun (pa janm efase l).
+  static String? ownChatMediaPath(String? value, String uid) {
+    if (value == null || !value.contains('/chat-media/')) return null;
+    final path = value.split('/chat-media/').last.split('?').first;
+    return path.startsWith('$uid/') ? path : null;
+  }
+
+  /// Efase yon fichye fond pa m sou sèvè a, san bloke anyen si l echwe.
+  Future<void> deleteOwnWallpaperFile(String? value) async {
+    final uid = myId;
+    if (uid == null) return;
+    final path = ownChatMediaPath(value, uid);
+    if (path == null) return;
+    try {
+      await _client.storage
+          .from('chat-media')
+          .remove([path])
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      logError('wallpaperDeleteOld', e);
+    }
+  }
+
   Future<void> setWallpaper(String conversationId, String value) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     _ensureCacheOwner(uid);
+    // Ansyen valè a sou sèvè a anvan chanjman an: si se te yon foto
+    // pa m, fichye a dwe efase apre nouvo a reyisi, sinon chak
+    // chanjman akimile yon fichye òfelen sou Supabase.
+    String? previous = _cachedWallpaperByConv[conversationId];
+    try {
+      final oldRows = await _client
+          .from('chat_settings')
+          .select('wallpaper')
+          .eq('user_id', uid)
+          .eq('conversation_id', conversationId)
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
+      if (oldRows.isNotEmpty) {
+        previous = oldRows.first['wallpaper']?.toString();
+      }
+    } catch (e) {
+      logError('wallpaperPrevious', e);
+    }
     final rows = await _client
         .from('chat_settings')
         .upsert({
@@ -2789,6 +2831,11 @@ class ChatService {
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('saveRefused'));
     _cachedWallpaperByConv[conversationId] = value;
     _persistSoon();
+    // Nouvo a konfime sou sèvè a (foto, preset oswa defò): ansyen
+    // fichye foto a pa sèvi ankò, efase l pou espas la pa monte.
+    if (previous != value) {
+      await deleteOwnWallpaperFile(previous);
+    }
   }
 
   Future<void> _setChatFlag(

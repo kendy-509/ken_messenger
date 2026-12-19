@@ -237,6 +237,29 @@ void main() {
     }
   });
 
+  test('Fond foto: sèlman fichye pa m ki ka efase', () {
+    const uid = 'user-1';
+    expect(
+      ChatService.ownChatMediaPath(
+        'https://x.supabase.co/storage/v1/object/public/chat-media/user-1/abc.jpg',
+        uid,
+      ),
+      'user-1/abc.jpg',
+    );
+    // Preset/defò: okenn fichye pou efase.
+    expect(ChatService.ownChatMediaPath('preset:blue', uid), isNull);
+    expect(ChatService.ownChatMediaPath('default', uid), isNull);
+    expect(ChatService.ownChatMediaPath(null, uid), isNull);
+    // Fichye yon lòt moun: pa janm efase l.
+    expect(
+      ChatService.ownChatMediaPath(
+        'https://x.supabase.co/storage/v1/object/public/chat-media/user-2/abc.jpg',
+        uid,
+      ),
+      isNull,
+    );
+  });
+
   testWidgets('Bul nwa pou mwen, bul blan pou lòt moun lan', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
