@@ -156,7 +156,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     builder: (context, _, __) => AdminService.instance.iAmAdmin
                         ? Column(
                             children: [
-                              _SectionTitle(t('adminPanel'), sub),
+                              _SectionTitle(t('adminPanel'), fg),
                               _Group(
                                 dark: dark,
                                 children: [
@@ -185,7 +185,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           )
                         : const SizedBox.shrink(),
                   ),
-                  _SectionTitle(t('account'), sub),
+                  _SectionTitle(t('account'), fg),
                   _Group(
                     dark: dark,
                     children: [
@@ -242,7 +242,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ],
                   ),
-                  _SectionTitle(t('preferences'), sub),
+                  _SectionTitle(t('preferences'), fg),
                   _Group(
                     dark: dark,
                     children: [
@@ -261,7 +261,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                     ],
                   ),
-                  _SectionTitle(t('support'), sub),
+                  _SectionTitle(t('support'), fg),
                   _Group(
                     dark: dark,
                     children: [
@@ -350,7 +350,7 @@ class _SectionTitle extends StatelessWidget {
         child: Text(
           text,
           style: TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w600, color: color),
+              fontSize: 14, fontWeight: FontWeight.w800, color: color),
         ),
       );
 }

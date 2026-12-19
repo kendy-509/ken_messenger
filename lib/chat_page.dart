@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -3251,8 +3252,11 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
   }
 
   String get _durationLabel {
-    final seconds = (widget.message.durationMs / 1000).round();
-    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final total = (widget.message.durationMs / 1000).round();
+    String fmt(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+    if (_progress <= 0) return fmt(total);
+    final elapsed = (widget.message.durationMs * _progress / 1000).floor();
+    return '${fmt(elapsed)} / ${fmt(total)}';
   }
 
   @override
@@ -3286,16 +3290,11 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: _progress,
-                    minHeight: 5,
-                    backgroundColor: fg.withValues(alpha: 0.22),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      widget.mine ? Colors.white : _blue,
-                    ),
-                  ),
+                _VoiceWaveform(
+                  playing: _playing,
+                  progress: _progress,
+                  activeColor: widget.mine ? Colors.white : _blue,
+                  idleColor: fg.withValues(alpha: 0.28),
                 ),
                 const SizedBox(height: 5),
                 Text(
@@ -3309,6 +3308,99 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Ti animasyon vokal diskisyon an: ba yo danse lè audio a ap jwe,
+/// ba ki deja pase yo pran koulè aktif la (pwogrè a), rès yo rete fèb.
+/// Lè l an pòz, ba yo kanpe trankil nan fòm vag la.
+class _VoiceWaveform extends StatefulWidget {
+  const _VoiceWaveform({
+    required this.playing,
+    required this.progress,
+    required this.activeColor,
+    required this.idleColor,
+  });
+
+  final bool playing;
+  final double progress;
+  final Color activeColor;
+  final Color idleColor;
+
+  @override
+  State<_VoiceWaveform> createState() => _VoiceWaveformState();
+}
+
+class _VoiceWaveformState extends State<_VoiceWaveform>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    if (widget.playing) _anim.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_VoiceWaveform old) {
+    super.didUpdateWidget(old);
+    if (widget.playing && !_anim.isAnimating) {
+      _anim.repeat();
+    } else if (!widget.playing && _anim.isAnimating) {
+      _anim.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const bars = 24;
+    return SizedBox(
+      height: 30,
+      child: AnimatedBuilder(
+        animation: _anim,
+        builder: (context, _) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              for (var i = 0; i < bars; i++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 1.1),
+                    child: Container(
+                      height: widget.playing
+                          ? 8 +
+                              20 *
+                                  (0.5 +
+                                      0.5 *
+                                          math.sin(
+                                            _anim.value * math.pi * 2 +
+                                                i * 0.65,
+                                          ))
+                          : 8 + 10 * (0.5 + 0.5 * math.sin(i * 0.65)),
+                      decoration: BoxDecoration(
+                        color: i / bars <= widget.progress
+                            ? widget.activeColor
+                            : widget.idleColor,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
