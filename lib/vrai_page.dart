@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
+import 'auth_service.dart';
 import 'cached_image.dart';
 import 'game_service.dart';
 import 'vrai_service.dart';
@@ -42,6 +43,9 @@ class _VraiTableState extends State<VraiTable>
   VraiState? _state;
   bool _busy = false;
   StreamSubscription<GameSession?>? _sessionSub;
+  StreamSubscription<Map<String, dynamic>?>? _profileSub;
+  String _profileName = '';
+  String? _profilePhotoUrl;
   String _lastSig = '';
   bool _refreshing = false;
   bool _refreshQueued = false;
@@ -50,9 +54,24 @@ class _VraiTableState extends State<VraiTable>
 
   String Function(String) get t => AppSettings.instance.t;
   Color get _fg => widget.dark ? Colors.white : const Color(0xFF111114);
-  String get _me => widget.myName.trim().isEmpty ? t('you') : widget.myName.trim();
-  String get _other =>
-      widget.otherName.trim().isEmpty ? t('you') : widget.otherName.trim();
+  // Non anrejistre yo sèlman, janm « Vous »: pa m nan soti nan
+  // pwofil mwen an (kach enstantane + sèvè), lòt la pase nan widget la.
+  String get _me {
+    final fromProfile = _profileName.trim();
+    if (fromProfile.isNotEmpty) return fromProfile;
+    final passed = widget.myName.trim();
+    return passed.isEmpty ? 'Ken Messenger' : passed;
+  }
+
+  String get _other {
+    final passed = widget.otherName.trim();
+    return passed.isEmpty ? 'Ken Messenger' : passed;
+  }
+
+  String? get _myPhoto =>
+      (_profilePhotoUrl != null && _profilePhotoUrl!.isNotEmpty)
+          ? _profilePhotoUrl
+          : widget.myPhotoUrl;
 
   @override
   void initState() {
@@ -62,6 +81,18 @@ class _VraiTableState extends State<VraiTable>
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
     _refresh();
+    // Non + foto anrejistre m yo dirèkteman nan pwofil la: kach la
+    // emèt enstantaneman, sèvè a konfime an background, san flash.
+    _profileSub = AuthService.instance.myProfileStream().listen((profile) {
+      if (!mounted || profile == null) return;
+      final name = (profile['display_name'] as String?)?.trim() ?? '';
+      final photo = profile['photo_url'] as String?;
+      if (name == _profileName && photo == _profilePhotoUrl) return;
+      setState(() {
+        _profileName = name;
+        _profilePhotoUrl = photo;
+      });
+    });
     // Chak aksyon patnè a manyen game_sessions: nou resevwa l an
     // tan reyèl epi nou relve vi a (1 ti RPC, san rafrechi).
     _sessionSub = GameService.instance
@@ -80,6 +111,7 @@ class _VraiTableState extends State<VraiTable>
   void dispose() {
     _heart.dispose();
     _sessionSub?.cancel();
+    _profileSub?.cancel();
     super.dispose();
   }
 
@@ -204,7 +236,7 @@ class _VraiTableState extends State<VraiTable>
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _photo(widget.myPhotoUrl, _me, myTurn),
+        _photo(_myPhoto, _me, myTurn),
         const SizedBox(width: 14),
         Padding(
           padding: const EdgeInsets.only(top: 18),
@@ -316,7 +348,7 @@ class _VraiTableState extends State<VraiTable>
                         ? '${st.iChoose ? _me : _other} ${t('vraiPassed')}'
                         : '${st.iChoose ? _me : _other} ${t('vraiChose')} ❤️')
                     : (st.iChoose
-                        ? t('vraiYourTurn')
+                        ? t('vraiYourTurn').replaceAll('{name}', _me)
                         : '$_other ${t('vraiChoosing')}'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
