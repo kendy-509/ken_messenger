@@ -581,17 +581,102 @@ class _CloseButton extends StatelessWidget {
 /// Chan lejand statut (foto + videyo): miltiliy, tèks la defile anndan
 /// chan an ak dwèt la, li pa janm maske ni defòme foto a. Stil pwòp
 /// tankou gwo app yo, pi bèl: bwat nwa awondi, bòdi ble lè w ap ekri.
-class StatusCaptionField extends StatelessWidget {
+class StatusCaptionField extends StatefulWidget {
   const StatusCaptionField(
       {super.key, required this.controller, required this.hint});
 
   final TextEditingController controller;
   final String hint;
 
+  static const emojis = [
+    '😀','😂','🥰','😍','😘','😎','🤔','😴',
+    '😢','😭','😡','🥳','😇','🤣','😊','🙏',
+    '❤️','💙','🔥','✨','🎉','👍','👏','💯',
+    '🌹','⭐','☀️','🌙','🎵','📸','💪','🙌',
+  ];
+
+  /// Mete emoji a nan chan an, kote kisè a ye a, san depase 140.
+  static void insertEmoji(TextEditingController controller, String emoji) {
+    final value = controller.value;
+    final selection = value.selection;
+    final start = selection.isValid ? selection.start : value.text.length;
+    final end = selection.isValid ? selection.end : value.text.length;
+    final next = value.text.replaceRange(start, end, emoji);
+    if (next.length > 140) return;
+    controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  @override
+  State<StatusCaptionField> createState() => _StatusCaptionFieldState();
+}
+
+class _StatusCaptionFieldState extends State<StatusCaptionField> {
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openEmojis() async {
+    _focus.unfocus();
+    await safeShowModalBottomSheet<void>(
+      context: context,
+      guardKey: 'status-emoji',
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF17171C),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 42,
+                height: 4.5,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: GridView.count(
+                crossAxisCount: 8,
+                shrinkWrap: true,
+                children: [
+                  for (final emoji in StatusCaptionField.emojis)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => StatusCaptionField.insertEmoji(
+                          widget.controller, emoji),
+                      child: Center(
+                        child: Text(emoji, style: const TextStyle(fontSize: 27)),
+                      ),
+                    ),
+                ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted) _focus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     return TextField(
-      controller: controller,
+      controller: widget.controller,
+      focusNode: _focus,
       maxLength: 140,
       minLines: 1,
       maxLines: 4,
@@ -601,10 +686,13 @@ class StatusCaptionField extends StatelessWidget {
       style: const TextStyle(color: Colors.white, fontSize: 15.5, height: 1.35),
       decoration: InputDecoration(
         counterText: '',
-        hintText: hint,
+        hintText: widget.hint,
         hintStyle: const TextStyle(color: Colors.white70),
-        prefixIcon: const Icon(Icons.emoji_emotions_outlined,
-            color: Colors.white70, size: 22),
+        prefixIcon: IconButton(
+          onPressed: _openEmojis,
+          icon: const Icon(Icons.emoji_emotions_outlined,
+              color: Colors.white70, size: 22),
+        ),
         filled: true,
         fillColor: Colors.black.withValues(alpha: 0.55),
         enabledBorder: OutlineInputBorder(
