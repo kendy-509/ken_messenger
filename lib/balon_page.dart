@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'app_settings.dart';
 import 'cached_image.dart';
 import 'balon_service.dart';
+import 'game_fx.dart';
 import 'game_service.dart';
 import 'skeleton.dart';
 
@@ -161,6 +162,7 @@ class _BalonTableState extends State<BalonTable>
     final localNow = DateTime.now();
     if (localNow.difference(_lastShot).inMilliseconds < 320) return;
     _lastShot = localNow;
+    GameFx.play(strength: 2);
     final from = Offset(size.width / 2, size.height - 54);
     // Direksyon an pwolonje jous flèch la soti nan sèn lan.
     final dir = target - from;

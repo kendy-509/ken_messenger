@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'cached_image.dart';
 import 'balon_page.dart';
+import 'game_fx.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
+import 'knife_page.dart';
 import 'kesyon_page.dart';
 import 'ludo_page.dart';
 import 'vrai_page.dart';
@@ -199,7 +201,9 @@ class _GamePageState extends State<GamePage>
             _categoryTab(1, Icons.favorite_rounded, t('gameCouple')),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
+        GameFxToggles(dark: widget.dark),
+        const SizedBox(height: 10),
         if (_category == 0) ...[
           _gameCard(
             logo: const _TicTacToeLogo(),
@@ -235,6 +239,15 @@ class _GamePageState extends State<GamePage>
             enabled: true,
             onTap: () => _run(() => GameService.instance
                 .invite(widget.conversationId, game: 'ludo')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const KnifeLogo(),
+            title: t('gameKnife'),
+            subtitle: t('knifeSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'knife_hit')),
           ),
         ]
         else ...[
@@ -290,6 +303,15 @@ class _GamePageState extends State<GamePage>
             enabled: true,
             onTap: () => _run(() => GameService.instance
                 .invite(widget.conversationId, game: 'balon')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const KnifeLogo(),
+            title: t('gameKnife'),
+            subtitle: t('knifeSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'knife_hit')),
           ),
         ],
       ],
@@ -409,7 +431,7 @@ class _GamePageState extends State<GamePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai && !s.isLudo) || s.isInvited) ...[
+        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai && !s.isLudo && !s.isKnife) || s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
@@ -453,6 +475,17 @@ class _GamePageState extends State<GamePage>
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           LudoTable(
             key: ValueKey('ludo-${s.id}'),
+            dark: widget.dark,
+            session: s,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isKnife &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          KnifeTable(
+            key: ValueKey('knife-${s.id}'),
             dark: widget.dark,
             session: s,
             myName: widget.myName,
@@ -763,8 +796,11 @@ class _GamePageState extends State<GamePage>
                       borderRadius: BorderRadius.circular(20),
                       child: InkWell(
                         onTap: myTurn && mark == '.' && !_busy
-                            ? () => _run(
-                                () => GameService.instance.move(s.id, i))
+                            ? () {
+                                GameFx.play(strength: 2);
+                                _run(() =>
+                                    GameService.instance.move(s.id, i));
+                              }
                             : null,
                         borderRadius: BorderRadius.circular(20),
                         child: Center(

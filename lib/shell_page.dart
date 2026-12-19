@@ -948,29 +948,29 @@ class _HomeTabState extends State<_HomeTab> {
                   stream: AdminService.instance.announcementBannerStream(),
                   builder: (context, snap) {
                     final hasBanner = snap.data?.latest != null;
-                    // Espas rezève pandan banyè a poko konnen: tit
-                    // Discussions la pa janm pouse desann devan je w.
-                    final waitingBanner = !snap.hasData;
-                    if (hasBanner || waitingBanner) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (waitingBanner)
-                            const SizedBox(height: 94)
-                          else
-                            AnnouncementBanner(dark: dark),
-                          const SizedBox(height: 6),
-                          _HomeRise(
-                            index: 1,
-                            child: _sectionTitle(t('chats'), fg),
-                          ),
-                          const SizedBox(height: 4),
-                        ],
-                      );
-                    }
+                    // Pa rezève espas avèg pandan banyè a poko konnen:
+                    // rezèv 94 px la te fè Discussions desann lè app la
+                    // fenk ouvè, apre l tonbe monte lè sèvè a reponn
+                    // san banyè. San banyè, tit la rete dwat touswit;
+                    // si banyè a rive, li antre dousman san sote.
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: hasBanner
+                              ? Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    AnnouncementBanner(dark: dark),
+                                    const SizedBox(height: 6),
+                                  ],
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                         _HomeRise(
                           index: 1,
                           child: _sectionTitle(t('chats'), fg),

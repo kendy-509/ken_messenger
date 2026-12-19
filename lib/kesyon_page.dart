@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'cached_image.dart';
+import 'game_fx.dart';
 import 'game_service.dart';
 import 'kesyon_service.dart';
 
@@ -123,6 +124,7 @@ class _KesyonTableState extends State<KesyonTable> {
 
   Future<void> _run(Future<KesyonState> Function() action) async {
     if (_busy) return;
+    GameFx.play();
     setState(() => _busy = true);
     try {
       final st = await action();

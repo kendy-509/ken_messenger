@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
+import 'game_fx.dart';
 import 'game_service.dart';
 import 'kat_service.dart';
 import 'skeleton.dart';
@@ -83,6 +84,7 @@ class _KatTableState extends State<KatTable>
   Future<void> _move(String action, List<String> hand) async {
     final card = _selectedCard;
     if (card == null || _busy || !_myTurn) return;
+    GameFx.play(strength: 2);
     setState(() => _busy = true);
     try {
       await KatService.instance.move(

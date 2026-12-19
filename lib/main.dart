@@ -16,6 +16,7 @@ import 'config.dart';
 import 'push_service.dart';
 import 'security_service.dart';
 import 'status_service.dart';
+import 'update_service.dart';
 import 'welcome_page.dart';
 
 /// Locale sistèm lan pou MaterialApp la. Flutter pa sipòte kreyòl
@@ -156,6 +157,8 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       navigatorKey: CallService.navigatorKey,
+      builder: (context, child) =>
+          UpdateGate(child: child ?? const SizedBox.shrink()),
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

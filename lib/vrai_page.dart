@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'cached_image.dart';
+import 'game_fx.dart';
 import 'game_service.dart';
 import 'vrai_service.dart';
 
@@ -144,6 +145,7 @@ class _VraiTableState extends State<VraiTable>
 
   Future<void> _run(Future<VraiState> Function() action) async {
     if (_busy) return;
+    GameFx.play();
     setState(() => _busy = true);
     try {
       final st = await action();

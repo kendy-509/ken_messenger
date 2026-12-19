@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'cached_image.dart';
+import 'game_fx.dart';
 import 'game_service.dart';
 import 'ludo_service.dart';
 
@@ -276,14 +277,10 @@ class _LudoTableState extends State<LudoTable>
   }
 
   void _tick({bool strong = false}) {
-    if (_sound) SystemSound.play(SystemSoundType.click);
-    if (_vibrate) {
-      if (strong) {
-        HapticFeedback.mediumImpact();
-      } else {
-        HapticFeedback.selectionClick();
-      }
-    }
+    // Dous epi kout, pa twò fò, paramèt pataje tout jwèt yo.
+    GameFx.sound.value = _sound;
+    GameFx.vibrate.value = _vibrate;
+    GameFx.play(strength: strong ? 2 : 1);
   }
 
   Future<void> _refresh() async {

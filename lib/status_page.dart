@@ -1851,24 +1851,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       final controller = prepared ??
           VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
       _video = controller;
-      try {
-        if (!controller.value.isInitialized) {
-          await controller
-              .initialize()
-              .timeout(const Duration(seconds: 10));
-          await controller
-              .seekTo(Duration(milliseconds: item.mediaStartMs));
-        }
-        if (!mounted || itemSeq != _itemSeq) {
-          await controller.dispose();
-          return;
-        }
-        await controller.play();
-      } catch (_) {
-        // Si videyo a pa chaje, ba a kontinye epi li pase apre 15 s.
-      }
-      if (!mounted || itemSeq != _itemSeq) return;
-      setState(() {});
+      // Chajman an fèt an background: ekran an montre poster a
+      // (premye imaj la depi l pare) ak yon ti endikatè diskrè,
+      // pa janm ekran nwa ak gwo sèk. Lè siyal la monte, videyo
+      // a li san pwoblèm (re-esè otomatik si chajman an echwe).
+      unawaited(_initVideo(controller, item, itemSeq));
     } else if (item.kind == 'voice' && item.mediaUrl != null) {
       final audio = AudioPlayer();
       _audio = audio;
@@ -1890,7 +1877,10 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         return;
       }
       final video = _video;
-      if (item.kind == 'video' && video != null && video.value.isInitialized) {
+      if (item.kind == 'video') {
+        // Pandan videyo a ap chaje, ba pwogrè a tann li: statut
+        // la pa pase anvan moun lan wè l.
+        if (video == null || !video.value.isInitialized) return;
         final posMs = video.value.position.inMilliseconds;
         final elapsed = posMs - item.mediaStartMs;
         _progress.value = (elapsed / totalMs).clamp(0, 1);
@@ -1900,6 +1890,47 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       _progress.value += 50 / totalMs;
       if (_progress.value >= 1) _next();
     });
+  }
+
+  /// Inisyalize videyo statut la an background. Depi premye imaj
+  /// la pare (poster a), ekran an montre l touswit menm si
+  /// koneksyon an dousman; ti endikatè a rete diskrè sou videyo
+  /// a pandan chajman an. Si chajman an echwe (siyal fèb), nou
+  /// re-eseye otomatikman jous li pase.
+  Future<void> _initVideo(
+    VideoPlayerController controller,
+    StatusItem item,
+    int itemSeq, {
+    int attempt = 0,
+  }) async {
+    void onChanged() {
+      if (mounted && itemSeq == _itemSeq && _video == controller) {
+        setState(() {});
+      }
+    }
+
+    controller.addListener(onChanged);
+    try {
+      if (!controller.value.isInitialized) {
+        await controller.initialize().timeout(const Duration(seconds: 15));
+        await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
+      }
+      if (!mounted || itemSeq != _itemSeq || _video != controller) return;
+      setState(() {});
+      if (!_paused) await controller.play();
+    } catch (_) {
+      if (!mounted || itemSeq != _itemSeq || _video != controller) return;
+      if (attempt >= 4) return;
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted || itemSeq != _itemSeq || _video != controller) return;
+      final fresh =
+          VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
+      _video = fresh;
+      controller.removeListener(onChanged);
+      unawaited(controller.dispose());
+      if (mounted) setState(() {});
+      await _initVideo(fresh, item, itemSeq, attempt: attempt + 1);
+    }
   }
 
   void _pause() {
@@ -2471,19 +2502,69 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         );
       case 'video':
         final video = _video;
+        final ready = video != null && video.value.isInitialized;
+        final buffering = !ready || video.value.isBuffering;
         return Stack(
           fit: StackFit.expand,
           children: [
-            Center(
-              child: video != null && video.value.isInitialized
-                  ? AspectRatio(
-                      aspectRatio: video.value.aspectRatio == 0
-                          ? 9 / 16
-                          : video.value.aspectRatio,
-                      child: VideoPlayer(video),
-                    )
-                  : const CircularProgressIndicator(color: Colors.white),
+            // Pa janm ekran nwa: fond degrade + foto moun lan
+            // flou dèyè, poster videyo a (premye imaj la) parèt
+            // touswit depi l pare, menm si koneksyon an dousman.
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF1B2A4A), Color(0xFF3B2A5E)],
+                ),
+              ),
             ),
+            if (item.ownerPhotoUrl != null &&
+                item.ownerPhotoUrl!.isNotEmpty)
+              ClipRect(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                  child: CachedNetImage(
+                    url: item.ownerPhotoUrl!,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                    cacheWidth: 360,
+                    placeholder: const SizedBox.expand(),
+                    errorWidget: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            const ColoredBox(color: Color(0x59000000)),
+            if (ready)
+              Center(
+                child: AspectRatio(
+                  aspectRatio: video.value.aspectRatio == 0
+                      ? 9 / 16
+                      : video.value.aspectRatio,
+                  child: VideoPlayer(video),
+                ),
+              ),
+            // Ti endikatè diskrè sou videyo a pandan chajman an,
+            // pa gwo sèk nan mitan ekran nwa a.
+            if (buffering)
+              Positioned(
+                right: 16,
+                bottom: 108,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  padding: const EdgeInsets.all(7),
+                  decoration: const BoxDecoration(
+                    color: Color(0x66000000),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
             if (item.textContent.isNotEmpty)
               Positioned(
                 left: 24,
