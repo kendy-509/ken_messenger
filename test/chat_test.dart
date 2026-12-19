@@ -301,7 +301,7 @@ void main() {
     );
     expect(find.text('Bonsoir baz'), findsOneWidget);
     expect(find.text('Bonjou Kendy'), findsOneWidget);
-    expect(find.text('18:41'), findsNWidgets(2));
+    expect(find.text('6h41'), findsNWidgets(2));
     // Tik ✓ sèlman: online pa vle di delivered (C1, tik onèt).
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
   });

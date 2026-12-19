@@ -45,10 +45,12 @@ class _Palette {
   Color get otherText => dark ? Colors.white : const Color(0xFF111114);
 }
 
+/// Revèy 12h ak « h »: 21:45 vin « 9h45 », 13:05 vin « 1h05 »,
+/// 15:00 vin « 3h00 », minwi vin « 12h00 ». Pa janm 21h/24h.
 String formatChatTime(DateTime time) {
-  final h = time.hour.toString().padLeft(2, '0');
+  final h12 = time.hour % 12 == 0 ? 12 : time.hour % 12;
   final m = time.minute.toString().padLeft(2, '0');
-  return '$h:$m';
+  return '${h12}h$m';
 }
 
 class ChatPage extends StatefulWidget {

@@ -33,9 +33,7 @@ class _Palette {
 String _dateLabel(DateTime at) {
   final d = at.day.toString().padLeft(2, '0');
   final m = at.month.toString().padLeft(2, '0');
-  final h = at.hour.toString().padLeft(2, '0');
-  final min = at.minute.toString().padLeft(2, '0');
-  return '$d/$m ${at.year} · $h:$min';
+  return '$d/$m ${at.year} · ${formatChatTime(at)}';
 }
 
 /// Banyè anons ofisyèl la ant Statut ak Discussions sou akèy la:
