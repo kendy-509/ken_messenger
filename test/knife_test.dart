@@ -82,8 +82,8 @@ void main() {
     });
 
     test('diferans angilè a vlope sou 2pi', () {
-      expect(KnifeRules.angleDiff(0.1, 2 * math.pi - 0.1),
-          closeTo(0.2, 0.0001));
+      expect(
+          KnifeRules.angleDiff(0.1, 2 * math.pi - 0.1), closeTo(0.2, 0.0001));
       expect(KnifeRules.angleDiff(0, math.pi), closeTo(math.pi, 0.0001));
     });
 
@@ -207,8 +207,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('paramèt Son/Vibrasyon yo la, dous epi kout',
-        (tester) async {
+    testWidgets('paramèt Son/Vibrasyon yo la, dous epi kout', (tester) async {
       expect(GameFx.sound.value, isTrue);
       expect(GameFx.vibrate.value, isTrue);
       await tester.pumpWidget(
@@ -228,15 +227,13 @@ void main() {
         'lib/ludo_page.dart',
         'lib/knife_page.dart',
       ]) {
-        expect(File(f).readAsStringSync(), contains('GameFx.play'),
-            reason: f);
+        expect(File(f).readAsStringSync(), contains('GameFx.play'), reason: f);
       }
     });
 
     test('mise à jour: silansye, opsyonèl, obligatwa apre 3 jou', () {
       final now = DateTime.utc(2026, 12, 19, 16);
-      UpdateInfo info(int build, String url, DateTime? released) =>
-          UpdateInfo(
+      UpdateInfo info(int build, String url, DateTime? released) => UpdateInfo(
             latestBuild: build,
             latestVersion: '1.0.2',
             downloadUrl: url,
@@ -245,8 +242,7 @@ void main() {
       // Menm vèsyon an oswa lyen vid: silansye.
       expect(info(kCurrentBuild, 'https://x', now).decide(now),
           UpdateDecision.none);
-      expect(info(kCurrentBuild + 1, '', now).decide(now),
-          UpdateDecision.none);
+      expect(info(kCurrentBuild + 1, '', now).decide(now), UpdateDecision.none);
       // Nouvo vèsyon fre: opsyonèl, « Plus tard » posib.
       expect(info(kCurrentBuild + 1, 'https://x', now).decide(now),
           UpdateDecision.optional);
@@ -286,6 +282,55 @@ void main() {
       expect(shell, isNot(contains('SizedBox(height: 94)')));
       expect(shell, isNot(contains('waitingBanner')));
       expect(shell, contains('AnimatedSize('));
+    });
+
+    test('koreksyon #59: sans kouto, wou pi piti, kouto lwen', () {
+      // Kouto anba a pwente anlè (0), kouto anlè a pwente anba (pi).
+      expect(KnifeArenaGeometry.knifeRotation(mine: true), 0);
+      expect(KnifeArenaGeometry.knifeRotation(mine: false), math.pi);
+      const size = Size(350, KnifeArenaGeometry.arenaHeight);
+      final r = KnifeArenaGeometry.wheelRadius(size);
+      // Pi piti pase Build #59 la (0.295 * 350 = 103.25).
+      expect(r, lessThan(350 * 0.295));
+      expect(r * 2, lessThan(175));
+      // Pwent la lwen bò wou a: plis pase yon longè kouto.
+      final gap = KnifeArenaGeometry.readyTipDistance(r) - r;
+      expect(gap, greaterThan(KnifeArenaGeometry.knifeLength));
+      // Manch la rete anndan arèn nan.
+      final end = KnifeArenaGeometry.readyTipDistance(r) +
+          KnifeArenaGeometry.knifeLength;
+      expect(end, lessThan(KnifeArenaGeometry.arenaHeight / 2));
+      final page = File('lib/knife_page.dart').readAsStringSync();
+      expect(page, contains("ValueKey('knife-arena-tap')"));
+      expect(page, isNot(contains('mine ? math.pi : 0')));
+      expect(page, isNot(contains('flightMine ? math.pi : 0')));
+    });
+
+    testWidgets('bouton LANCER a gwo, etikèt vizib, klikab vre',
+        (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: KnifeThrowButton(
+                label: 'LANCER',
+                onPressed: () => taps++,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('LANCER'), findsOneWidget);
+      final size =
+          tester.getSize(find.byKey(const ValueKey('knife-throw-button')));
+      expect(size.height, 64);
+      expect(size.width, greaterThan(300));
+      await tester.tap(find.text('LANCER'));
+      await tester.pump();
+      expect(taps, 1);
+      expect(tester.takeException(), isNull);
     });
 
     test('kat la nan Amis + Couple, tablo a branche', () {

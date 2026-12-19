@@ -70,8 +70,8 @@ class _KnifeLogoPainter extends CustomPainter {
       ..lineTo(0, 9)
       ..close();
     canvas.drawPath(carrot, Paint()..color = _orange);
-    canvas.drawCircle(const Offset(0, -2), 2.6,
-        Paint()..color = const Color(0xFF22A06B));
+    canvas.drawCircle(
+        const Offset(0, -2), 2.6, Paint()..color = const Color(0xFF22A06B));
     canvas.restore();
     // Kouto anba, pwent anlè.
     canvas.save();
@@ -145,6 +145,71 @@ void drawKnife(Canvas canvas, double length, Color handle) {
   );
 }
 
+/// Jewometri arèn nan, menm pwopòsyon ak konsepsyon Kendy a:
+/// wou pi piti, kouto pare yo lwen wou a, pwent yo vè wou a.
+class KnifeArenaGeometry {
+  KnifeArenaGeometry._();
+
+  static const double arenaHeight = 448;
+  static const double knifeLength = 62;
+
+  /// Wou a pi piti pase Build #59 la (0.295 -> 0.235).
+  static double wheelRadius(Size size) =>
+      math.min(size.width, size.height) * 0.235;
+
+  /// Distans sant -> pwent kouto pare a. Espas ant pwent la ak
+  /// bò wou a depase yon longè kouto: pa pre menm.
+  static double readyTipDistance(double radius) => radius + knifeLength * 1.05;
+
+  /// drawKnife: orijin nan pwent la, kò a desann (+y).
+  /// Kouto anba a: pwent anlè vè wou a, manch anba -> wotasyon 0.
+  /// Kouto anlè a: pwent anba vè wou a, manch anlè -> wotasyon pi.
+  static double knifeRotation({required bool mine}) => mine ? 0 : math.pi;
+}
+
+/// Gwo bouton lanse a: tout lajè a, etikèt la toujou vizib,
+/// zòn touche a pa janm sere pa lis kouto yo.
+class KnifeThrowButton extends StatelessWidget {
+  const KnifeThrowButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      key: const ValueKey('knife-throw-button'),
+      width: double.infinity,
+      height: 64,
+      child: FilledButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.cut_rounded, size: 24),
+        label: Text(
+          label,
+          maxLines: 1,
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.6,
+          ),
+        ),
+        style: FilledButton.styleFrom(
+          backgroundColor: _amber,
+          foregroundColor: const Color(0xFF2A1602),
+          disabledBackgroundColor: _amber.withValues(alpha: 0.35),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class KnifeTable extends StatefulWidget {
   const KnifeTable({
     super.key,
@@ -206,10 +271,9 @@ class _KnifeTableState extends State<KnifeTable>
     return passed.isEmpty ? 'Ken Messenger' : passed;
   }
 
-  String? get _myPhoto =>
-      (_profilePhoto != null && _profilePhoto!.isNotEmpty)
-          ? _profilePhoto
-          : widget.myPhotoUrl;
+  String? get _myPhoto => (_profilePhoto != null && _profilePhoto!.isNotEmpty)
+      ? _profilePhoto
+      : widget.myPhotoUrl;
 
   DateTime get _now => DateTime.now().toUtc().add(_clockOffset);
 
@@ -236,13 +300,13 @@ class _KnifeTableState extends State<KnifeTable>
     _sessionSub = GameService.instance
         .sessionStream(widget.session.conversationId)
         .listen((s) {
-          if (s == null || s.id != widget.session.id) return;
-          final sig = '${s.status}|${s.turnId}|${s.updatedAt}';
-          if (sig != _lastSig) {
-            _lastSig = sig;
-            _refresh();
-          }
-        });
+      if (s == null || s.id != widget.session.id) return;
+      final sig = '${s.status}|${s.turnId}|${s.updatedAt}';
+      if (sig != _lastSig) {
+        _lastSig = sig;
+        _refresh();
+      }
+    });
     // Wou a vire fluide, revèy la mache: ti ticker 16 ms.
     _ticker = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (!mounted) return;
@@ -349,8 +413,7 @@ class _KnifeTableState extends State<KnifeTable>
             );
           } else if (st.lastEvent == 'clash') {
             _fx(strength: 3); // metal kouto kont kouto
-            Timer(const Duration(milliseconds: 120),
-                () => _fx(strength: 3));
+            Timer(const Duration(milliseconds: 120), () => _fx(strength: 3));
             _showBanner(t('knifeClash'));
           } else {
             _fx(strength: 2); // kouto plante nan bwa a
@@ -729,23 +792,31 @@ class _KnifeTableState extends State<KnifeTable>
           ),
         ),
         SizedBox(
-          height: 372,
+          height: KnifeArenaGeometry.arenaHeight,
           child: Stack(
             children: [
               Positioned.fill(
-                child: AnimatedBuilder(
-                  animation: Listenable.merge([_flight, _pulse]),
-                  builder: (context, _) => CustomPaint(
-                    painter: _ArenaPainter(
-                      state: st,
-                      wheelAngle: _wheelAngle(st),
-                      flight: _flight.value,
-                      flightMine: _flightMine,
-                      flying: _flight.isAnimating,
-                      hideLastKnife: _hideLastKnife,
-                      clashFall: _clashFall,
-                      popupCarrot: _popupCarrot,
-                      pulse: _pulse.value,
+                child: GestureDetector(
+                  key: const ValueKey('knife-arena-tap'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: canThrow
+                      ? () => _call(() =>
+                          KnifeService.instance.throwKnife(widget.session.id))
+                      : null,
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([_flight, _pulse]),
+                    builder: (context, _) => CustomPaint(
+                      painter: _ArenaPainter(
+                        state: st,
+                        wheelAngle: _wheelAngle(st),
+                        flight: _flight.value,
+                        flightMine: _flightMine,
+                        flying: _flight.isAnimating,
+                        hideLastKnife: _hideLastKnife,
+                        clashFall: _clashFall,
+                        popupCarrot: _popupCarrot,
+                        pulse: _pulse.value,
+                      ),
                     ),
                   ),
                 ),
@@ -762,8 +833,8 @@ class _KnifeTableState extends State<KnifeTable>
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.55),
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                            color: _amber.withValues(alpha: 0.7)),
+                        border:
+                            Border.all(color: _amber.withValues(alpha: 0.7)),
                       ),
                       child: Text(
                         _banner!,
@@ -813,41 +884,23 @@ class _KnifeTableState extends State<KnifeTable>
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Row(
+            child: Column(
               children: [
-                _stock(_me, st.myLeft, _teal),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SizedBox(
-                    height: 58,
-                    child: FilledButton.icon(
-                      onPressed: canThrow
-                          ? () => _call(() => KnifeService.instance
-                              .throwKnife(widget.session.id))
-                          : null,
-                      icon: const Icon(Icons.cut_rounded, size: 24),
-                      label: Text(
-                        t('knifeThrow'),
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.4,
-                        ),
-                      ),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _amber,
-                        foregroundColor: const Color(0xFF2A1602),
-                        disabledBackgroundColor:
-                            _amber.withValues(alpha: 0.35),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                      ),
-                    ),
-                  ),
+                Row(
+                  children: [
+                    Expanded(child: _stock(_me, st.myLeft, _teal)),
+                    const SizedBox(width: 12),
+                    Expanded(child: _stock(_other, st.otherLeft, _coral)),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                _stock(_other, st.otherLeft, _coral),
+                const SizedBox(height: 10),
+                KnifeThrowButton(
+                  label: t('knifeThrow'),
+                  onPressed: canThrow
+                      ? () => _call(() =>
+                          KnifeService.instance.throwKnife(widget.session.id))
+                      : null,
+                ),
               ],
             ),
           ),
@@ -880,8 +933,8 @@ class _KnifeTableState extends State<KnifeTable>
         ),
         child: Row(
           children: [
-            _avatar(photo, name, 34, color),
-            const SizedBox(width: 8),
+            _avatar(photo, name, 26, color),
+            const SizedBox(width: 6),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -911,7 +964,7 @@ class _KnifeTableState extends State<KnifeTable>
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w900,
-                fontSize: 24,
+                fontSize: 20,
               ),
             ),
           ],
@@ -921,16 +974,14 @@ class _KnifeTableState extends State<KnifeTable>
   }
 
   Widget _timerRing(int seconds, KnifeState st) {
-    final fraction = st.isActive
-        ? seconds / KnifeRules.durationSeconds
-        : 1.0;
+    final fraction = st.isActive ? seconds / KnifeRules.durationSeconds : 1.0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Column(
         children: [
           SizedBox(
-            width: 58,
-            height: 58,
+            width: 50,
+            height: 50,
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -969,6 +1020,17 @@ class _KnifeTableState extends State<KnifeTable>
   Widget _stock(String name, int left, Color color) {
     return Column(
       children: [
+        Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: color,
+            fontWeight: FontWeight.w800,
+            fontSize: 12,
+          ),
+        ),
+        const SizedBox(height: 2),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -978,9 +1040,8 @@ class _KnifeTableState extends State<KnifeTable>
                 child: Icon(
                   Icons.cut_rounded,
                   size: 13,
-                  color: i < left
-                      ? color
-                      : Colors.white.withValues(alpha: 0.18),
+                  color:
+                      i < left ? color : Colors.white.withValues(alpha: 0.18),
                 ),
               ),
           ],
@@ -1083,8 +1144,8 @@ class _ArenaPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
     // Wou a pi piti, jan Kendy mande a: espas la sere, risk reyèl.
-    final r = math.min(size.width, size.height) * 0.295;
-    const knifeLen = 66.0;
+    final r = KnifeArenaGeometry.wheelRadius(size);
+    const knifeLen = KnifeArenaGeometry.knifeLength;
 
     // Limyè spot anlè a.
     final spot = Path()
@@ -1171,8 +1232,7 @@ class _ArenaPainter extends CustomPainter {
 
     // +10 sou kawòt ki sot soti a.
     if (popupCarrot != null) {
-      final a =
-          KnifeRules.carrotAngle(popupCarrot!) + wheelAngle + _rot;
+      final a = KnifeRules.carrotAngle(popupCarrot!) + wheelAngle + _rot;
       final pos = _polar(c, r + 34, a);
       final tp = TextPainter(
         text: const TextSpan(
@@ -1207,7 +1267,7 @@ class _ArenaPainter extends CustomPainter {
       final pos = Offset.lerp(from, to, Curves.easeIn.transform(flight))!;
       canvas.save();
       canvas.translate(pos.dx, pos.dy);
-      canvas.rotate(flightMine ? math.pi : 0);
+      canvas.rotate(KnifeArenaGeometry.knifeRotation(mine: flightMine));
       drawKnife(canvas, knifeLen, flightMine ? _teal : _coral);
       canvas.restore();
     }
@@ -1219,18 +1279,17 @@ class _ArenaPainter extends CustomPainter {
       for (final dir in [-1.0, 1.0]) {
         canvas.save();
         canvas.translate(base.dx + dir * 22, base.dy + (flightMine ? 26 : -26));
-        canvas.rotate(dir * 0.9 + (flightMine ? math.pi : 0));
-        drawKnife(
-            canvas, knifeLen, dir < 0 ? _teal : _coral);
+        canvas.rotate(
+            dir * 0.9 + KnifeArenaGeometry.knifeRotation(mine: flightMine));
+        drawKnife(canvas, knifeLen, dir < 0 ? _teal : _coral);
         canvas.restore();
       }
     }
   }
 
-  Offset _readyTip(Offset c, double r, double knifeLen,
-      {required bool mine}) {
+  Offset _readyTip(Offset c, double r, double knifeLen, {required bool mine}) {
     // Lwen wou a klè: pwent la a 1.22 longè kouto depi bò wou a.
-    final dist = r + knifeLen * 1.22;
+    final dist = KnifeArenaGeometry.readyTipDistance(r);
     return Offset(c.dx, c.dy + (mine ? dist : -dist));
   }
 
@@ -1250,7 +1309,7 @@ class _ArenaPainter extends CustomPainter {
     }
     canvas.save();
     canvas.translate(tip.dx, tip.dy);
-    canvas.rotate(mine ? math.pi : 0);
+    canvas.rotate(KnifeArenaGeometry.knifeRotation(mine: mine));
     drawKnife(canvas, knifeLen, mine ? _teal : _coral);
     canvas.restore();
   }
