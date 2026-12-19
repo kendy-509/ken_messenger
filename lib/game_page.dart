@@ -8,6 +8,7 @@ import 'balon_page.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
 import 'kesyon_page.dart';
+import 'vrai_page.dart';
 import 'nav.dart';
 
 /// Jwèt nan diskisyon an: kategori Amis / Couple, Tic-Tac-Toe an
@@ -246,12 +247,12 @@ class _GamePageState extends State<GamePage>
           ),
           const SizedBox(height: 10),
           _gameCard(
-            logo: const Icon(Icons.local_fire_department_rounded,
-                color: Colors.white, size: 30),
-            title: t('gameVerite'),
-            subtitle: t('veriteSubtitle'),
-            enabled: false,
-            onTap: null,
+            logo: const VraiLogo(),
+            title: t('gameVrai'),
+            subtitle: t('vraiSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'vrai_amour')),
           ),
         ],
       ],
@@ -371,7 +372,7 @@ class _GamePageState extends State<GamePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        if ((!s.isKat && !s.isBalon && !s.isKesyon) || s.isInvited) ...[
+        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai) || s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
@@ -393,6 +394,17 @@ class _GamePageState extends State<GamePage>
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           KesyonTable(
             key: ValueKey('kesyon-${s.id}'),
+            dark: widget.dark,
+            session: s,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isVrai &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          VraiTable(
+            key: ValueKey('vrai-${s.id}'),
             dark: widget.dark,
             session: s,
             myName: widget.myName,

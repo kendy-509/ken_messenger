@@ -66,8 +66,9 @@ class GameSession {
   bool get isKat => game == 'kat';
   bool get isBalon => game == 'balon';
   bool get isKesyon => game == 'kesyon_ke';
+  bool get isVrai => game == 'vrai_amour';
   String get gameName =>
-      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : 'Tic-Tac-Toe'));
+      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : (isVrai ? AppSettings.instance.t('gameVrai') : 'Tic-Tac-Toe')));
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;
