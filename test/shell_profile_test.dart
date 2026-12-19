@@ -54,13 +54,15 @@ void main() {
     // Antèt la kole anlè: Statut pa desann lwen, Discussions swiv
     // touswit apre ranje statut a (pa gen gwo espas vid).
     expect(statutY, lessThan(75));
-    expect(discussionsY, lessThan(215));
+    expect(discussionsY, lessThan(200));
     expect(discussionsY, greaterThan(statutY));
-    // Rechèch la vizib kòm opsyon: ikon foto a + mo « Rechercher »,
-    // sou menm liy ak Discussions lè pa gen anons.
+    // Rechèch la vizib kòm opsyon: mo « Rechercher » sou menm liy
+    // ak Support la, anlè nèt, pa bò Discussions ankò.
     expect(find.text('Rechercher'), findsOneWidget);
     final searchY = tester.getTopLeft(find.text('Rechercher')).dy;
-    expect((searchY - discussionsY).abs(), lessThan(60));
+    final supportY = tester.getTopLeft(find.text('Support')).dy;
+    expect((searchY - supportY).abs(), lessThan(10));
+    expect(searchY, lessThan(statutY));
     // Tab bar la rete jan l ye a.
     expect(find.text('+  Démarrer'), findsOneWidget);
   });

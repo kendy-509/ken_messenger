@@ -695,52 +695,64 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
-  // Bouton rechèch la: ikon foto Kendy a + mo « Rechercher » anba l,
-  // nan yon kat blan/nwa ak lonbraj, pou tout moun wè se yon opsyon
-  // pou klike. Li louvri menm paj rechèch kontak la.
+  // Bouton rechèch la: SAN bul/kat. Menm jan ak Support la: ti
+  // etikèt ble anlè (tèks blan, menm koulè ak Support), ikon foto
+  // Kendy a anba l. Li chita sou menm liy ak Support la, separe
+  // byen, pa kole. Li louvri menm paj rechèch kontak la.
   Widget _searchButton(
     BuildContext context,
     bool dark,
-    Color fg,
     String Function(String) t,
   ) {
-    return Material(
-      color: dark ? const Color(0xFF1C1C20) : Colors.white,
-      borderRadius: BorderRadius.circular(18),
-      elevation: 3,
-      shadowColor: const Color(0xFF2F7CF6).withValues(alpha: 0.35),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: () => safePush(
-          context,
-          MaterialPageRoute<void>(builder: (_) => NewChatPage(dark: dark)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.memory(
-                  searchIconBytes,
-                  width: 34,
-                  height: 34,
-                  fit: BoxFit.cover,
+    return GestureDetector(
+      onTap: () => safePush(
+        context,
+        MaterialPageRoute<void>(builder: (_) => NewChatPage(dark: dark)),
+      ),
+      child: SizedBox(
+        width: 64,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1565D8),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  width: 1.5,
                 ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF1D7BF0).withValues(alpha: 0.45),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
               ),
-              const SizedBox(height: 2),
-              Text(
+              child: Text(
                 t('search'),
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.1,
+                softWrap: false,
+                style: const TextStyle(
+                  fontSize: 8.5,
                   fontWeight: FontWeight.w800,
-                  color: fg,
+                  color: Colors.white,
+                  height: 1,
                 ),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.memory(
+                searchIconBytes,
+                width: 34,
+                height: 34,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -786,6 +798,8 @@ class _HomeTabState extends State<_HomeTab> {
                         ),
                       ),
                     ),
+                    _searchButton(context, dark, t),
+                    const SizedBox(width: 14),
                     SupportButton(
                       dark: dark,
                       onTap: () => _openAdminChannel(context),
@@ -796,10 +810,9 @@ class _HomeTabState extends State<_HomeTab> {
                 _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
                 const SizedBox(height: 6),
                 StatusRow(dark: dark),
-                // Rechèch la sou menm liy ak anons ofisyèl la, byen
-                // vizib kòm yon opsyon pou klike (ikon foto a + mo a).
-                // Si pa gen anons, li rete bò tit Discussions la menm
-                // liy lan, san espas vid initil.
+                // Anons ofisyèl la ant Statut ak Discussions. Tit
+                // Discussions la monte pi pre Vous la, san espas
+                // initil ant yo.
                 StreamBuilder<AnnouncementBannerData>(
                   stream: AdminService.instance.announcementBannerStream(),
                   builder: (context, snap) {
@@ -808,14 +821,8 @@ class _HomeTabState extends State<_HomeTab> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(child: AnnouncementBanner(dark: dark)),
-                              const SizedBox(width: 10),
-                              _searchButton(context, dark, fg, t),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
+                          AnnouncementBanner(dark: dark),
+                          const SizedBox(height: 8),
                           _HomeRise(
                             index: 1,
                             child: _sectionTitle(t('chats'), fg),
@@ -827,17 +834,10 @@ class _HomeTabState extends State<_HomeTab> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _HomeRise(
-                                index: 1,
-                                child: _sectionTitle(t('chats'), fg),
-                              ),
-                            ),
-                            _searchButton(context, dark, fg, t),
-                          ],
+                        const SizedBox(height: 2),
+                        _HomeRise(
+                          index: 1,
+                          child: _sectionTitle(t('chats'), fg),
                         ),
                         const SizedBox(height: 6),
                       ],
