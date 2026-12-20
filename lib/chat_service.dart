@@ -1045,25 +1045,35 @@ class ChatService {
       if (message.kind != 'text' && mediaUrl == null) {
         // Medya an atant: monte fichye a anvan, chemen ak UUID
         // mesaj la (upsert: re-esè a pa kreye 2yèm fichye).
-        List<int>? bytes = _pendingMediaBytes[message.id];
+        final contentType = switch (message.kind) {
+          'photo' => 'image/jpeg',
+          'video' => 'video/mp4',
+          _ => 'audio/mp4',
+        };
         final localPath = message.localMediaPath;
-        if (bytes == null && localPath != null) {
-          final file = File(localPath);
-          if (await file.exists()) bytes = await file.readAsBytes();
+        final localFile = localPath == null ? null : File(localPath);
+        if (localFile != null && await localFile.exists()) {
+          // Vag 2: upload apati fichye a dirèkteman, videyo a pa
+          // janm chaje an RAM (25 Mo an memwa anvan = crash sou
+          // ti telefòn). Menm chemen UUID, upsert, zewo doublon.
+          mediaUrl = await _uploadMediaFile(
+            localFile,
+            message.mediaExtension ?? 'bin',
+            contentType,
+            messageId: message.id,
+          );
+        } else {
+          final bytes = _pendingMediaBytes[message.id];
+          if (bytes == null) {
+            throw StateError(AppSettings.instance.t('mediaNotFound'));
+          }
+          mediaUrl = await _uploadMedia(
+            bytes,
+            message.mediaExtension ?? 'bin',
+            contentType,
+            messageId: message.id,
+          );
         }
-        if (bytes == null) {
-          throw StateError(AppSettings.instance.t('mediaNotFound'));
-        }
-        mediaUrl = await _uploadMedia(
-          bytes,
-          message.mediaExtension ?? 'bin',
-          switch (message.kind) {
-            'photo' => 'image/jpeg',
-            'video' => 'video/mp4',
-            _ => 'audio/mp4',
-          },
-          messageId: message.id,
-        );
       }
       final inserted = await _client
           .from('messages')
@@ -1125,7 +1135,9 @@ class ChatService {
             File(localPath).delete().catchError((_) => File(localPath)),
           );
         }
-        _persistSoon();
+        // persistNow: si app la mouri touswit apre konfimasyon
+        // sèvè a, pending la pa reparèt ak ti revèy la.
+        persistNow();
         _deliverLocalMessageRow(message.conversationId, row);
       }
     } finally {
@@ -2768,6 +2780,79 @@ class ChatService {
     );
   }
 
+  /// Videyo apati fichye a (vag 2): kopi prive a fèt fichye-a-
+  /// fichye san RAM, gwosè a li sou disk la, bul la parèt
+  /// touswit ak localMediaPath la.
+  Future<void> sendVideoFile(
+    String conversationId, {
+    required String filePath,
+    required String extension,
+    required String caption,
+    required int startMs,
+    String? replyToId,
+  }) async {
+    final source = File(filePath);
+    final length = await source.length();
+    if (length > maxVideoBytes) {
+      throw const FormatException('videoTooLarge');
+    }
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final id = _newMessageId();
+    String? localPath;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final mediaDir = Directory('${dir.path}/pending_media');
+      await mediaDir.create(recursive: true);
+      final copy = File('${mediaDir.path}/$id.$extension');
+      await source.copy(copy.path);
+      localPath = copy.path;
+    } catch (_) {
+      localPath = filePath;
+    }
+    final message = ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: uid,
+      kind: 'video',
+      body: caption.trim(),
+      mediaUrl: null,
+      mediaStartMs: startMs,
+      durationMs: 15000,
+      replyToId: replyToId,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+      localMediaPath: localPath,
+      mediaExtension: extension,
+    );
+    _queuePending(message);
+    unawaited(flushPending());
+  }
+
+  Future<String> _uploadMediaFile(
+    File file,
+    String extension,
+    String contentType, {
+    String? messageId,
+  }) async {
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    final path = '$uid/${messageId ?? _newMessageId()}.$extension';
+    await _client.storage
+        .from('chat-media')
+        .upload(
+          path,
+          file,
+          fileOptions: FileOptions(contentType: contentType, upsert: true),
+        )
+        .timeout(const Duration(seconds: 120));
+    return _client.storage.from('chat-media').getPublicUrl(path);
+  }
+
   Future<void> sendVoice(
     String conversationId, {
     required List<int> bytes,
@@ -3600,10 +3685,10 @@ class ChatPresence {
       for (final state in channel.presenceState()) {
         for (final presence in state.presences) {
           if (presence.payload['user_id'] == myId) continue;
-          final ts = presence.payload['ts'];
-          final at = ts is num
-              ? DateTime.fromMillisecondsSinceEpoch(ts.toInt())
-              : DateTime.now();
+          // Vag 2: frechè a mezire lè NOU resevwa l, pa revèy
+          // telefòn emetè a: yon decalaj revèy ant 2 telefòn pa
+          // fè « Écrit... » disparèt oswa rete bloke ankò.
+          final at = DateTime.now();
           if (presence.payload['typing'] == true) typingAt = at;
           if (presence.payload['recording'] == true) recordingAt = at;
         }

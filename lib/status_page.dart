@@ -1243,10 +1243,9 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final bytes = await widget.file.readAsBytes();
       final ext = widget.file.name.split('.').last.toLowerCase();
-      await StatusService.instance.publishVideo(
-        bytes: bytes,
+      await StatusService.instance.publishVideoFile(
+        filePath: widget.file.path,
         extension: ext.isEmpty ? 'mp4' : ext,
         caption: _caption.text,
         startMs: (_startSec * 1000).round(),
@@ -1645,6 +1644,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   int _views = 0;
   int _likes = 0;
   Timer? _timer;
+  Timer? _seenTimer;
   StreamSubscription<List<StatusViewer>>? _viewersSub;
   StreamSubscription<List<StatusViewer>>? _likersSub;
   VideoPlayerController? _video;
@@ -1700,6 +1700,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _seenTimer?.cancel();
     _progress.dispose();
     _nextVideo?.dispose();
     _groupsSub?.cancel();
@@ -1771,6 +1772,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         next.mediaUrl != null &&
         _nextVideoItemId != next.id) {
       final item = next;
+      // Vag 2: ansyen kontwolè prechaje a dispose anvan ranplasman
+      // (fwit dekodè videyo Android lè yo swipe rapid).
+      _nextVideo?.dispose();
       _nextVideoItemId = item.id;
       final controller =
           VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
@@ -1804,7 +1808,8 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     final item = _item;
     if (!_group.isMine) {
       // « Wè » apre ~1 segond sou menm statut la, konfime sou sèvè a.
-      Timer(const Duration(milliseconds: 900), () {
+      _seenTimer?.cancel();
+      _seenTimer = Timer(const Duration(milliseconds: 900), () {
         if (mounted && !_closed && _item.id == item.id) {
           StatusService.instance.markSeen(item.id);
         }

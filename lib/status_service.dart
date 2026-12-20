@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'app_settings.dart';
 import 'dart:math';
 import 'dart:typed_data';
@@ -391,6 +392,7 @@ class StatusService {
     late StreamController<List<StatusGroup>> controller;
     StreamSubscription<List<Map<String, dynamic>>>? statusSub;
     RealtimeChannel? viewsChannel;
+    Timer? expiryTimer;
     var closed = false;
     var viewsSeq = 0;
 
@@ -488,6 +490,19 @@ class StatusService {
 
     controller = StreamController<List<StatusGroup>>(
       onListen: () {
+        // Vag 2: statut ki ekspire pandan app la louvri disparèt
+        // pou kont li (filtre expires_at la te fije nan kreyasyon
+        // stream lan). Chak minit: retire ekspire yo, emèt si chanje.
+        expiryTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+          final items = _cachedItems;
+          if (closed || items == null) return;
+          final live = items.where((i) => !i.isExpired).toList();
+          if (live.length != items.length) {
+            _cachedItems = live;
+            _persistSoon();
+            emitCurrent();
+          }
+        });
         _resyncCallback = resync;
         if (_cachedItems != null) {
           emitCurrent();
@@ -582,6 +597,7 @@ class StatusService {
       },
       onCancel: () {
         closed = true;
+        expiryTimer?.cancel();
         if (_resyncCallback == resync) _resyncCallback = null;
         _seenUpdatedCallbacks.remove(emitCurrent);
         AuthService.instance.contactNamesNotifier.removeListener(emitCurrent);
@@ -702,6 +718,37 @@ class StatusService {
     });
   }
 
+  /// Videyo statut apati fichye a (vag 2): okenn chajman RAM.
+  Future<void> publishVideoFile({
+    required String filePath,
+    required String extension,
+    required String caption,
+    required int startMs,
+  }) async {
+    final file = File(filePath);
+    if (await file.length() > ChatService.maxVideoBytes) {
+      throw const FormatException('videoTooLarge');
+    }
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    final unique =
+        '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+    final path = '$uid/$unique.$extension';
+    await _client.storage
+        .from('statuses')
+        .upload(path, file,
+            fileOptions: const FileOptions(contentType: 'video/mp4'))
+        .timeout(const Duration(seconds: 120));
+    final url = _client.storage.from('statuses').getPublicUrl(path);
+    await _insertStatus({
+      'kind': 'video',
+      'text_content': caption.trim(),
+      'media_url': url,
+      'media_start_ms': startMs,
+      'duration_ms': 14000,
+    });
+  }
+
   Future<void> publishVoice({
     required List<int> bytes,
     required int durationMs,
@@ -739,32 +786,57 @@ class StatusService {
     }
   }
 
-  /// « Wè » a konfime sou sèvè a anvan bag la retire: li pa bay
-  /// manti. Sou echèk, re-esè apre 5 segond, bag la rete onèt.
+  // Vag 2: file « wè » dedublike ak re-esè limite. Anvan: chak
+  // echèk te kreye yon Timer 5s san fen, yo anpile offline.
+  // Kounya: yon sèl timer, backoff 5s/15s/45s, apre sa li rete
+  // an atant jous pwochen resync/rekoneksyon an relanse l.
+  final Set<String> _pendingSeenIds = {};
+  Timer? _seenRetryTimer;
+  int _seenAttempts = 0;
+
   Future<void> markSeen(String statusId) async {
     final uid = myId;
     if (uid == null) return;
     _ensureCacheOwner(uid);
     if (_cachedSeenIds.contains(statusId)) return;
+    _pendingSeenIds.add(statusId);
+    await _flushPendingSeen(uid);
+  }
+
+  Future<void> _flushPendingSeen(String uid) async {
+    if (_pendingSeenIds.isEmpty || _cacheOwnerId != uid) return;
+    final batch = _pendingSeenIds.toList();
     try {
       await _client
           .from('status_views')
-          .upsert({
-            'status_id': statusId,
-            'viewer_id': uid,
-          }, onConflict: 'status_id,viewer_id')
+          .upsert([
+            for (final id in batch)
+              {'status_id': id, 'viewer_id': uid},
+          ], onConflict: 'status_id,viewer_id')
           .timeout(const Duration(seconds: 15));
       if (_cacheOwnerId != uid) return;
-      if (_cachedSeenIds.add(statusId)) {
+      _pendingSeenIds.removeAll(batch);
+      _seenAttempts = 0;
+      var changed = false;
+      for (final id in batch) {
+        if (_cachedSeenIds.add(id)) changed = true;
+      }
+      if (changed) {
         _persistSoon();
         for (final cb in List<void Function()>.from(_seenUpdatedCallbacks)) {
           cb();
         }
       }
     } catch (_) {
-      Timer(const Duration(seconds: 5), () {
-        if (_cacheOwnerId == uid) unawaited(markSeen(statusId));
-      });
+      if (_seenAttempts >= 3) return; // rete an atant, resync relanse
+      _seenAttempts++;
+      _seenRetryTimer?.cancel();
+      _seenRetryTimer = Timer(
+        Duration(seconds: 5 * _seenAttempts * _seenAttempts),
+        () {
+          if (_cacheOwnerId == uid) unawaited(_flushPendingSeen(uid));
+        },
+      );
     }
   }
 

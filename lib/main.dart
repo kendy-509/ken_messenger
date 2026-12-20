@@ -57,20 +57,27 @@ Future<void> main() async {
   // refize l, dekonekte lokalman pou moun lan tonbe sou Welcome
   // olye Akèy ak sesyon mouri. San rezo (timeout), nou kenbe
   // sesyon an: kach la mache, rafrechisman an ap fèt pita.
+  // Vag 2: rafrechisman sesyon an an background, li pa bloke
+  // premye ekran an ankò (mòd avyon + token ekspire = jous 4s
+  // ekran nwa anvan). Kach la parèt touswit; si sèvè a refize
+  // sesyon an, dekoneksyon lokal la voye moun lan sou Welcome
+  // atravè authChanges. San rezo, sesyon an rete, kach la mache.
   final session = Supabase.instance.client.auth.currentSession;
   if (session != null && session.isExpired) {
-    try {
-      await Supabase.instance.client.auth
-          .refreshSession()
-          .timeout(const Duration(seconds: 4));
-    } on TimeoutException {
-      // Pa gen rezo: kenbe sesyon an pou kounya a.
-    } catch (_) {
+    unawaited(() async {
       try {
         await Supabase.instance.client.auth
-            .signOut(scope: SignOutScope.local);
-      } catch (_) {}
-    }
+            .refreshSession()
+            .timeout(const Duration(seconds: 4));
+      } on TimeoutException {
+        // Pa gen rezo: kenbe sesyon an pou kounya a.
+      } catch (_) {
+        try {
+          await Supabase.instance.client.auth
+              .signOut(scope: SignOutScope.local);
+        } catch (_) {}
+      }
+    }());
   }
   // Lang kont lan depi demaraj la: app la louvri nan lang moun
   // lan te chwazi a, san flache fransè anvan. San kont = fransè.

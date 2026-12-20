@@ -177,6 +177,8 @@ class SecurityService {
     if (status == 'ok') {
       pinEnabled = true;
       pinEnabledNotifier.value = true;
+      // Vag 2: gate cache la rete senkronize ak sèvè a.
+      unawaited(_saveGateCache(trusted: gateTrusted));
     }
     return status;
   }
@@ -189,6 +191,7 @@ class SecurityService {
     if (status == 'ok') {
       pinEnabled = false;
       pinEnabledNotifier.value = false;
+      unawaited(_saveGateCache(trusted: gateTrusted));
     }
     return status;
   }

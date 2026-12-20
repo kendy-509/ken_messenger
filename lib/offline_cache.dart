@@ -23,10 +23,55 @@ class OfflineCache {
   Future<Directory> _directory() async =>
       overrideDirectory ?? await getApplicationDocumentsDirectory();
 
-  Future<File> _fileFor(String ownerId) async {
+  /// Vag 2: kach la dekoupe an 3 fichye (core / chat / status).
+  /// Yon ti chanjman statut pa re-ekri tout mesaj yo ankò, epi
+  /// yon mesaj pa re-ekri statut yo. Fichye core la kenbe ansyen
+  /// non an: ansyen kach monolitik la li nòmalman (migrasyon),
+  /// epi premye ekriti a separe l an 3 fichye yo otomatikman.
+  static const _chatKeys = {
+    'summaries', 'messages', 'deleted_ids', 'deleted_everyone_ids',
+    'pending', 'conv_by_other', 'wallpapers', 'locks', 'blocked',
+    'banners',
+  };
+  static const _statusKeys = {
+    'status_items', 'status_seen', 'status_profiles',
+  };
+
+  String _shardOf(String key) => _chatKeys.contains(key)
+      ? '_chat'
+      : _statusKeys.contains(key)
+          ? '_status'
+          : '';
+
+  Future<File> _shardFile(String ownerId, String shard) async {
     final dir = await _directory();
     final safe = ownerId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    return File('${dir.path}/ken_messenger_cache_$safe.json');
+    return File('${dir.path}/ken_messenger_cache_$safe$shard.json');
+  }
+
+  Future<Map<String, dynamic>?> _readShard(
+      String ownerId, String shard) async {
+    try {
+      final file = await _shardFile(ownerId, shard);
+      if (!await file.exists()) return null;
+      final raw = await file.readAsString();
+      final decoded = await compute(_decodeJson, raw);
+      if (decoded is! Map) return null;
+      final data = Map<String, dynamic>.from(decoded);
+      if (data['owner']?.toString() != ownerId) return null;
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeShard(String ownerId, String shard,
+      Map<String, dynamic> data) async {
+    final file = await _shardFile(ownerId, shard);
+    final tmp = File('${file.path}.tmp');
+    final encoded = await compute(_encodeJson, data);
+    await tmp.writeAsString(encoded, flush: true);
+    await tmp.rename(file.path);
   }
 
   // Dekodaj pataje: chat + statut + pwofil + admin li menm
@@ -42,23 +87,30 @@ class OfflineCache {
   /// oswa si se pa menm kont lan.
   Future<Map<String, dynamic>?> load(String ownerId) {
     if (_loadedOwner == ownerId && _loadedData != null) {
-      return Future.value(_loadedData);
+      // Kopi defansif: moun k ap rele a pa modifye memwa pataje a.
+      return Future.value(Map<String, dynamic>.from(_loadedData!));
     }
     if (_loadingOwner == ownerId && _loading != null) return _loading!;
     _loadingOwner = ownerId;
     return _loading = () async {
       try {
-        final file = await _fileFor(ownerId);
-        if (!await file.exists()) return null;
-        // Dekodaj la nan yon isolate: gwo kach la pa bloke premye ekran an.
-        final raw = await file.readAsString();
-        final decoded = await compute(_decodeJson, raw);
-        if (decoded is! Map) return null;
-        final data = Map<String, dynamic>.from(decoded);
-        if (data['owner']?.toString() != ownerId) return null;
+        // 3 fichye yo an paralèl; ansyen kach monolitik la (tout
+        // kle nan core la) li menm jan an: migrasyon an fèt sou
+        // premye ekriti a, san pèdi anyen.
+        final shards = await Future.wait([
+          _readShard(ownerId, ''),
+          _readShard(ownerId, '_chat'),
+          _readShard(ownerId, '_status'),
+        ]);
+        if (shards.every((s) => s == null)) return null;
+        final data = <String, dynamic>{'owner': ownerId};
+        for (final shard in shards) {
+          if (shard != null) data.addAll(shard);
+        }
+        data['owner'] = ownerId;
         _loadedOwner = ownerId;
         _loadedData = data;
-        return data;
+        return Map<String, dynamic>.from(data);
       } catch (_) {
         return null;
       } finally {
@@ -80,32 +132,42 @@ class OfflineCache {
       final existing = await load(ownerId) ?? <String, dynamic>{};
       existing.addAll(partial);
       existing['owner'] = ownerId;
-      await save(ownerId, existing);
+      // Sèlman fichye ki manyen yo re-ekri (vag 2): yon mesaj
+      // pa re-ekri statut yo, yon statut pa re-ekri mesaj yo.
+      final touched = <String>{
+        for (final key in partial.keys) _shardOf(key),
+      };
+      await _saveShards(ownerId, existing, only: touched);
     });
     _saveChain = run.catchError((_) {});
     return run;
   }
 
-  /// Ekri kach la atomikman (fichye tanporè + rename) pou yon
-  /// koupe kouran nan mitan ekriti a pa koronpi ansyen kach la.
-  Future<void> save(String ownerId, Map<String, dynamic> data) async {
+  Future<void> _saveShards(String ownerId, Map<String, dynamic> data,
+      {Set<String>? only}) async {
     try {
-      final file = await _fileFor(ownerId);
-      final tmp = File('${file.path}.tmp');
-      // Ankòdaj la nan yon isolate: ekriti kach la pa fè jank sou UI a.
-      final encoded = await compute(_encodeJson, data);
-      await tmp.writeAsString(encoded, flush: true);
-      await tmp.rename(file.path);
-      // Memwa a rete senkronize ak disk la: pwochen load la pa
-      // re-dekode fichye a, epi li pa janm bay ansyen valè.
+      for (final shard in const ['', '_chat', '_status']) {
+        if (only != null && !only.contains(shard)) continue;
+        final part = <String, dynamic>{'owner': ownerId};
+        for (final entry in data.entries) {
+          if (entry.key == 'owner') continue;
+          if (_shardOf(entry.key) == shard) part[entry.key] = entry.value;
+        }
+        await _writeShard(ownerId, shard, part);
+      }
       if (_loadedOwner == ownerId || _loadedOwner == null) {
         _loadedOwner = ownerId;
-        _loadedData = data;
+        _loadedData = Map<String, dynamic>.from(data);
       }
     } catch (_) {
       // Kach la pa janm bloke app la.
     }
   }
+
+  /// Ekri kach la atomikman (fichye tanporè + rename) pou yon
+  /// koupe kouran nan mitan ekriti a pa koronpi ansyen kach la.
+  Future<void> save(String ownerId, Map<String, dynamic> data) =>
+      _saveShards(ownerId, data);
 
   /// Dekoneksyon: mesaj yo efase, men foto pwofil la ak foto
   /// Akèy yo rete (sèlman non + foto, okenn mesaj) pou menm
@@ -118,8 +180,8 @@ class OfflineCache {
     try {
       final existing = await load(ownerId);
       if (existing == null) return;
-      _loadedOwner = null;
-      _loadedData = null;
+      // Pa efase memwa a anvan ekriti a fini: yon saveMerged
+      // konkiran pa ka re-chaje ansyen fichye a epi ekraze kept.
       final kept = <String, dynamic>{'owner': ownerId};
       final profile = existing['my_profile'];
       if (profile is Map) kept['my_profile'] = profile;
@@ -139,10 +201,12 @@ class OfflineCache {
       _loadedData = null;
     }
     try {
-      final file = await _fileFor(ownerId);
-      if (await file.exists()) await file.delete();
-      final tmp = File('${file.path}.tmp');
-      if (await tmp.exists()) await tmp.delete();
+      for (final shard in const ['', '_chat', '_status']) {
+        final file = await _shardFile(ownerId, shard);
+        if (await file.exists()) await file.delete();
+        final tmp = File('${file.path}.tmp');
+        if (await tmp.exists()) await tmp.delete();
+      }
     } catch (_) {}
   }
 }

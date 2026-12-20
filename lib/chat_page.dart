@@ -521,15 +521,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           file: picked,
           onSend: (caption, startMs) async {
             try {
-              await ChatService.instance.sendVideo(
+              await ChatService.instance.sendVideoFile(
                 convId,
-                bytes: await picked.readAsBytes(),
+                filePath: picked.path,
                 extension: picked.path.split('.').last.toLowerCase(),
                 caption: caption,
                 startMs: startMs,
                 replyToId: replyTo?.id,
-                localMediaPath: picked.path,
-              );
+                  );
             } catch (e) {
               _showError(e);
             }
@@ -2118,11 +2117,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             !_markingRead &&
             unread.isNotEmpty) {
           _markingRead = true;
-          unawaited(
-            ChatService.instance
-                .markRead(convId, upToMessageId: unread.last.id)
-                .whenComplete(() => _markingRead = false),
-          );
+          final upTo = unread.last.id;
+          // Vag 2: pa janm RPC nan build la; apre frame lan.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            unawaited(
+              ChatService.instance
+                  .markRead(convId, upToMessageId: upTo)
+                  .whenComplete(() => _markingRead = false),
+            );
+          });
         }
         if (messages.isEmpty) {
           return Center(
