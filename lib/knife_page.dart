@@ -267,6 +267,11 @@ class _KnifeTableState extends State<KnifeTable>
   late final AnimationController _flight;
   late final AnimationController _pulse;
   bool _flightMine = true;
+  // Lanse enstantane: vòl la kòmanse menm moman peze a (oswa menm
+  // moman evènman realtime advèsè a), san tann repons sèvè a.
+  // Efè yo (kawòt/clash/plante) tann eta sèvè a, ki rete otorite.
+  bool _optimisticFlight = false;
+  bool _throwing = false;
   bool _hideLastKnife = false;
   bool _clashFall = false;
   int? _popupCarrot;
@@ -313,22 +318,38 @@ class _KnifeTableState extends State<KnifeTable>
       _lastCountdown = _countdown(injected);
     } else {
       _profileSub = AuthService.instance.myProfileStream().listen((profile) {
-      if (!mounted || profile == null) return;
-      setState(() {
-        _profileName = (profile['display_name'] ?? '').toString();
-        _profilePhoto = profile['photo_url']?.toString();
+        if (!mounted || profile == null) return;
+        setState(() {
+          _profileName = (profile['display_name'] ?? '').toString();
+          _profilePhoto = profile['photo_url']?.toString();
+        });
       });
-    });
-    _refresh();
-    _sessionSub = GameService.instance
-        .sessionStream(widget.session.conversationId)
-        .listen((s) {
-      if (s == null || s.id != widget.session.id) return;
-      final sig = '${s.status}|${s.turnId}|${s.updatedAt}';
-      if (sig != _lastSig) {
-        _lastSig = sig;
-        _refresh();
-      }
+      _refresh();
+      _sessionSub = GameService.instance
+          .sessionStream(widget.session.conversationId)
+          .listen((s) {
+        if (s == null || s.id != widget.session.id) return;
+        final sig = '${s.status}|${s.turnId}|${s.updatedAt}';
+        if (sig != _lastSig) {
+          _lastSig = sig;
+          // Advèsè a fèk lanse: tou a retounen ban mwen (oswa pati
+          // a fini) — vòl li a kòmanse touswit sou evènman realtime
+          // la, san tann dezyèm apèl knife_view la.
+          final st = _state;
+          final myId = st == null
+              ? null
+              : (st.iAmX ? widget.session.xPlayerId : widget.session.oPlayerId);
+          if (st != null &&
+              st.isActive &&
+              !st.myTurn &&
+              _countdown(st) == null &&
+              !_flight.isAnimating &&
+              !_throwing &&
+              (s.turnId == myId || s.status == 'finished')) {
+            _startFlight(false);
+          }
+          _refresh();
+        }
       });
     }
     // Wou a vire fluide san rebati tout ekran an (vag 3): frame
@@ -421,6 +442,89 @@ class _KnifeTableState extends State<KnifeTable>
     }
   }
 
+  void _startFlight(bool mine) {
+    _flightMine = mine;
+    _optimisticFlight = true;
+    _hideLastKnife = true;
+    _clashFall = false;
+    _popupCarrot = null;
+    _fx(strength: 1); // son lanse a, menm moman an
+    _flight.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
+      final st = _state;
+      // Eta sèvè a deja rive: efè yo kounya. Sinon _applyState
+      // ap fè yo lè l rive, san relanse vòl la.
+      if (_optimisticFlight &&
+          st != null &&
+          st.seq > _flightSeq &&
+          (st.lastEvent == 'planted' ||
+              st.lastEvent == 'carrot' ||
+              st.lastEvent == 'clash')) {
+        _optimisticFlight = false;
+        _throwEffects(st);
+      } else {
+        setState(() => _hideLastKnife = false);
+      }
+    });
+  }
+
+  int _flightSeq = -1;
+
+  void _throwEffects(KnifeState st) {
+    setState(() {
+      _hideLastKnife = false;
+      if (st.lastEvent == 'clash') _clashFall = true;
+      if (st.lastEvent == 'carrot') _popupCarrot = st.lastCarrot;
+    });
+    if (st.lastEvent == 'carrot') {
+      _fx(strength: 3); // kawòt +10
+      _showBanner(
+        '${_flightMine ? _me : _other} · +${KnifeRules.carrotPoints}',
+      );
+    } else if (st.lastEvent == 'clash') {
+      _fx(strength: 3); // metal kouto kont kouto
+      Timer(const Duration(milliseconds: 120), () => _fx(strength: 3));
+      _showBanner(t('knifeClash'));
+    } else {
+      _fx(strength: 2); // kouto plante nan bwa a
+    }
+    Timer(const Duration(milliseconds: 900), () {
+      if (mounted) {
+        setState(() {
+          _clashFall = false;
+          _popupCarrot = null;
+        });
+      }
+    });
+  }
+
+  /// Peze LANCER / arèn: kouto a vole ENSTANTANEMAN, demann sèvè
+  /// a ale an paralèl ak moman peze a. Sèvè a rete otorite sou
+  /// rezilta a; erè a parèt klè, pa janm silans.
+  Future<void> _onThrowPressed() async {
+    if (_throwing || _busy || _flight.isAnimating) return;
+    final pressedAtMs = _now.millisecondsSinceEpoch;
+    _flightSeq = _appliedSeq;
+    setState(() => _throwing = true);
+    _startFlight(true);
+    try {
+      final st = await KnifeService.instance
+          .throwKnife(widget.session.id, pressedAtMs: pressedAtMs);
+      if (mounted) _applyState(st);
+    } catch (e) {
+      logError('knife_throw', e);
+      _optimisticFlight = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(t('error'))),
+        );
+        _refresh();
+      }
+    } finally {
+      if (mounted) setState(() => _throwing = false);
+    }
+  }
+
   void _showBanner(String text) {
     _bannerTimer?.cancel();
     setState(() => _banner = text);
@@ -444,38 +548,19 @@ class _KnifeTableState extends State<KnifeTable>
       case 'carrot':
       case 'clash':
         _flightMine = st.lastByX == st.iAmX;
-        _hideLastKnife = st.lastEvent != 'clash';
-        _clashFall = false;
-        _popupCarrot = null;
-        _fx(strength: 1); // son lanse a
-        _flight.forward(from: 0).whenComplete(() {
-          if (!mounted) return;
-          setState(() {
-            _hideLastKnife = false;
-            if (st.lastEvent == 'clash') _clashFall = true;
-            if (st.lastEvent == 'carrot') _popupCarrot = st.lastCarrot;
-          });
-          if (st.lastEvent == 'carrot') {
-            _fx(strength: 3); // kawòt +10
-            _showBanner(
-              '${_flightMine ? _me : _other} · +${KnifeRules.carrotPoints}',
-            );
-          } else if (st.lastEvent == 'clash') {
-            _fx(strength: 3); // metal kouto kont kouto
-            Timer(const Duration(milliseconds: 120), () => _fx(strength: 3));
-            _showBanner(t('knifeClash'));
-          } else {
-            _fx(strength: 2); // kouto plante nan bwa a
+        if (_optimisticFlight) {
+          // Vòl la te deja kòmanse nan moman peze a / realtime la:
+          // pa relanse l, pa double son an. Si vòl la fini deja,
+          // efè yo touswit; sinon fen vòl la ap fè yo.
+          _hideLastKnife = st.lastEvent != 'clash' && _flight.isAnimating;
+          if (!_flight.isAnimating) {
+            _optimisticFlight = false;
+            _throwEffects(st);
           }
-          Timer(const Duration(milliseconds: 900), () {
-            if (mounted) {
-              setState(() {
-                _clashFall = false;
-                _popupCarrot = null;
-              });
-            }
-          });
-        });
+        } else {
+          _flightSeq = _appliedSeq - 1;
+          _startFlight(_flightMine);
+        }
       case 'time_up':
         _fx(strength: 2);
         _showBanner(t('knifeTimeUp'));
@@ -550,13 +635,13 @@ class _KnifeTableState extends State<KnifeTable>
   // ---- Meni òganize a, jan konsepsyon an ----
   Widget _buildMenu(KnifeState st) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         children: [
           Text(
             'KNIFE HIT',
             style: TextStyle(
-              fontSize: 34,
+              fontSize: 30,
               fontWeight: FontWeight.w900,
               letterSpacing: 2,
               color: _amber,
@@ -573,14 +658,14 @@ class _KnifeTableState extends State<KnifeTable>
             t('knifeAim'),
             style: const TextStyle(color: Color(0xFFCDBFE0), fontSize: 14),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               _menuPlayer(_me, _myPhoto, _teal),
               Container(
-                width: 52,
-                height: 52,
+                width: 44,
+                height: 44,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -602,7 +687,7 @@ class _KnifeTableState extends State<KnifeTable>
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -613,9 +698,9 @@ class _KnifeTableState extends State<KnifeTable>
               _chip(Icons.cut_rounded, t('knifeEach')),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(18),
@@ -631,7 +716,7 @@ class _KnifeTableState extends State<KnifeTable>
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -646,10 +731,10 @@ class _KnifeTableState extends State<KnifeTable>
               })),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
-            height: 58,
+            height: 52,
             child: FilledButton.icon(
               onPressed: _busy || st.iAmReady
                   ? null
@@ -697,9 +782,9 @@ class _KnifeTableState extends State<KnifeTable>
               shape: BoxShape.circle,
               border: Border.all(color: color, width: 2.5),
             ),
-            child: _avatar(photo, name, 58, color),
+            child: _avatar(photo, name, 46, color),
           ),
-          const SizedBox(height: 7),
+          const SizedBox(height: 5),
           Text(
             name.toUpperCase(),
             maxLines: 1,
@@ -742,7 +827,7 @@ class _KnifeTableState extends State<KnifeTable>
 
   Widget _chip(IconData? icon, String label) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(999),
@@ -770,7 +855,7 @@ class _KnifeTableState extends State<KnifeTable>
 
   Widget _rule(String emoji, String text) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -781,8 +866,8 @@ class _KnifeTableState extends State<KnifeTable>
               text,
               style: const TextStyle(
                 color: Color(0xFFE7DEF2),
-                fontSize: 13.5,
-                height: 1.35,
+                fontSize: 12.5,
+                height: 1.25,
               ),
             ),
           ),
@@ -828,6 +913,7 @@ class _KnifeTableState extends State<KnifeTable>
         countdown == null &&
         st.myLeft > 0 &&
         !_busy &&
+        !_throwing &&
         !_flight.isAnimating;
     return Column(
       children: [
@@ -843,9 +929,8 @@ class _KnifeTableState extends State<KnifeTable>
                 LiveGamePhotoBuilder(
                   session: widget.session,
                   fallbackUrl: widget.otherPhotoUrl,
-                  builder: (photo) => _scoreCard(_other, photo,
-                      st.otherScore, st.otherLeft, _coral,
-                      !st.myTurn && st.isActive),
+                  builder: (photo) => _scoreCard(_other, photo, st.otherScore,
+                      st.otherLeft, _coral, !st.myTurn && st.isActive),
                 ),
               ],
             ),
@@ -859,10 +944,7 @@ class _KnifeTableState extends State<KnifeTable>
                 child: GestureDetector(
                   key: const ValueKey('knife-arena-tap'),
                   behavior: HitTestBehavior.opaque,
-                  onTap: canThrow
-                      ? () => _call(() =>
-                          KnifeService.instance.throwKnife(widget.session.id))
-                      : null,
+                  onTap: canThrow ? _onThrowPressed : null,
                   child: AnimatedBuilder(
                     animation: Listenable.merge([_flight, _pulse, _frame]),
                     builder: (context, _) => CustomPaint(
@@ -916,16 +998,16 @@ class _KnifeTableState extends State<KnifeTable>
                         final cd = _countdown(st);
                         return Text(
                           cd == null ? '' : '$cd',
-                      style: TextStyle(
-                        fontSize: 92,
-                        fontWeight: FontWeight.w900,
-                        color: _amber,
-                          shadows: [
-                            Shadow(
-                              color: _orange.withValues(alpha: 0.8),
-                              blurRadius: 30,
-                            ),
-                          ],
+                          style: TextStyle(
+                            fontSize: 92,
+                            fontWeight: FontWeight.w900,
+                            color: _amber,
+                            shadows: [
+                              Shadow(
+                                color: _orange.withValues(alpha: 0.8),
+                                blurRadius: 30,
+                              ),
+                            ],
                           ),
                         );
                       },
@@ -962,10 +1044,7 @@ class _KnifeTableState extends State<KnifeTable>
                 const SizedBox(height: 10),
                 KnifeThrowButton(
                   label: t('knifeThrow'),
-                  onPressed: canThrow
-                      ? () => _call(() =>
-                          KnifeService.instance.throwKnife(widget.session.id))
-                      : null,
+                  onPressed: canThrow ? _onThrowPressed : null,
                 ),
               ],
             ),
@@ -1126,12 +1205,12 @@ class _KnifeTableState extends State<KnifeTable>
   }
 
   Widget _resultOverlay(KnifeState st) {
-    final winner = st.winnerIsMe;
+    final winner = st.effectiveWinnerIsMe;
     final title = winner == null
         ? t('knifeDraw')
         : winner
-            ? t('knifeWin').replaceAll('{name}', _me)
-            : t('knifeWin').replaceAll('{name}', _other);
+            ? t('knifeYouWin')
+            : t('knifeYouLose');
     return Positioned.fill(
       child: Container(
         color: Colors.black.withValues(alpha: 0.45),
@@ -1149,7 +1228,8 @@ class _KnifeTableState extends State<KnifeTable>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('🏆', style: TextStyle(fontSize: 44)),
+              Text(winner == false ? '💪' : '🏆',
+                  style: const TextStyle(fontSize: 44)),
               const SizedBox(height: 8),
               Text(
                 title,

@@ -428,6 +428,38 @@ class _GamePageState extends State<GamePage>
   Widget _buildSession(GameSession s) {
     final mine = _myId;
     final iAmInviter = s.inviterId == mine;
+    // Balon: chan an rete stab san defile pandan w ap jwe
+    // (Kendy 2026-12-20). Pa gen ListView: tablo a pran wotè
+    // ki rete a, aksyon yo anba, Quitter la partie anlè a rete
+    // nòmal jan l ye a.
+    if (s.isBalon &&
+        (s.isActive || s.isFinished || s.status == 'abandoned')) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
+        child: Column(
+          children: [
+            Expanded(
+              child: BalonTable(
+                key: ValueKey('balon-${s.id}'),
+                session: s,
+                myId: _myId,
+                otherId: widget.otherId,
+                myName: widget.myName,
+                otherName: widget.otherName,
+                myPhotoUrl: widget.myPhotoUrl,
+                otherPhotoUrl: widget.otherPhotoUrl,
+              ),
+            ),
+            if (s.status == 'abandoned') ...[
+              const SizedBox(height: 12),
+              _messageCard(Icons.flag_rounded, t('gameAbandoned')),
+            ],
+            const SizedBox(height: 12),
+            ..._actions(s),
+          ],
+        ),
+      );
+    }
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
@@ -437,19 +469,7 @@ class _GamePageState extends State<GamePage>
         ],
         if (s.isInvited && !iAmInviter) _invitationCard(s),
         if (s.isInvited && iAmInviter) _waitingCard(s),
-        if (s.isBalon &&
-            (s.isActive || s.isFinished || s.status == 'abandoned'))
-          BalonTable(
-            key: ValueKey('balon-${s.id}'),
-            session: s,
-            myId: _myId,
-            otherId: widget.otherId,
-            myName: widget.myName,
-            otherName: widget.otherName,
-            myPhotoUrl: widget.myPhotoUrl,
-            otherPhotoUrl: widget.otherPhotoUrl,
-          )
-        else if (s.isKesyon &&
+        if (s.isKesyon &&
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           KesyonTable(
             key: ValueKey('kesyon-${s.id}'),
@@ -872,6 +892,30 @@ class _GamePageState extends State<GamePage>
       );
     }
 
+    // « Plus de jeux »: bèl style lizib nan tout jwèt yo
+    // (Kendy 2026-12-20), pa ti tèks gri « Jeux » la ankò.
+    Widget moreGames(VoidCallback onTap) {
+      return SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: onTap,
+          icon: const Icon(Icons.sports_esports_rounded, size: 20),
+          label: Text(t('moreGames'),
+              style: const TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w800)),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: _blue,
+            backgroundColor: _blue.withValues(alpha: 0.08),
+            side: BorderSide(color: _blue.withValues(alpha: 0.45), width: 1.4),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            minimumSize: const Size(0, 52),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+      );
+    }
+
     Widget ghost(String label, VoidCallback onTap) {
       return SizedBox(
         width: double.infinity,
@@ -924,26 +968,13 @@ class _GamePageState extends State<GamePage>
           const SizedBox(width: 10),
           Expanded(
             flex: 2,
-            child: OutlinedButton(
-              onPressed: () => setState(() => _forceHub = true),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _fg,
-                side: BorderSide(color: _sub.withValues(alpha: 0.4)),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                minimumSize: const Size(0, 46),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-              ),
-              child: Text(t('games'),
-                  style: const TextStyle(
-                      fontSize: 15.5, fontWeight: FontWeight.w800)),
-            ),
+            child: moreGames(() => setState(() => _forceHub = true)),
           ),
         ],
       ));
     }
     if (s.isFinished) {
-      widgets.add(ghost(t('games'), () => setState(() => _forceHub = true)));
+      widgets.add(moreGames(() => setState(() => _forceHub = true)));
     }
     // Kite a anlè bò Jeux la kounya, pa anba ankò.
     return widgets;

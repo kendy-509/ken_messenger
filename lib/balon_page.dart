@@ -246,6 +246,8 @@ class _BalonTableState extends State<BalonTable>
         if (st == null) {
           return SkeletonBoard(dark: AppSettings.instance.dark.value);
         }
+        // Chan an stab: sèn lan pran tout wotè ki rete a, paj la
+        // pa defile pandan w ap vise/tire (Kendy 2026-12-20).
         return Column(
           children: [
             ValueListenableBuilder<int>(
@@ -253,7 +255,7 @@ class _BalonTableState extends State<BalonTable>
               builder: (context, _, __) => _scoreBar(st),
             ),
             const SizedBox(height: 10),
-            _scene(st),
+            Expanded(child: _scene(st)),
           ],
         );
       },
@@ -427,7 +429,10 @@ class _BalonTableState extends State<BalonTable>
   Widget _scene(BalonState st) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final size = Size(constraints.maxWidth, 520);
+        final size = Size(
+          constraints.maxWidth,
+          constraints.maxHeight.isFinite ? constraints.maxHeight : 520,
+        );
         return AnimatedBuilder(
           animation: Listenable.merge([_frame, _aimNotifier]),
           builder: (context, _) {

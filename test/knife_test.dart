@@ -405,7 +405,8 @@ void main() {
       expect(page, contains("SnackBar(content: Text(t('error')))"));
       expect(page, contains("logError('knife_action', e)"));
       // Bouton an branche sou RPC a, arèn nan tou.
-      expect('throwKnife(widget.session.id)'.allMatches(page).length, 2);
+      expect('_onThrowPressed'.allMatches(page).length, greaterThanOrEqualTo(3));
+      expect(page, contains('pressedAtMs: pressedAtMs'));
     });
 
     test('SQL koreksyon an: atan2, okenn mod double', () {

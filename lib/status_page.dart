@@ -94,7 +94,8 @@ class _StatusRowState extends State<StatusRow> {
                   unseen: group.hasUnseen,
                   ownerIsAdmin: group.ownerIsAdmin,
                   fg: fg,
-                  onTap: () => safePush(context,
+                  onTap: () => safePush(
+                    context,
                     MaterialPageRoute<void>(
                       builder: (_) => StatusViewerPage(
                         groups: groups,
@@ -144,8 +145,7 @@ class _OwnCircleState extends State<_OwnCircle> {
       // Premye frame lan: pwofil kach la touswit, san « K ».
       initialData: AuthService.instance.cachedMyProfile,
       builder: (context, snapshot) {
-        final profile = snapshot.data ??
-            AuthService.instance.cachedMyProfile;
+        final profile = snapshot.data ?? AuthService.instance.cachedMyProfile;
         final name = (profile?['display_name'] as String?) ?? '';
         return Column(
           children: [
@@ -157,7 +157,8 @@ class _OwnCircleState extends State<_OwnCircle> {
                     if (group == null) {
                       showStatusCreateSheet(context, dark);
                     } else {
-                      safePush(context,
+                      safePush(
+                        context,
                         MaterialPageRoute<void>(
                           builder: (_) => StatusViewerPage(
                             groups: groups,
@@ -592,10 +593,38 @@ class StatusCaptionField extends StatefulWidget {
   final String hint;
 
   static const emojis = [
-    '😀','😂','🥰','😍','😘','😎','🤔','😴',
-    '😢','😭','😡','🥳','😇','🤣','😊','🙏',
-    '❤️','💙','🔥','✨','🎉','👍','👏','💯',
-    '🌹','⭐','☀️','🌙','🎵','📸','💪','🙌',
+    '😀',
+    '😂',
+    '🥰',
+    '😍',
+    '😘',
+    '😎',
+    '🤔',
+    '😴',
+    '😢',
+    '😭',
+    '😡',
+    '🥳',
+    '😇',
+    '🤣',
+    '😊',
+    '🙏',
+    '❤️',
+    '💙',
+    '🔥',
+    '✨',
+    '🎉',
+    '👍',
+    '👏',
+    '💯',
+    '🌹',
+    '⭐',
+    '☀️',
+    '🌙',
+    '🎵',
+    '📸',
+    '💪',
+    '🙌',
   ];
 
   /// Mete emoji a nan chan an, kote kisè a ye a, san depase 140.
@@ -652,19 +681,20 @@ class _StatusCaptionFieldState extends State<StatusCaptionField> {
               const SizedBox(height: 12),
               Flexible(
                 child: GridView.count(
-                crossAxisCount: 8,
-                shrinkWrap: true,
-                children: [
-                  for (final emoji in StatusCaptionField.emojis)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => StatusCaptionField.insertEmoji(
-                          widget.controller, emoji),
-                      child: Center(
-                        child: Text(emoji, style: const TextStyle(fontSize: 27)),
+                  crossAxisCount: 8,
+                  shrinkWrap: true,
+                  children: [
+                    for (final emoji in StatusCaptionField.emojis)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => StatusCaptionField.insertEmoji(
+                            widget.controller, emoji),
+                        child: Center(
+                          child:
+                              Text(emoji, style: const TextStyle(fontSize: 27)),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
                 ),
               ),
             ],
@@ -921,7 +951,6 @@ class _StatusVoiceWaveformState extends State<StatusVoiceWaveform>
     );
   }
 }
-
 
 /// Statut tèks: 6 background Kendy yo, koulè tèks, pibliye.
 class StatusTextPage extends StatefulWidget {
@@ -1782,8 +1811,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       unawaited(() async {
         try {
           await controller.initialize();
-          await controller
-              .seekTo(Duration(milliseconds: item.mediaStartMs));
+          await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
         } catch (_) {}
       }());
     }
@@ -1850,8 +1878,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
 
     _preloadNext();
     if (item.kind == 'video' && item.mediaUrl != null) {
-      final prepared =
-          _nextVideoItemId == item.id ? _nextVideo : null;
+      final prepared = _nextVideoItemId == item.id ? _nextVideo : null;
       if (prepared != null) {
         _nextVideo = null;
         _nextVideoItemId = null;
@@ -1931,8 +1958,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       if (attempt >= 4) return;
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!mounted || itemSeq != _itemSeq || _video != controller) return;
-      final fresh =
-          VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
+      final fresh = VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
       _video = fresh;
       controller.removeListener(onChanged);
       unawaited(controller.dispose());
@@ -2467,14 +2493,16 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
               minScale: 1,
               maxScale: 4,
               panEnabled: _zoomed,
-              onInteractionStart: (_) => _pause(),
+              onInteractionStart: (_) {
+                _zoomed = true;
+                _pause();
+              },
               onInteractionEnd: (_) {
-                final scale = _zoomController.value.getMaxScaleOnAxis();
-                _zoomed = scale > 1.01;
-                if (!_zoomed) {
-                  _zoomController.value = Matrix4.identity();
-                  if (!_replyFocus.hasFocus) _resume();
-                }
+                // Lage dwèt la = foto a dezoume, retounen nòmal
+                // touswit (Kendy 2026-12-20): li pa rete zoom.
+                _zoomed = false;
+                _zoomController.value = Matrix4.identity();
+                if (!_replyFocus.hasFocus) _resume();
                 if (mounted) setState(() {});
               },
               child: CachedNetImage(
@@ -2490,19 +2518,35 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                 ),
               ),
             ),
+            // Lejand lan anba sou foto a menm, nan zòn foto a,
+            // ak fond nwa transparan: li pa janm monte sou chan
+            // repons lan, ki anba zòn foto a apa (2026-12-20).
             if (item.textContent.isNotEmpty)
               Positioned(
-                left: 24,
-                right: 24,
-                bottom: 108,
-                child: Text(
-                  item.textContent,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    shadows: [Shadow(color: Colors.black54, blurRadius: 12)],
+                left: 20,
+                right: 20,
+                bottom: 18,
+                child: Center(
+                  child: Container(
+                    key: const ValueKey('status-caption'),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      item.textContent,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        shadows: [
+                          Shadow(color: Colors.black54, blurRadius: 12)
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2527,8 +2571,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                 ),
               ),
             ),
-            if (item.ownerPhotoUrl != null &&
-                item.ownerPhotoUrl!.isNotEmpty)
+            if (item.ownerPhotoUrl != null && item.ownerPhotoUrl!.isNotEmpty)
               ClipRect(
                 child: ImageFiltered(
                   imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
@@ -2558,7 +2601,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
             if (buffering)
               Positioned(
                 right: 16,
-                bottom: 108,
+                bottom: 72,
                 child: Container(
                   width: 30,
                   height: 30,
@@ -2573,19 +2616,35 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                   ),
                 ),
               ),
+            // Lejand lan anba sou foto a menm, nan zòn foto a,
+            // ak fond nwa transparan: li pa janm monte sou chan
+            // repons lan, ki anba zòn foto a apa (2026-12-20).
             if (item.textContent.isNotEmpty)
               Positioned(
-                left: 24,
-                right: 24,
-                bottom: 108,
-                child: Text(
-                  item.textContent,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    shadows: [Shadow(color: Colors.black54, blurRadius: 12)],
+                left: 20,
+                right: 20,
+                bottom: 18,
+                child: Center(
+                  child: Container(
+                    key: const ValueKey('status-caption'),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      item.textContent,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        shadows: [
+                          Shadow(color: Colors.black54, blurRadius: 12)
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2674,264 +2733,270 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: true,
-      body: Stack(
-        fit: StackFit.expand,
+      body: Column(
         children: [
-          _content(),
-          // Zòn tape: agòch anvan, adwat apre; kenbe pou poz.
-          // Yon sèl detektè pou pinch-zoum foto a ka genyen jès la
-          // lè 2 dwèt sou ekran an; tape senp la navige toujou.
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTapUp: _zoomed
-                  ? null
-                  : (details) {
-                      final closedAt = _sheetClosedAt;
-                      if (closedAt != null &&
-                          DateTime.now().difference(closedAt) <
-                              const Duration(milliseconds: 400)) {
-                        return;
-                      }
-                      final width = MediaQuery.of(context).size.width;
-                      if (details.globalPosition.dx < width * 0.3) {
-                        _previous();
-                      } else {
-                        _next();
-                      }
-                    },
-              onLongPressStart: _zoomed ? null : (_) => _pause(),
-              onLongPressEnd: _zoomed
-                  ? null
-                  : (_) {
-                      if (!_replyFocus.hasFocus) _resume();
-                    },
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _content(),
+                // Zòn tape: agòch anvan, adwat apre; kenbe pou poz.
+                // Yon sèl detektè pou pinch-zoum foto a ka genyen jès la
+                // lè 2 dwèt sou ekran an; tape senp la navige toujou.
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapUp: _zoomed
+                        ? null
+                        : (details) {
+                            final closedAt = _sheetClosedAt;
+                            if (closedAt != null &&
+                                DateTime.now().difference(closedAt) <
+                                    const Duration(milliseconds: 400)) {
+                              return;
+                            }
+                            final width = MediaQuery.of(context).size.width;
+                            if (details.globalPosition.dx < width * 0.3) {
+                              _previous();
+                            } else {
+                              _next();
+                            }
+                          },
+                    onLongPressStart: _zoomed ? null : (_) => _pause(),
+                    onLongPressEnd: _zoomed
+                        ? null
+                        : (_) {
+                            if (!_replyFocus.hasFocus) _resume();
+                          },
+                  ),
+                ),
+                SafeArea(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < _group.items.length; i++) ...[
+                              if (i > 0) const SizedBox(width: 5),
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: i == _itemIndex
+                                      ? ValueListenableBuilder<double>(
+                                          valueListenable: _progress,
+                                          builder: (context, progress, _) =>
+                                              LinearProgressIndicator(
+                                            value: progress.clamp(0, 1),
+                                            minHeight: 3.4,
+                                            backgroundColor: headerColor
+                                                .withValues(alpha: 0.32),
+                                            valueColor:
+                                                AlwaysStoppedAnimation<Color>(
+                                                    headerColor),
+                                          ),
+                                        )
+                                      : LinearProgressIndicator(
+                                          value: i < _itemIndex ? 1 : 0,
+                                          minHeight: 3.4,
+                                          backgroundColor: headerColor
+                                              .withValues(alpha: 0.32),
+                                          valueColor:
+                                              AlwaysStoppedAnimation<Color>(
+                                                  headerColor),
+                                        ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+                        child: Row(
+                          children: [
+                            PersonAvatar(
+                              name: _group.ownerName,
+                              radius: 21,
+                              photoUrl: _group.ownerPhotoUrl,
+                              openOnTap: true,
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    // Pwòp statut pa m: « Vous », pa non mwen.
+                                    _group.isMine ? t('you') : _group.ownerName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: headerColor,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      shadows: darkBg
+                                          ? const [
+                                              Shadow(
+                                                  color: Colors.black45,
+                                                  blurRadius: 10)
+                                            ]
+                                          : null,
+                                    ),
+                                  ),
+                                  Text(
+                                    statusTimeAgo(item.createdAt),
+                                    style: TextStyle(
+                                      color:
+                                          headerColor.withValues(alpha: 0.75),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_group.isMine)
+                              IconButton(
+                                onPressed: _delete,
+                                icon: Icon(
+                                  Icons.delete_outline_rounded,
+                                  color: headerColor,
+                                  size: 25,
+                                ),
+                              ),
+                            IconButton(
+                              onPressed: () => safePop(context),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                color: headerColor,
+                                size: 27,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
+          // Chan repons lan / chips yo ANBA zòn foto a, apa nèt:
+          // lejand lan rete sou foto a, li pa monte sou chan an.
           SafeArea(
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < _group.items.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 5),
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: _group.isMine
+                  ? Row(
+                      children: [
+                        _CountChip(
+                          icon: Icons.visibility_outlined,
+                          label: '$_views ${t('views')}',
+                          onTap: _showViewers,
+                        ),
+                        const SizedBox(width: 10),
+                        _CountChip(
+                          icon: Icons.favorite_rounded,
+                          label: '$_likes ${t('likes')}',
+                          onTap: _showLikers,
+                        ),
+                        const Spacer(),
+                        _CountChip(
+                          icon: Icons.chat_bubble_outline_rounded,
+                          label: t('replies'),
+                          onTap: _showReplies,
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
                         Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: i == _itemIndex
-                                ? ValueListenableBuilder<double>(
-                                    valueListenable: _progress,
-                                    builder: (context, progress, _) =>
-                                        LinearProgressIndicator(
-                                      value: progress.clamp(0, 1),
-                                      minHeight: 3.4,
-                                      backgroundColor: headerColor
-                                          .withValues(alpha: 0.32),
-                                      valueColor:
-                                          AlwaysStoppedAnimation<Color>(
-                                              headerColor),
-                                    ),
-                                  )
-                                : LinearProgressIndicator(
-                                    value: i < _itemIndex ? 1 : 0,
-                                    minHeight: 3.4,
-                                    backgroundColor:
-                                        headerColor.withValues(alpha: 0.32),
-                                    valueColor:
-                                        AlwaysStoppedAnimation<Color>(
-                                            headerColor),
-                                  ),
+                          child: TextField(
+                            controller: _reply,
+                            focusNode: _replyFocus,
+                            maxLength: 280,
+                            minLines: 1,
+                            maxLines: 4,
+                            keyboardType: TextInputType.multiline,
+                            textInputAction: TextInputAction.newline,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                            ),
+                            decoration: InputDecoration(
+                              counterText: '',
+                              hintText: t('replyStatus'),
+                              hintStyle: const TextStyle(color: Colors.white70),
+                              filled: true,
+                              fillColor: Colors.black.withValues(alpha: 0.42),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(28),
+                                borderSide: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(28),
+                                borderSide: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 14,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          onTap: _toggleLike,
+                          child: AnimatedScale(
+                            scale: _liked ? 1.18 : 1,
+                            duration: const Duration(milliseconds: 180),
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.42),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Icon(
+                                _liked
+                                    ? Icons.favorite_rounded
+                                    : Icons.favorite_border_rounded,
+                                color: _liked
+                                    ? const Color(0xFFE5484D)
+                                    : Colors.white,
+                                size: 27,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          onTap: _sendReply,
+                          child: Container(
+                            width: 52,
+                            height: 52,
+                            decoration: const BoxDecoration(
+                              color: _blue,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.send_rounded,
+                              color: Colors.white,
+                              size: 24,
+                            ),
                           ),
                         ),
                       ],
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
-                  child: Row(
-                    children: [
-                      PersonAvatar(
-                        name: _group.ownerName,
-                        radius: 21,
-                        photoUrl: _group.ownerPhotoUrl,
-                        openOnTap: true,
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              // Pwòp statut pa m: « Vous », pa non mwen.
-                              _group.isMine ? t('you') : _group.ownerName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: headerColor,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                shadows: darkBg
-                                    ? const [
-                                        Shadow(
-                                            color: Colors.black45,
-                                            blurRadius: 10)
-                                      ]
-                                    : null,
-                              ),
-                            ),
-                            Text(
-                              statusTimeAgo(item.createdAt),
-                              style: TextStyle(
-                                color: headerColor.withValues(alpha: 0.75),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_group.isMine)
-                        IconButton(
-                          onPressed: _delete,
-                          icon: Icon(
-                            Icons.delete_outline_rounded,
-                            color: headerColor,
-                            size: 25,
-                          ),
-                        ),
-                      IconButton(
-                        onPressed: () => safePop(context),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          color: headerColor,
-                          size: 27,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Spacer(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-                  child: _group.isMine
-                      ? Row(
-                          children: [
-                            _CountChip(
-                              icon: Icons.visibility_outlined,
-                              label: '$_views ${t('views')}',
-                              onTap: _showViewers,
-                            ),
-                            const SizedBox(width: 10),
-                            _CountChip(
-                              icon: Icons.favorite_rounded,
-                              label: '$_likes ${t('likes')}',
-                              onTap: _showLikers,
-                            ),
-                            const Spacer(),
-                            _CountChip(
-                              icon: Icons.chat_bubble_outline_rounded,
-                              label: t('replies'),
-                              onTap: _showReplies,
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _reply,
-                                focusNode: _replyFocus,
-                                maxLength: 280,
-                                minLines: 1,
-                                maxLines: 4,
-                                keyboardType: TextInputType.multiline,
-                                textInputAction: TextInputAction.newline,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                ),
-                                decoration: InputDecoration(
-                                  counterText: '',
-                                  hintText: t('replyStatus'),
-                                  hintStyle:
-                                      const TextStyle(color: Colors.white70),
-                                  filled: true,
-                                  fillColor:
-                                      Colors.black.withValues(alpha: 0.42),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(28),
-                                    borderSide: BorderSide(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(28),
-                                    borderSide: BorderSide(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            GestureDetector(
-                              onTap: _toggleLike,
-                              child: AnimatedScale(
-                                scale: _liked ? 1.18 : 1,
-                                duration: const Duration(milliseconds: 180),
-                                child: Container(
-                                  width: 52,
-                                  height: 52,
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.42),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    _liked
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
-                                    color: _liked
-                                        ? const Color(0xFFE5484D)
-                                        : Colors.white,
-                                    size: 27,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            GestureDetector(
-                              onTap: _sendReply,
-                              child: Container(
-                                width: 52,
-                                height: 52,
-                                decoration: const BoxDecoration(
-                                  color: _blue,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.send_rounded,
-                                  color: Colors.white,
-                                  size: 24,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                ),
-              ],
+                    ),
             ),
           ),
         ],
@@ -3081,84 +3146,82 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
             ),
             Expanded(
               child: StreamBuilder<List<Map<String, dynamic>>>(
-                      stream: _contactsStream,
-                      builder: (context, snapshot) {
-                        final contacts = (snapshot.data ?? const [])
-                            .where((c) => c['profile_id'] != null)
-                            .toList();
-                        if (contacts.isEmpty) {
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(30),
-                              child: Text(
-                                t('noContacts'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 15, color: sub),
-                              ),
+                stream: _contactsStream,
+                builder: (context, snapshot) {
+                  final contacts = (snapshot.data ?? const [])
+                      .where((c) => c['profile_id'] != null)
+                      .toList();
+                  if (contacts.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(30),
+                        child: Text(
+                          t('noContacts'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 15, color: sub),
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 30),
+                    itemCount: contacts.length,
+                    itemBuilder: (context, i) {
+                      final contact = contacts[i];
+                      final userId = contact['profile_id'] as String;
+                      final name = (contact['contact_name'] as String?) ?? '';
+                      final hidden = _hidden.contains(userId);
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22,
+                          vertical: 9,
+                        ),
+                        child: Row(
+                          children: [
+                            PersonAvatar(
+                              name: name,
+                              radius: 25,
+                              photoUrl: contact['photo_url'] as String?,
+                              openOnTap: true,
                             ),
-                          );
-                        }
-                        return ListView.builder(
-                          padding: const EdgeInsets.only(bottom: 30),
-                          itemCount: contacts.length,
-                          itemBuilder: (context, i) {
-                            final contact = contacts[i];
-                            final userId = contact['profile_id'] as String;
-                            final name =
-                                (contact['contact_name'] as String?) ?? '';
-                            final hidden = _hidden.contains(userId);
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 22,
-                                vertical: 9,
-                              ),
-                              child: Row(
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  PersonAvatar(
-                                    name: name,
-                                    radius: 25,
-                                    photoUrl: contact['photo_url'] as String?,
-                                    openOnTap: true,
-                                  ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          name,
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w700,
-                                            color: fg,
-                                          ),
-                                        ),
-                                        if (hidden)
-                                          Text(
-                                            t('hiddenFrom'),
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              color: sub,
-                                            ),
-                                          ),
-                                      ],
+                                  Text(
+                                    name,
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      color: fg,
                                     ),
                                   ),
-                                  Switch(
-                                    value: hidden,
-                                    activeTrackColor: _blue,
-                                    onChanged: _loaded
-                                        ? (value) => _toggle(userId, value)
-                                        : null,
-                                  ),
+                                  if (hidden)
+                                    Text(
+                                      t('hiddenFrom'),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: sub,
+                                      ),
+                                    ),
                                 ],
                               ),
-                            );
-                          },
-                        );
-                      },
-                    ),
+                            ),
+                            Switch(
+                              value: hidden,
+                              activeTrackColor: _blue,
+                              onChanged: _loaded
+                                  ? (value) => _toggle(userId, value)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
           ],
         ),

@@ -184,20 +184,31 @@ class KnifeState {
   int get otherThrown => iAmX ? thrownO : thrownX;
   int get myLeft => KnifeRules.knivesEach - myThrown;
   int get otherLeft => KnifeRules.knivesEach - otherThrown;
+
+  /// Gayan reyèl la pou ekran an: lè pati a fini sou score la
+  /// (8 kouto fini oswa tan fini), se score la ki deside, pa
+  /// winner_id a — foto 2026-12-20: 30 kont 20, ekran an te di
+  /// advèsè a genyen. Kouto kont kouto sèlman rete defèt imedyat
+  /// sèvè a deside, menm ak plis pwen.
+  bool? get effectiveWinnerIsMe {
+    if (!finishedGame) return winnerIsMe;
+    if (lastEvent == 'clash') return winnerIsMe;
+    if (myScore == otherScore) return null;
+    return myScore > otherScore;
+  }
+
   List<double> get myKnives => iAmX ? knivesX : knivesO;
   List<double> get otherKnives => iAmX ? knivesO : knivesX;
 
-  static List<double> _angles(dynamic raw) => (raw as List? ?? const [])
-      .map((e) => (e as num).toDouble())
-      .toList();
+  static List<double> _angles(dynamic raw) =>
+      (raw as List? ?? const []).map((e) => (e as num).toDouble()).toList();
 
   static DateTime? _time(dynamic raw) =>
       raw == null ? null : DateTime.tryParse(raw.toString())?.toUtc();
 
   factory KnifeState.fromJson(Map<String, dynamic> j) {
-    final carrots = (j['carrots_left'] as List? ?? const [])
-        .map((e) => e == true)
-        .toList();
+    final carrots =
+        (j['carrots_left'] as List? ?? const []).map((e) => e == true).toList();
     while (carrots.length < KnifeRules.carrots) {
       carrots.add(true);
     }
@@ -252,8 +263,27 @@ class KnifeService {
 
   /// Lanse a: kliyan an voye entansyon an sèlman, sèvè a kalkile
   /// enpak la, kawòt la, kouto-kouto a, score la ak gayan an.
-  Future<KnifeState> throwKnife(String sessionId) =>
-      _rpc('knife_throw', {'p_session_id': sessionId});
+  /// [pressedAtMs] se moman peze a sou revèy sèvè a (kliyan an
+  /// deja korije revèy li sou server_now): sèvè a kalkile enpak
+  /// la sou moman peze a, pa sou moman demann lan rive a, konsa
+  /// kawòt ou vize a se li ou frape. Si SQL la poko kouri, ansyen
+  /// apèl la pran relè a pou jwèt la pa janm bloke.
+  Future<KnifeState> throwKnife(String sessionId, {int? pressedAtMs}) async {
+    try {
+      return await _rpc('knife_throw', {
+        'p_session_id': sessionId,
+        'p_pressed_at_ms': pressedAtMs,
+      });
+    } on PostgrestException catch (e) {
+      // SQL la poko kouri sèlman: lòt erè yo (pa tou ou, elatriye)
+      // monte jan yo ye a, san dezyèm apèl initil.
+      if (!e.message.contains('p_pressed_at_ms') &&
+          !e.message.contains('knife_throw')) {
+        rethrow;
+      }
+      return _rpc('knife_throw', {'p_session_id': sessionId});
+    }
+  }
 
   /// Fèmen pati a lè minit la fini (sèvè a verifye lè a vre).
   Future<KnifeState> finish(String sessionId) =>
