@@ -72,6 +72,13 @@ class PushService {
   void Function(Map<String, String> data)? _onOpenChat;
   void Function(Map<String, String> data)? _onOpenCall;
 
+  /// Push mesaj/envitasyon resevwa (foreground oswa tap): ChatService
+  /// branche isit la pou l rafrechi rezime yo touswit. Push la ak
+  /// entèfas la se 2 chemen apa: si kanal realtime la mouri an
+  /// silans, aperçu a rete ansyen pandan notifikasyon an rive
+  /// (Build #68). Filè sekirite a: push la deklanche refresh la.
+  static void Function(Map<String, String> data)? onPushReceived;
+
   SupabaseClient get _client => Supabase.instance.client;
 
   /// Kòmanse FCM apre login: pèmisyon, kanal son yo, token sou sèvè a.
@@ -250,6 +257,9 @@ class PushService {
       unawaited(cancelIncomingCallNotification());
       _onOpenCall?.call(data);
     } else if (data['type'] == 'message' || data['type'] == 'game_invite') {
+      // Rafrechi rezime yo anvan navigasyon an: aperçu a ajou
+      // menm si kanal realtime la te mouri an silans.
+      onPushReceived?.call(data);
       // Envitasyon jwèt: louvri diskisyon an, banyè Entrer/Refuser la la.
       _onOpenChat?.call(data);
     }
@@ -261,6 +271,12 @@ class PushService {
     if (data['type'] == 'call') {
       unawaited(cancelIncomingCallNotification());
       return;
+    }
+    if (data['type'] == 'message' || data['type'] == 'game_invite') {
+      // Menm si diskisyon an deja louvri oswa pa gen notification
+      // payload: rafrechi rezime yo, aperçu a pa janm rete ansyen
+      // dèyè notifikasyon an.
+      onPushReceived?.call(data);
     }
     if ((data['type'] == 'message' || data['type'] == 'game_invite') &&
         data['conversation_id'] != null &&

@@ -220,6 +220,8 @@ class KnifeTable extends StatefulWidget {
     required this.otherName,
     this.myPhotoUrl,
     this.otherPhotoUrl,
+    this.initialState,
+    this.nowOverride,
   });
 
   final bool dark;
@@ -228,6 +230,14 @@ class KnifeTable extends StatefulWidget {
   final String otherName;
   final String? myPhotoUrl;
   final String? otherPhotoUrl;
+
+  /// Tès widget sèlman: eta inisyal + revèy fo pou kont a rebou
+  /// a (3 -> 2 -> 1 -> disparèt). Nan pwodiksyon yo rete null,
+  /// eta a vini sou sèvè a jan l te ye a.
+  @visibleForTesting
+  final KnifeState? initialState;
+  @visibleForTesting
+  final DateTime Function()? nowOverride;
 
   @override
   State<KnifeTable> createState() => _KnifeTableState();
@@ -240,6 +250,7 @@ class _KnifeTableState extends State<KnifeTable>
   int _appliedSeq = -1;
   Duration _clockOffset = Duration.zero;
   Timer? _ticker;
+  int? _lastCountdown;
   final ValueNotifier<int> _frame = ValueNotifier<int>(0);
   final ValueNotifier<int> _second = ValueNotifier<int>(0);
   Timer? _bannerTimer;
@@ -278,7 +289,9 @@ class _KnifeTableState extends State<KnifeTable>
       ? _profilePhoto
       : widget.myPhotoUrl;
 
-  DateTime get _now => DateTime.now().toUtc().add(_clockOffset);
+  DateTime get _now =>
+      widget.nowOverride?.call().toUtc() ??
+      DateTime.now().toUtc().add(_clockOffset);
 
   @override
   void initState() {
@@ -292,7 +305,14 @@ class _KnifeTableState extends State<KnifeTable>
       duration: const Duration(milliseconds: 600),
     )..repeat(reverse: true);
     WidgetsBinding.instance.addObserver(this);
-    _profileSub = AuthService.instance.myProfileStream().listen((profile) {
+    final injected = widget.initialState;
+    if (injected != null) {
+      // Tès widget sèlman: eta a deja la, okenn apèl sèvè.
+      _state = injected;
+      _appliedSeq = injected.seq;
+      _lastCountdown = _countdown(injected);
+    } else {
+      _profileSub = AuthService.instance.myProfileStream().listen((profile) {
       if (!mounted || profile == null) return;
       setState(() {
         _profileName = (profile['display_name'] ?? '').toString();
@@ -309,7 +329,8 @@ class _KnifeTableState extends State<KnifeTable>
         _lastSig = sig;
         _refresh();
       }
-    });
+      });
+    }
     // Wou a vire fluide san rebati tout ekran an (vag 3): frame
     // lan repaint arèn nan sèlman, segond lan mete revèy la ajou
     // 1 fwa pa segond. Header/skor/bouton pa rebati 60 fwa/s.
@@ -320,6 +341,15 @@ class _KnifeTableState extends State<KnifeTable>
       _frame.value++;
       final sec = _secondsLeft(st);
       if (sec != _second.value) _second.value = sec;
+      // Kont a rebou a: rebati arèn nan yon sèl fwa pa tranzisyon
+      // (3 -> 2 -> 1 -> fini), sinon overlay a ak bouton LANCER a
+      // jele sou premye valè yo (regresyon vag 3, Build #68).
+      // Pandan pati a menm, okenn rebati: frame lan repaint sèlman.
+      final cd = _countdown(st);
+      if (cd != _lastCountdown) {
+        _lastCountdown = cd;
+        setState(() {});
+      }
       final deadline = st.deadline;
       if (deadline != null && !_finishSent && !_now.isBefore(deadline)) {
         _finishSent = true;
@@ -882,8 +912,10 @@ class _KnifeTableState extends State<KnifeTable>
                   child: Center(
                     child: ValueListenableBuilder<int>(
                       valueListenable: _second,
-                      builder: (context, _, __) => Text(
-                        '${_countdown(st) ?? countdown}',
+                      builder: (context, _, __) {
+                        final cd = _countdown(st);
+                        return Text(
+                          cd == null ? '' : '$cd',
                       style: TextStyle(
                         fontSize: 92,
                         fontWeight: FontWeight.w900,
@@ -894,8 +926,9 @@ class _KnifeTableState extends State<KnifeTable>
                               blurRadius: 30,
                             ),
                           ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),

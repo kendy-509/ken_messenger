@@ -665,6 +665,19 @@ class ChatService {
       _localMessageReceivers = {};
   final Set<void Function()> _summaryRefreshCallbacks = {};
 
+  /// Kanal rezime dirèk la + mwayen pou re-kreye l si l mouri an
+  /// silans (background, rezo koupe): verifye nan retou devan
+  /// ak lè yon push rive, sinon aperçu a rete ansyen (Build #68).
+  RealtimeChannel? _summariesChannel;
+  void Function()? _summariesChannelReviver;
+
+  /// Sante kanal yo apati callback subscribe la (eta kanal la se
+  /// API entèn SDK a): channelError/closed/timedOut = mouri,
+  /// subscribed = vivan. Phoenix re-jwenn pou kont li souvan;
+  /// drapo a efase lè subscribed la retounen.
+  bool _presenceChannelDead = false;
+  bool _summariesChannelDead = false;
+
   // Hub lis Akèy / lis support la: payload dirèk olye refresh 6 requête.
   void Function(ChatMessage message)? _summariesOnMessage;
   void Function()? _summariesOnLocalChange;
@@ -1411,6 +1424,7 @@ class ChatService {
     _ensureCacheOwner(uid);
     if (uid == null) return;
     AuthService.instance.startProfilesRealtime();
+    PushService.onPushReceived = onPushReceived;
     if (!_profileListenerOn) {
       _profileListenerOn = true;
       AuthService.instance.profileUpdateNotifier
@@ -1451,7 +1465,12 @@ class ChatService {
     );
     var firstSubscribe = true;
     channel.subscribe((status, _) async {
-      if (status == RealtimeSubscribeStatus.subscribed) {
+      if (status != RealtimeSubscribeStatus.subscribed) {
+        _presenceChannelDead = true;
+        return;
+      }
+      _presenceChannelDead = false;
+      {
         try {
           await channel.track({'user_id': uid});
         } catch (_) {}
@@ -1469,9 +1488,47 @@ class ChatService {
     });
   }
 
+  /// Push mesaj/envitasyon resevwa: rafrechi rezime yo touswit,
+  /// resinkronize diskisyon an, verifye kanal yo. Se filè
+  /// sekirite a lè kanal realtime la mouri an silans: aperçu a
+  /// pa janm rete ansyen dèyè notifikasyon an (Build #68).
+  void onPushReceived(Map<String, String> data) {
+    final type = data['type'];
+    if (type != 'message' && type != 'game_invite') return;
+    if (myId == null) return;
+    _reviveChannelsIfDead();
+    _notifySummaryWatchers();
+    final conv = data['conversation_id'];
+    if (conv != null && conv.isNotEmpty) {
+      resyncConversation(conv);
+    } else {
+      resyncOpenChats();
+    }
+    markDeliveredUnread();
+  }
+
+  /// Kanal ki mouri an silans (closed/errored/leaving) yo
+  /// re-kreye: prezans la pase pa startGlobal, rezime yo pa
+  /// reviver sous la. Kanal k ap joining yo rete: socket la
+  /// ap re-jwenn yo pou kont li.
+  void _reviveChannelsIfDead() {
+    final presence = _presenceChannel;
+    if (presence != null && _presenceChannelDead) {
+      _presenceChannelDead = false;
+      _presenceChannel = null;
+      unawaited(_client.removeChannel(presence));
+      startGlobal();
+    }
+    if (_summariesChannel != null && _summariesChannelDead) {
+      _summariesChannelDead = false;
+      _summariesChannelReviver?.call();
+    }
+  }
+
   Future<void> onAppResumed() async {
     final uid = myId;
     if (uid == null) return;
+    _reviveChannelsIfDead();
     final ch = _presenceChannel;
     if (ch == null) {
       startGlobal();
@@ -1491,6 +1548,9 @@ class ChatService {
   /// hot restart) pa dwe janm pèdi done yo. Efase kach kont lan
   /// se clearAccountCache(), rele sèlman nan dekoneksyon eksplisit.
   void stopGlobal() {
+    if (PushService.onPushReceived == onPushReceived) {
+      PushService.onPushReceived = null;
+    }
     final channel = _presenceChannel;
     _presenceChannel = null;
     _onlineIds = const {};
@@ -1929,6 +1989,7 @@ class ChatService {
         AuthService.instance.contactNamesNotifier.addListener(onContactNames);
         AdminService.instance.adminIdsNotifier.addListener(onAdminIds);
         unawaited(refresh());
+        void attachChannel({required bool revive}) {
         channel = _client.channel(
           'ken-summaries-$kind-$uid-${DateTime.now().microsecondsSinceEpoch}',
         );
@@ -2049,15 +2110,33 @@ class ChatService {
                 .then((_) => onContactNames()));
           },
         );
-        var firstSubscribe = true;
+        var firstSubscribe = !revive;
         channel!.subscribe((status, _) {
-          if (status != RealtimeSubscribeStatus.subscribed) return;
+          if (status != RealtimeSubscribeStatus.subscribed) {
+            if (isDirect) _summariesChannelDead = true;
+            return;
+          }
+          if (isDirect) _summariesChannelDead = false;
           if (firstSubscribe) {
             firstSubscribe = false;
           } else {
+            // Rekoneksyon oswa re-kreyasyon apre lanmò silansye:
+            // evènman ki pase yo pèdi, rafrechi lis la.
             scheduleRefresh();
           }
         });
+        }
+        attachChannel(revive: false);
+        if (isDirect) {
+          _summariesChannel = channel;
+          _summariesChannelReviver = () {
+            if (closed) return;
+            final old = channel;
+            if (old != null) unawaited(_client.removeChannel(old));
+            attachChannel(revive: true);
+            _summariesChannel = channel;
+          };
+        }
       },
       onCancel: () {
         closed = true;
@@ -2078,6 +2157,11 @@ class ChatService {
             .removeListener(onContactNames);
         AdminService.instance.adminIdsNotifier.removeListener(onAdminIds);
         final ch = channel;
+        if (isDirect && _summariesChannel == ch) {
+          _summariesChannel = null;
+          _summariesChannelReviver = null;
+          _summariesChannelDead = false;
+        }
         if (ch != null) unawaited(_client.removeChannel(ch));
       },
     );
