@@ -427,6 +427,16 @@ class AuthService {
         const Duration(seconds: 5),
       );
     } catch (_) {}
+    // Dekoneksyon volontè: make lè a nan istorik sesyon an
+    // (menm liy aparèy la, pa nouvo liy). SQL v2 poko kouri =
+    // echèk silansye, dekoneksyon an kontinye nòmalman.
+    if (!localOnly) {
+      try {
+        await SecurityService.instance
+            .markDisconnect()
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
     SecurityService.instance.stopWatching();
     unawaited(SecurityService.instance.clearGateCache());
     GameService.clearAllFeeds();

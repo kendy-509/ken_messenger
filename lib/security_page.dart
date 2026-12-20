@@ -808,6 +808,114 @@ class _SecurityPageState extends State<SecurityPage> {
     }
   }
 
+  /// Klike sou yon aparèy étrange: detay + Révoquer (si aktif)
+  /// + Retirer de l'historique ak konfimasyon.
+  Future<void> _historyDetail(Map<String, dynamic> row) async {
+    final t = AppSettings.instance.t;
+    final active = row['disconnected_at'] == null;
+    final action = await safeShowDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          '${row['label'] ?? row['platform'] ?? ''} '
+          '#${row['device_code'] ?? ''}',
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(t('unknownDevice')),
+            const SizedBox(height: 8),
+            Text(
+              t('firstConnectedAt').replaceAll(
+                '{n}',
+                formatSessionDate(
+                  '${row['first_connected_at'] ?? row['connected_at'] ?? ''}',
+                ),
+              ),
+            ),
+            Text(
+              t('lastConnectedAt').replaceAll(
+                '{n}',
+                formatSessionDate('${row['connected_at'] ?? ''}'),
+              ),
+            ),
+            Text(
+              active
+                  ? t('currentSession')
+                  : t('disconnectedAt').replaceAll(
+                      '{n}',
+                      formatSessionDate('${row['disconnected_at']}'),
+                    ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(dialogContext),
+            child: Text(t('cancel')),
+          ),
+          if (active)
+            TextButton(
+              onPressed: () => safePop(dialogContext, 'revoke'),
+              child: Text(
+                t('revokeDevice'),
+                style: const TextStyle(color: Color(0xFFE5484D)),
+              ),
+            ),
+          TextButton(
+            onPressed: () => safePop(dialogContext, 'remove'),
+            child: Text(
+              t('removeFromHistory'),
+              style: const TextStyle(color: Color(0xFFE5484D)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'revoke') {
+      await _revoke({'id': row['device_id']});
+      return;
+    }
+    // Retirer: konfimasyon anvan, apre sèvè a retire liy lan
+    // epi revoke sesyon aktif aparèy la touswit.
+    final confirmed = await safeShowDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(t('removeFromHistory')),
+        content: Text(t('removeFromHistoryConfirm')),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(dialogContext, false),
+            child: Text(t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => safePop(dialogContext, true),
+            child: Text(
+              t('removeFromHistory'),
+              style: const TextStyle(color: Color(0xFFE5484D)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final result = await SecurityService.instance
+          .deleteSessionHistory('${row['device_id']}');
+      if (!mounted) return;
+      _snack(
+        result['status'] == 'ok'
+            ? t('removeFromHistoryDone')
+            : t('error'),
+      );
+      await _load();
+    } catch (_) {
+      if (mounted) _snack(t('error'));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
@@ -986,25 +1094,54 @@ class _SecurityPageState extends State<SecurityPage> {
                   ),
                 ),
               ),
-          if (_history.isNotEmpty) ...[
-            const SizedBox(height: 26),
-            Text(
-              t('sessionHistory'),
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: fg,
+          const SizedBox(height: 26),
+          Text(
+            t('sessionHistory'),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            t('sessionHistorySub'),
+            style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
+          ),
+          const SizedBox(height: 14),
+          if (_loaded && _history.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 14,
+              ),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.verified_user_rounded,
+                    color: Color(0xFF2F7CF6),
+                    size: 26,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      t('sessionHistoryEmpty'),
+                      style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              t('sessionHistorySub'),
-              style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
-            ),
-            const SizedBox(height: 14),
-            for (var i = 0; i < _history.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+          for (var i = 0; i < _history.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: InkWell(
+                onTap: () => _historyDetail(_history[i]),
+                borderRadius: BorderRadius.circular(20),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 18,
@@ -1019,7 +1156,7 @@ class _SecurityPageState extends State<SecurityPage> {
                       Icon(
                         Icons.phone_android_rounded,
                         color: _history[i]['disconnected_at'] == null
-                            ? const Color(0xFF2F7CF6)
+                            ? const Color(0xFFE5484D)
                             : sub,
                         size: 26,
                       ),
@@ -1028,17 +1165,53 @@ class _SecurityPageState extends State<SecurityPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '${_history[i]['label'] ?? _history[i]['platform'] ?? ''}',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: fg,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '${_history[i]['label'] ?? _history[i]['platform'] ?? ''}'
+                                    ' #${_history[i]['device_code'] ?? ''}',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: fg,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFE5484D)
+                                        .withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    t('unknownDevice'),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFE5484D),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              t('connectedAt').replaceAll(
+                              t('firstConnectedAt').replaceAll(
+                                '{n}',
+                                formatSessionDate(
+                                  '${_history[i]['first_connected_at'] ?? _history[i]['connected_at'] ?? ''}',
+                                ),
+                              ),
+                              style: TextStyle(fontSize: 12.5, color: sub),
+                            ),
+                            Text(
+                              t('lastConnectedAt').replaceAll(
                                 '{n}',
                                 formatSessionDate(
                                   '${_history[i]['connected_at'] ?? ''}',
@@ -1058,7 +1231,7 @@ class _SecurityPageState extends State<SecurityPage> {
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: _history[i]['disconnected_at'] == null
-                                    ? const Color(0xFF2F7CF6)
+                                    ? const Color(0xFFE5484D)
                                     : sub,
                                 fontWeight:
                                     _history[i]['disconnected_at'] == null
@@ -1069,28 +1242,12 @@ class _SecurityPageState extends State<SecurityPage> {
                           ],
                         ),
                       ),
-                      // Sesyon aktif yon lòt telefòn: mèt kont lan
-                      // revoke l touswit depi lis la, lòt aparèy
-                      // la dekonekte imedyatman.
-                      if (_history[i]['disconnected_at'] == null &&
-                          _history[i]['device_id'] != null &&
-                          _history[i]['device_id'] !=
-                              SecurityService.instance.deviceId)
-                        IconButton(
-                          onPressed: () => _revoke({
-                            'id': _history[i]['device_id'],
-                          }),
-                          icon: const Icon(
-                            Icons.logout_rounded,
-                            color: Color(0xFFE5484D),
-                          ),
-                          tooltip: t('revokeDevice'),
-                        ),
+                      Icon(Icons.chevron_right_rounded, color: sub),
                     ],
                   ),
                 ),
               ),
-          ],
+            ),
           const SizedBox(height: 30),
           _Rise(
             index: 7,

@@ -300,12 +300,48 @@ class SecurityService {
   /// koneksyon, lè dekoneksyon. Sèl mèt kont lan wè l (sèvè a
   /// filtre sou auth.uid()).
   Future<List<Map<String, dynamic>>> listSessionHistory() async {
-    final rows = await _client
-        .rpc('list_my_session_history', params: {'p_limit': 30})
-        .timeout(_timeout) as List<dynamic>;
-    return rows
-        .map((r) => Map<String, dynamic>.from(r as Map))
-        .toList(growable: false);
+    List<dynamic> rows;
+    try {
+      // SQL v2: lòt aparèy yo sèlman, yon liy pa aparèy.
+      rows = await _client
+          .rpc(
+            'list_my_session_history',
+            params: {'p_device_key': await deviceKey(), 'p_limit': 30},
+          )
+          .timeout(_timeout) as List<dynamic>;
+    } catch (_) {
+      // SQL v2 a poko kouri: ansyen lis la, gwoupman bò kliyan.
+      rows = await _client
+          .rpc('list_my_session_history', params: {'p_limit': 30})
+          .timeout(_timeout) as List<dynamic>;
+    }
+    return groupSessionHistory(
+      rows.map((r) => Map<String, dynamic>.from(r as Map)).toList(),
+      deviceId,
+    );
+  }
+
+  /// Dekoneksyon volontè: make lè a sou menm liy istorik la.
+  Future<void> markDisconnect() async {
+    await _client
+        .rpc(
+          'mark_my_disconnect',
+          params: {'p_device_key': await deviceKey()},
+        )
+        .timeout(_timeout);
+  }
+
+  /// Retire yon aparèy étrange nan istorik la (sèvè a revoke
+  /// sesyon aktif li tou). Retounen status ok / current_device /
+  /// not_found.
+  Future<Map<String, dynamic>> deleteSessionHistory(String id) async {
+    final result = await _client
+        .rpc(
+          'delete_my_session_history',
+          params: {'p_device_id': id, 'p_device_key': await deviceKey()},
+        )
+        .timeout(_timeout);
+    return _asMap(result);
   }
 
   Future<List<Map<String, dynamic>>> listDevices() async {
@@ -407,4 +443,82 @@ String composeDeviceLabel({
   if (mod.isNotEmpty) return mod;
   if (maker.isNotEmpty) return maker;
   return 'Android';
+}
+
+/// Gwoupman istorik la: yon liy pa aparèy, aparèy aktyèl la
+/// eskli (li nan kat konfyans lan). Menm telefòn lan, plizyè
+/// koneksyon = yon sèl liy: premye koneksyon = pi ansyen an,
+/// dènye = pi resan an, dekoneksyon = null si yon liy aktif.
+List<Map<String, dynamic>> groupSessionHistory(
+  List<Map<String, dynamic>> rows,
+  String? currentDeviceId,
+) {
+  final byDevice = <String, Map<String, dynamic>>{};
+  for (final row in rows) {
+    final id = row['device_id']?.toString();
+    if (id == null || id.isEmpty || id == currentDeviceId) continue;
+    final connected = '${row['connected_at'] ?? ''}';
+    final first = '${row['first_connected_at'] ?? connected}';
+    final existing = byDevice[id];
+    if (existing == null) {
+      byDevice[id] = {
+        ...row,
+        'first_connected_at': first,
+        'device_code': row['device_code']?.toString() ??
+            deviceShortCode(id),
+      };
+      continue;
+    }
+    final exFirst = '${existing['first_connected_at'] ?? ''}';
+    if (first.isNotEmpty && (exFirst.isEmpty || first.compareTo(exFirst) < 0)) {
+      existing['first_connected_at'] = first;
+    }
+    if (connected.compareTo('${existing['connected_at'] ?? ''}') >= 0) {
+      final keepFirst = existing['first_connected_at'];
+      final wasActive = existing['disconnected_at'] == null;
+      final keepLabel = existing['label'];
+      existing
+        ..addAll(row)
+        ..['first_connected_at'] = keepFirst;
+      // Vrè modèl la pa janm ranplase pa « Android » jenerik la.
+      final newLabel = '${row['label'] ?? ''}';
+      if ((newLabel.isEmpty || newLabel == 'Android') &&
+          keepLabel != null &&
+          '$keepLabel'.isNotEmpty &&
+          '$keepLabel' != 'Android') {
+        existing['label'] = keepLabel;
+      }
+      if (wasActive && row['disconnected_at'] != null) {
+        // Yon liy aktif ki pi ansyen pa dwe make dekonekte.
+        existing['disconnected_at'] = null;
+      }
+    } else if (row['disconnected_at'] == null) {
+      existing['disconnected_at'] = null;
+    }
+    // Etikèt « Android » jenerik la pa janm ranplase vrè modèl la.
+    final label = '${existing['label'] ?? ''}';
+    final rowLabel = '${row['label'] ?? ''}';
+    if ((label.isEmpty || label == 'Android') &&
+        rowLabel.isNotEmpty &&
+        rowLabel != 'Android') {
+      existing['label'] = rowLabel;
+    }
+    existing['device_code'] ??= deviceShortCode(id);
+  }
+  final list = byDevice.values.toList()
+    ..sort(
+      (a, b) => '${b['connected_at'] ?? ''}'
+          .compareTo('${a['connected_at'] ?? ''}'),
+    );
+  return list;
+}
+
+/// Ti kòd aparèy kout (#A3F9) pou distenge de telefòn menm
+/// modèl, san kolekte adrès IP.
+String deviceShortCode(String deviceId) {
+  var hash = 0;
+  for (final unit in deviceId.codeUnits) {
+    hash = (hash * 31 + unit) & 0xFFFF;
+  }
+  return hash.toRadixString(16).toUpperCase().padLeft(4, '0');
 }
