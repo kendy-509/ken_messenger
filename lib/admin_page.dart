@@ -383,34 +383,14 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
           ),
           const SizedBox(width: 14),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        t('announcements'),
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    const AdminBadge(size: 18),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  t('announcementChannelSubtitle'),
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: Colors.white.withValues(alpha: 0.88),
-                  ),
-                ),
-              ],
+            child: Text(
+              t('announcementChannelSubtitle'),
+              style: TextStyle(
+                fontSize: 15.5,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+                color: Colors.white.withValues(alpha: 0.95),
+              ),
             ),
           ),
         ],
@@ -419,84 +399,11 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
   }
 
   Widget _card(_Palette p, String Function(String) t, Announcement a) {
-    return Container(
-      decoration: BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: _blue.withValues(alpha: 0.22)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (a.imageUrl != null)
-            AspectRatio(
-              aspectRatio: 16 / 10,
-              child: CachedNetImage(url: a.imageUrl!, fit: BoxFit.cover),
-            ),
-          Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const AdminBadge(size: 18),
-                    const SizedBox(width: 6),
-                    Text(
-                      t('adminTitle'),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: adminBlue,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      _dateLabel(a.createdAt),
-                      style: TextStyle(fontSize: 12, color: p.sub),
-                    ),
-                    if (AdminService.instance.iAmAdmin)
-                      IconButton(
-                        onPressed: () => _delete(context, a),
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          size: 21,
-                          color: Color(0xFFE5484D),
-                        ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
-                  ],
-                ),
-                if (a.title.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    a.title,
-                    style: TextStyle(
-                      fontSize: 18,
-                      height: 1.3,
-                      fontWeight: FontWeight.w800,
-                      color: p.fg,
-                    ),
-                  ),
-                ],
-                if (a.body.isNotEmpty) ...[
-                  const SizedBox(height: 7),
-                  Text(
-                    a.body,
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      color: p.fg,
-                      height: 1.5,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+    return AnnouncementCard(
+      announcement: a,
+      dark: widget.dark,
+      isAdmin: AdminService.instance.iAmAdmin,
+      onDelete: () => _delete(context, a),
     );
   }
 
@@ -517,8 +424,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
       await AdminService.instance.publishAnnouncement(
         title: result.title,
         body: result.body,
-        imageBytes: result.imageBytes,
-        imageExtension: result.imageExtension,
+        images: result.images,
       );
     } catch (_) {
       if (context.mounted) {
@@ -565,18 +471,499 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
   }
 }
 
+
+/// Foto anons la antye, pwopòsyon natirèl li, okenn koupe:
+/// tout lajè kat la, wotè a swiv foto a (limit 480, fond net
+/// si foto a ekstrèmman long). Tape l louvri visualiseur plen an.
+class AnnouncementPhoto extends StatelessWidget {
+  const AnnouncementPhoto({
+    super.key,
+    required this.url,
+    required this.title,
+    required this.body,
+    required this.dark,
+    @visibleForTesting this.debugChild,
+  });
+
+  final String url;
+  final String title;
+  final String body;
+  final bool dark;
+
+  /// Sèlman pou tès yo: ranplase foto rezo a.
+  final Widget? debugChild;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(dark);
+    return GestureDetector(
+      key: const ValueKey('announcement-photo'),
+      onTap: () => safePush(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => AnnouncementPhotoViewerPage(
+            urls: [url],
+            title: title,
+            body: body,
+          ),
+        ),
+      ),
+      child: Container(
+        width: double.infinity,
+        color: p.field,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 480),
+          child: debugChild ??
+              CachedNetImage(
+                url: url,
+                width: double.infinity,
+                fit: BoxFit.contain,
+                cacheWidth: 1080,
+                placeholder: SizedBox(
+                  height: 220,
+                  child: Center(
+                    child: Icon(
+                      Icons.campaign_rounded,
+                      size: 40,
+                      color: _blue.withValues(alpha: 0.45),
+                    ),
+                  ),
+                ),
+                errorWidget: SizedBox(
+                  height: 220,
+                  child: Center(
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      size: 40,
+                      color: p.sub,
+                    ),
+                  ),
+                ),
+              ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Visualiseur foto anons plen ekran, menm modèl diskisyon an:
+/// fond nwa, foto antye, pinch-zoom, lage dwèt la dezoume,
+/// tit + mesaj an lejand anba.
+class AnnouncementPhotoViewerPage extends StatefulWidget {
+  const AnnouncementPhotoViewerPage({
+    super.key,
+    required this.urls,
+    this.initialIndex = 0,
+    required this.title,
+    required this.body,
+    @visibleForTesting this.debugChild,
+  });
+
+  final List<String> urls;
+  final int initialIndex;
+  final String title;
+  final String body;
+  final Widget? debugChild;
+
+  @override
+  State<AnnouncementPhotoViewerPage> createState() =>
+      _AnnouncementPhotoViewerPageState();
+}
+
+class _AnnouncementPhotoViewerPageState
+    extends State<AnnouncementPhotoViewerPage> {
+  final _zoomController = TransformationController();
+  late final PageController _pageController =
+      PageController(initialPage: widget.initialIndex);
+  late int _index = widget.initialIndex;
+
+  @override
+  void dispose() {
+    _zoomController.dispose();
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLegend = widget.title.isNotEmpty || widget.body.isNotEmpty;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        foregroundColor: Colors.white,
+        leading: IconButton(
+          onPressed: () => safePop(context),
+          icon: const Icon(Icons.close_rounded, color: Colors.white),
+        ),
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: PageView.builder(
+              controller: _pageController,
+              itemCount: widget.urls.length,
+              onPageChanged: (i) => setState(() => _index = i),
+              itemBuilder: (context, i) => InteractiveViewer(
+                transformationController: _zoomController,
+                maxScale: 4,
+                onInteractionEnd: (_) {
+                  // Lage dwèt la: foto a retounen nòmal touswit.
+                  _zoomController.value = Matrix4.identity();
+                },
+                child: Center(
+                  child: widget.debugChild ??
+                      CachedNetImage(
+                        url: widget.urls[i],
+                        fit: BoxFit.contain,
+                        cacheWidth: 1440,
+                      ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.urls.length > 1)
+            Positioned(
+              top: 8,
+              right: 16,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${_index + 1}/${widget.urls.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          if (hasLegend)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.78),
+                    ],
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (widget.title.isNotEmpty)
+                        Text(
+                          widget.title,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            height: 1.3,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      if (widget.body.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          widget.body,
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 1.45,
+                            color: Colors.white.withValues(alpha: 0.92),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Carousel foto anons la: defile/slide pou wè lòt foto yo,
+/// chak foto antye pwopòsyon natirèl (contain, okenn koupe),
+/// endikatè pwen + kontè, tape louvri visualiseur plen an
+/// sou foto aktyèl la.
+class AnnouncementPhotoCarousel extends StatefulWidget {
+  const AnnouncementPhotoCarousel({
+    super.key,
+    required this.urls,
+    required this.title,
+    required this.body,
+    required this.dark,
+    @visibleForTesting this.debugChildren,
+  });
+
+  final List<String> urls;
+  final String title;
+  final String body;
+  final bool dark;
+  final List<Widget>? debugChildren;
+
+  @override
+  State<AnnouncementPhotoCarousel> createState() =>
+      _AnnouncementPhotoCarouselState();
+}
+
+class _AnnouncementPhotoCarouselState
+    extends State<AnnouncementPhotoCarousel> {
+  final _controller = PageController();
+  int _index = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(widget.dark);
+    return Stack(
+      children: [
+        Container(
+          width: double.infinity,
+          height: 460,
+          color: p.field,
+          child: PageView.builder(
+            key: const ValueKey('announcement-carousel'),
+            controller: _controller,
+            itemCount: widget.urls.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, i) => GestureDetector(
+              onTap: () => safePush(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => AnnouncementPhotoViewerPage(
+                    urls: widget.urls,
+                    initialIndex: i,
+                    title: widget.title,
+                    body: widget.body,
+                  ),
+                ),
+              ),
+              child: Center(
+                child: widget.debugChildren?[i] ??
+                    CachedNetImage(
+                      url: widget.urls[i],
+                      width: double.infinity,
+                      height: 460,
+                      fit: BoxFit.contain,
+                      cacheWidth: 1080,
+                      placeholder: Center(
+                        child: Icon(
+                          Icons.campaign_rounded,
+                          size: 40,
+                          color: _blue.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      errorWidget: Center(
+                        child: Icon(
+                          Icons.image_not_supported_outlined,
+                          size: 40,
+                          color: p.sub,
+                        ),
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 12,
+          right: 12,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              '${_index + 1}/${widget.urls.length}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 12,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < widget.urls.length; i++)
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: i == _index ? 20 : 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: i == _index
+                        ? _blue
+                        : Colors.white.withValues(alpha: 0.75),
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black26, blurRadius: 4),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Kat yon anons: foto antye anlè, tit la an premye gwo,
+/// mesaj lizib, Admin + dat an ti liy diskrè anba.
+class AnnouncementCard extends StatelessWidget {
+  const AnnouncementCard({
+    super.key,
+    required this.announcement,
+    required this.dark,
+    required this.isAdmin,
+    this.onDelete,
+    @visibleForTesting this.debugPhotoChild,
+  });
+
+  final Announcement announcement;
+  final bool dark;
+  final bool isAdmin;
+  final VoidCallback? onDelete;
+  final Widget? debugPhotoChild;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(dark);
+    final t = AppSettings.instance.t;
+    final a = announcement;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: _blue.withValues(alpha: 0.22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (a.photos.length > 1)
+            AnnouncementPhotoCarousel(
+              urls: a.photos,
+              title: a.title,
+              body: a.body,
+              dark: dark,
+            )
+          else if (a.photos.isNotEmpty)
+            AnnouncementPhoto(
+              url: a.photos.first,
+              title: a.title,
+              body: a.body,
+              dark: dark,
+              debugChild: debugPhotoChild,
+            ),
+          Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (a.title.isNotEmpty)
+                  Text(
+                    a.title,
+                    style: TextStyle(
+                      fontSize: 20,
+                      height: 1.3,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                if (a.body.isNotEmpty) ...[
+                  if (a.title.isNotEmpty) const SizedBox(height: 7),
+                  Text(
+                    a.body,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      color: p.fg,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const AdminBadge(size: 16),
+                    const SizedBox(width: 5),
+                    Text(
+                      t('adminTitle'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: adminBlue,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _dateLabel(a.createdAt),
+                      style: TextStyle(fontSize: 12, color: p.sub),
+                    ),
+                    const Spacer(),
+                    if (isAdmin)
+                      IconButton(
+                        onPressed: onDelete,
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 21,
+                          color: Color(0xFFE5484D),
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _AnnouncementDraft {
   const _AnnouncementDraft({
     required this.title,
     required this.body,
-    this.imageBytes,
-    this.imageExtension = 'jpg',
+    this.images = const [],
   });
 
   final String title;
   final String body;
-  final List<int>? imageBytes;
-  final String imageExtension;
+  final List<List<int>> images;
 }
 
 /// Fèy piblikasyon an: gwo chan klè, foto opsyonèl ak apèsi,
@@ -594,32 +981,36 @@ class _PublishAnnouncementSheet extends StatefulWidget {
 class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
   final _title = TextEditingController();
   final _body = TextEditingController();
-  List<int>? _imageBytes;
-  String _imageExtension = 'jpg';
+  final List<List<int>> _images = [];
+  final PageController _previewController = PageController();
+  int _previewIndex = 0;
 
   @override
   void dispose() {
     _title.dispose();
     _body.dispose();
+    _previewController.dispose();
     super.dispose();
   }
 
   bool get _canPublish =>
       _title.text.trim().isNotEmpty &&
-      (_body.text.trim().isNotEmpty || _imageBytes != null);
+      (_body.text.trim().isNotEmpty || _images.isNotEmpty);
 
-  Future<void> _pickPhoto() async {
-    final picked = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
+  Future<void> _pickPhotos() async {
+    final picked = await ImagePicker().pickMultiImage(
+      imageQuality: 85,
+      maxWidth: 1600,
+      maxHeight: 1600,
+      limit: 10 - _images.length,
     );
-    if (picked == null || !mounted) return;
-    final bytes = await picked.readAsBytes();
+    if (picked.isEmpty || !mounted) return;
+    final all = <List<int>>[];
+    for (final file in picked) {
+      all.add(await file.readAsBytes());
+    }
     if (!mounted) return;
-    final ext = picked.path.split('.').last.toLowerCase();
-    setState(() {
-      _imageBytes = bytes;
-      _imageExtension = ext == 'png' ? 'png' : 'jpg';
-    });
+    setState(() => _images.addAll(all.take(10 - _images.length)));
   }
 
   @override
@@ -715,9 +1106,9 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                 decoration: fieldDecoration(t('announcementBody')),
               ),
               const SizedBox(height: 14),
-              if (_imageBytes == null)
+              if (_images.isEmpty)
                 GestureDetector(
-                  onTap: _pickPhoto,
+                  onTap: _pickPhotos,
                   child: Container(
                     height: 92,
                     decoration: BoxDecoration(
@@ -737,7 +1128,7 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          t('announcementAddPhoto'),
+                          t('announcementAddPhotos'),
                           style: const TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w700,
@@ -748,24 +1139,62 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                     ),
                   ),
                 )
-              else
+              else ...[
+                // Apèsi a menm jan ak rezilta reyèl la: foto antye,
+                // defile pou wè lòt yo, kontè 1/N.
                 ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: Stack(
                     children: [
-                      AspectRatio(
-                        aspectRatio: 16 / 10,
-                        child: Image.memory(
-                          Uint8List.fromList(_imageBytes!),
-                          fit: BoxFit.cover,
-                          width: double.infinity,
+                      Container(
+                        width: double.infinity,
+                        height: 420,
+                        color: p.field,
+                        child: PageView.builder(
+                          controller: _previewController,
+                          itemCount: _images.length,
+                          onPageChanged: (i) =>
+                              setState(() => _previewIndex = i),
+                          itemBuilder: (context, i) => Image.memory(
+                            Uint8List.fromList(_images[i]),
+                            fit: BoxFit.contain,
+                            width: double.infinity,
+                            height: 420,
+                          ),
                         ),
                       ),
+                      if (_images.length > 1)
+                        Positioned(
+                          top: 10,
+                          left: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${_previewIndex + 1}/${_images.length}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
                       Positioned(
                         top: 10,
                         right: 10,
                         child: GestureDetector(
-                          onTap: () => setState(() => _imageBytes = null),
+                          onTap: () => setState(() {
+                            _images.removeAt(_previewIndex);
+                            if (_previewIndex >= _images.length &&
+                                _previewIndex > 0) {
+                              _previewIndex--;
+                            }
+                          }),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -800,6 +1229,29 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                     ],
                   ),
                 ),
+                if (_images.length < 10) ...[
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTap: _pickPhotos,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.add_photo_alternate_rounded,
+                            color: _blue, size: 22),
+                        const SizedBox(width: 8),
+                        Text(
+                          t('announcementAddPhotos'),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: _blue,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
               const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,
@@ -811,8 +1263,7 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                             _AnnouncementDraft(
                               title: _title.text.trim(),
                               body: _body.text.trim(),
-                              imageBytes: _imageBytes,
-                              imageExtension: _imageExtension,
+                              images: _images,
                             ),
                           )
                       : null,

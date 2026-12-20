@@ -63,6 +63,7 @@ class Announcement {
     required this.body,
     required this.createdAt,
     this.imageUrl,
+    this.imageUrls = const [],
   });
 
   final String id;
@@ -71,8 +72,17 @@ class Announcement {
   final String body;
   final DateTime createdAt;
 
-  /// Foto anons la pou tout moun (null = anons tèks sèlman).
+  /// Premye foto anons la (null = anons tèks sèlman).
+  /// Rete pou banyè akèy la ak ansyen vèsyon yo.
   final String? imageUrl;
+
+  /// Tout foto anons la nan lòd yo (carousel la).
+  final List<String> imageUrls;
+
+  /// Foto yo pou afiche: lis la si l la, sinon ansyen foto sèl la.
+  List<String> get photos => imageUrls.isNotEmpty
+      ? imageUrls
+      : (imageUrl == null ? const [] : [imageUrl!]);
 
   Map<String, dynamic> toRow() => {
         'id': id,
@@ -80,6 +90,7 @@ class Announcement {
         'title': title,
         'body': body,
         'image_url': imageUrl,
+        'image_urls': photos,
         'created_at': createdAt.toUtc().toIso8601String(),
       };
 
@@ -91,6 +102,10 @@ class Announcement {
         imageUrl: (row['image_url'] as String?)?.isNotEmpty == true
             ? row['image_url'].toString()
             : null,
+        imageUrls: [
+          for (final u in (row['image_urls'] as List? ?? const []))
+            if (u.toString().isNotEmpty) u.toString(),
+        ],
         createdAt: DateTime.parse(row['created_at'].toString()).toLocal(),
       );
 }
@@ -850,38 +865,36 @@ class AdminService {
   Future<void> publishAnnouncement({
     required String title,
     required String body,
-    List<int>? imageBytes,
-    String imageExtension = 'jpg',
+    List<List<int>> images = const [],
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    final photos = images.where((b) => b.isNotEmpty).take(10).toList();
     if (title.trim().isEmpty ||
-        (body.trim().isEmpty && (imageBytes == null || imageBytes.isEmpty))) {
+        (body.trim().isEmpty && photos.isEmpty)) {
       throw AuthException(AppSettings.instance.t('titleTextRequired'));
     }
     if (_publishing) return;
     _publishing = true;
-    String? imageUrl;
+    final urls = <String>[];
     try {
-      if (imageBytes != null && imageBytes.isNotEmpty) {
-        if (imageBytes.length > maxBackgroundBytes) {
+      for (var i = 0; i < photos.length; i++) {
+        final bytes = photos[i];
+        if (bytes.length > maxBackgroundBytes) {
           throw const FormatException('announcementPhotoTooLarge');
         }
         final path =
-            '$uid/${DateTime.now().millisecondsSinceEpoch}.$imageExtension';
+            '$uid/${DateTime.now().millisecondsSinceEpoch}-$i.jpg';
         await _client.storage
             .from('announcement-photos')
             .uploadBinary(
               path,
-              Uint8List.fromList(imageBytes),
-              fileOptions: FileOptions(
-                contentType:
-                    imageExtension == 'png' ? 'image/png' : 'image/jpeg',
-              ),
+              Uint8List.fromList(bytes),
+              fileOptions: const FileOptions(contentType: 'image/jpeg'),
             )
             .timeout(const Duration(seconds: 120));
-        imageUrl =
-            _client.storage.from('announcement-photos').getPublicUrl(path);
+        urls.add(
+            _client.storage.from('announcement-photos').getPublicUrl(path));
       }
       final rows = await _client
           .from('announcements')
@@ -889,15 +902,18 @@ class AdminService {
             'author_id': uid,
             'title': title.trim(),
             'body': body.trim(),
-            'image_url': imageUrl,
+            'image_url': urls.isEmpty ? null : urls.first,
+            'image_urls': urls,
           })
           .select()
           .timeout(const Duration(seconds: 15));
       if (rows.isEmpty)
         throw StateError(AppSettings.instance.t('publicationRefused'));
     } catch (_) {
-      // Piblikasyon an echwe: foto a pa rete orfelen sou sèvè a.
-      if (imageUrl != null) await _removeAnnouncementPhoto(imageUrl);
+      // Piblikasyon an echwe: okenn foto pa rete orfelen sou sèvè a.
+      for (final url in urls) {
+        await _removeAnnouncementPhoto(url);
+      }
       rethrow;
     } finally {
       _publishing = false;
@@ -927,7 +943,9 @@ class AdminService {
     if (rows.isEmpty) {
       throw StateError(AppSettings.instance.t('deleteRefused'));
     }
-    await _removeAnnouncementPhoto(announcement.imageUrl);
+    for (final url in announcement.photos) {
+      await _removeAnnouncementPhoto(url);
+    }
   }
 
   Future<void> markAnnouncementsRead(List<Announcement> list) async {
