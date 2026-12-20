@@ -1140,7 +1140,7 @@ class _HomeTabState extends State<_HomeTab> {
       subtitle: chatPreview(summary),
       subtitleDeleted: summary.lastMessage?.deletedForEveryone ?? false,
       subtitleMasked: summary.lastMessage != null &&
-          !ChatService.instance.summariesSynced,
+          ChatService.instance.summariesPreviewMasked,
       trailingTime: summary.lastMessage == null
           ? null
           : formatChatTime(summary.lastMessage!.createdAt),
@@ -1348,7 +1348,7 @@ class _ArchivedPageState extends State<_ArchivedPage> {
                               summary.lastMessage?.deletedForEveryone ??
                                   false,
                           subtitleMasked: summary.lastMessage != null &&
-                              !ChatService.instance.summariesSynced,
+                              ChatService.instance.summariesPreviewMasked,
                           trailingTime: summary.lastMessage == null
                               ? null
                               : formatChatTime(summary.lastMessage!.createdAt),

@@ -342,6 +342,7 @@ class StatusService {
               if (!item.isExpired) item.toRow(),
           ],
           'status_seen': _cachedSeenIds.toList(),
+          'status_profiles': _cachedProfilesById,
         }),
       );
     });
@@ -359,6 +360,13 @@ class StatusService {
           for (final r in items)
             if (r is Map) StatusItem.fromRow(Map<String, dynamic>.from(r)),
         ].where((i) => !i.isExpired).toList();
+      }
+      final profiles = data['status_profiles'];
+      if (profiles is Map && _cachedProfilesById.isEmpty) {
+        _cachedProfilesById = {
+          for (final e in profiles.entries)
+            e.key.toString(): Map<String, dynamic>.from(e.value as Map),
+        };
       }
       final seen = data['status_seen'];
       if (seen is List && _cachedSeenIds.isEmpty) {
@@ -450,9 +458,11 @@ class StatusService {
             .timeout(const Duration(seconds: 15));
         if (closed || seq != profilesSeq) return;
         _cachedProfilesById = {
+          ..._cachedProfilesById,
           for (final r in rows)
             r['id'].toString(): Map<String, dynamic>.from(r),
         };
+        _persistSoon();
         emitCurrent();
       } catch (_) {
         // Snapshot statut la rete afiche.
@@ -532,6 +542,21 @@ class StatusService {
               _persistSoon();
               emitCurrent();
             }
+          },
+        );
+        viewsChannel!.onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'profiles',
+          callback: (payload) {
+            // Foto/non piblik chanje: statut la mete ajou
+            // enstantaneman pou tout moun.
+            final row = Map<String, dynamic>.from(payload.newRecord);
+            final id = row['id']?.toString();
+            if (id == null) return;
+            _cachedProfilesById = {..._cachedProfilesById, id: row};
+            _persistSoon();
+            emitCurrent();
           },
         );
         var firstSubscribe = true;

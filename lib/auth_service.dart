@@ -31,6 +31,15 @@ class AuthService {
   final ValueNotifier<Map<String, String>> contactNamesNotifier =
       ValueNotifier<Map<String, String>>(const {});
 
+  /// Mizajou pwofil piblik an dirèk (foto/non): tout ekran
+  /// (Akèy, statut, diskisyon) resevwa l enstantaneman.
+  final ValueNotifier<Map<String, dynamic>?> profileUpdateNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  RealtimeChannel? _profilesChannel;
+  String? _profilesChannelUid;
+  final StreamController<List<Map<String, dynamic>>> _contactsController =
+      StreamController<List<Map<String, dynamic>>>.broadcast();
+
   String? _tryUserId() {
     try {
       return _client.auth.currentUser?.id;
@@ -97,7 +106,15 @@ class AuthService {
     _cachedNamesByProfileId
       ..clear()
       ..addAll(byProfileId);
-    if (cacheContacts) _cachedContacts = contacts;
+    if (cacheContacts) {
+      _cachedContacts = contacts;
+      unawaited(
+        OfflineCache.instance.saveMerged(uid, {'contacts': contacts}),
+      );
+      if (!_contactsController.isClosed) {
+        _contactsController.add(contacts);
+      }
+    }
     _publishContactNames();
   }
 
@@ -475,6 +492,21 @@ class AuthService {
           CachedImageCache.warm(photo);
         }
       }
+      // Kontak anrejistre yo soti nan kach la tou: offline,
+      // non/foto yo rete, okenn « Ajouter le contact » fo.
+      final savedContacts = data?['contacts'];
+      if (savedContacts is List && savedContacts.isNotEmpty) {
+        final contacts = [
+          for (final r in savedContacts)
+            if (r is Map) Map<String, dynamic>.from(r),
+        ];
+        if (contacts.isNotEmpty) {
+          _updateContactNameIndexes(uid, contacts);
+          for (final c in contacts) {
+            CachedImageCache.warm(c['photo_url']?.toString());
+          }
+        }
+      }
     } catch (_) {}
   }
 
@@ -564,6 +596,9 @@ class AuthService {
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
     if (_cachedProfileUserId == user.id && _cachedProfile != null) {
       _cachedProfile = {..._cachedProfile!, 'display_name': name.trim()};
+      _persistProfile(user.id, _cachedProfile!);
+      _profileShared?.reset();
+      _profileShared = null;
     }
   }
 
@@ -591,6 +626,9 @@ class AuthService {
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
     if (_cachedProfileUserId == user.id && _cachedProfile != null) {
       _cachedProfile = {..._cachedProfile!, 'photo_url': photoUrl};
+      _persistProfile(user.id, _cachedProfile!);
+      _profileShared?.reset();
+      _profileShared = null;
     }
   }
 
@@ -657,10 +695,11 @@ class AuthService {
     try {
       user = currentUser;
     } catch (_) {
-      return Stream.value(const []);
+      return Stream.value(_cachedContacts ?? const []);
     }
-    if (user == null) return Stream.value(const []);
+    if (user == null) return Stream.value(_cachedContacts ?? const []);
     final uid = user.id;
+    _ensureProfilesRealtime(uid);
     if (_contactsShared == null || _contactsSharedUid != uid) {
       _contactsShared?.reset();
       _contactsSharedUid = uid;
@@ -668,7 +707,64 @@ class AuthService {
         _contactsStreamSource,
       );
     }
-    return _contactsShared!.stream;
+    // Kach la an premye, apre stream sèvè a + mizajou pwofil
+    // piblik an dirèk yo (foto a chanje enstantaneman).
+    return Stream.multi((multi) {
+      if (_cachedContactsUserId == uid && _cachedContacts != null) {
+        multi.add(_cachedContacts!);
+      }
+      final sub1 = _contactsShared!.stream.listen(
+        (v) { if (!multi.isClosed) multi.add(v); },
+        onError: (Object e, StackTrace s) {
+          // Offline: kach la rete, okenn lis vid fo.
+          if (!multi.isClosed && _cachedContacts != null) {
+            multi.add(_cachedContacts!);
+          }
+        },
+      );
+      final sub2 = _contactsController.stream.listen(
+        (v) { if (!multi.isClosed) multi.add(v); },
+      );
+      multi.onCancel = () async {
+        await sub1.cancel();
+        await sub2.cancel();
+      };
+    }, isBroadcast: true);
+  }
+
+  /// Kanal pwofil piblik la: nenpòt moun chanje foto/non li,
+  /// tout lòt moun wè l enstantaneman (kontak + notifier).
+  void _ensureProfilesRealtime(String uid) {
+    if (_profilesChannel != null && _profilesChannelUid == uid) return;
+    final old = _profilesChannel;
+    if (old != null) unawaited(_client.removeChannel(old));
+    _profilesChannelUid = uid;
+    final channel = _client.channel('ken-profiles-public-$uid');
+    _profilesChannel = channel;
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.update,
+      schema: 'public',
+      table: 'profiles',
+      callback: (payload) {
+        final row = Map<String, dynamic>.from(payload.newRecord);
+        if (row.isEmpty) return;
+        profileUpdateNotifier.value = row;
+        final photo = row['photo_url']?.toString();
+        if (photo != null && photo.isNotEmpty) {
+          CachedImageCache.warm(photo);
+        }
+        if (_cachedContactsUserId == uid && _cachedContacts != null) {
+          final next = applyProfilePhotoToContacts(_cachedContacts!, row);
+          _updateContactNameIndexes(uid, next);
+        }
+        if (row['id']?.toString() == uid) {
+          _cachedProfileUserId = uid;
+          _cachedProfile = {...?_cachedProfile, ...row};
+          _persistProfile(uid, _cachedProfile!);
+        }
+      },
+    );
+    channel.subscribe();
   }
 
   Stream<List<Map<String, dynamic>>> _contactsStreamSource() async* {
@@ -676,11 +772,11 @@ class AuthService {
     try {
       user = currentUser;
     } catch (_) {
-      yield const [];
+      yield _cachedContacts ?? const [];
       return;
     }
     if (user == null) {
-      yield const [];
+      yield _cachedContacts ?? const [];
       return;
     }
     final uid = user.id;
@@ -693,7 +789,13 @@ class AuthService {
         .eq('owner_id', uid)
         .order('contact_name')
         .asyncMap((rows) async {
-          final contacts = rows.map(Map<String, dynamic>.from).toList();
+          var contacts = rows.map(Map<String, dynamic>.from).toList();
+          // Repons vid offline pa efase kontak konnen yo.
+          if (contacts.isEmpty &&
+              _cachedContactsUserId == uid &&
+              (_cachedContacts?.isNotEmpty ?? false)) {
+            return _cachedContacts!;
+          }
           if (contacts.isEmpty) {
             _updateContactNameIndexes(uid, const []);
             return contacts;
@@ -718,10 +820,32 @@ class AuthService {
               }
             }
           } catch (_) {
-            // Foto a pa bloke lis la.
+            // Offline: foto konnen yo rete apati kach la.
+            final known = {
+              for (final c in _cachedContacts ?? const <Map<String, dynamic>>[])
+                c['contact_phone']?.toString(): c,
+            };
+            contacts = [
+              for (final c in contacts)
+                {
+                  ...?known[c['contact_phone']?.toString()],
+                  ...c,
+                  if (known[c['contact_phone']?.toString()]?['photo_url'] !=
+                      null)
+                    'photo_url':
+                        known[c['contact_phone']?.toString()]!['photo_url'],
+                  if (known[c['contact_phone']?.toString()]?['profile_id'] !=
+                      null)
+                    'profile_id':
+                        known[c['contact_phone']?.toString()]!['profile_id'],
+                },
+            ];
           }
           _updateContactNameIndexes(uid, contacts);
           return contacts;
+        })
+        .handleError((Object _) {
+          // Erè stream offline: kach la rete sous afichaj la.
         });
   }
 

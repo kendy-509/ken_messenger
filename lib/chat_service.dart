@@ -679,10 +679,18 @@ class ChatService {
   final Set<String> _openConversationIds = {};
   final Set<String> _supportConvIds = {};
   bool _summariesSynced = false;
+  bool _summariesRefreshFailed = false;
 
   /// True apre premye refresh sèvè lis la: ekran vid la pa dwe
   /// parèt anvan sa (flash « Aucune discussion » ak kach vid).
   bool get summariesSynced => _summariesSynced;
+
+  /// Aperçu a maske sèlman jous premye refresh la rezoud:
+  /// offline (echèk rezo) aperçu kach la parèt, pa ba gri.
+  bool get summariesPreviewMasked => shouldMaskPreview(
+        synced: _summariesSynced,
+        refreshFailed: _summariesRefreshFailed,
+      );
   final Map<String, bool> _cachedBannerByConv = {};
 
   // Bul optimiste a SE mesaj an atant la (yon sèl ke): li parèt
@@ -708,6 +716,7 @@ class ChatService {
     _pendingMediaBytes.clear();
     _reactionInFlight.clear();
     _summariesSynced = false;
+    _summariesRefreshFailed = false;
     _summariesShared?.reset();
     _summariesShared = null;
     _supportShared?.reset();
@@ -1702,6 +1711,11 @@ class ChatService {
         if (isDirect) _summariesSynced = true;
         emit(summaries, force: firstSync);
       } catch (error) {
+        if (isDirect && !_summariesSynced) {
+          _summariesRefreshFailed = true;
+          final list = current ?? _cachedSummaries;
+          if (!closed && list != null) emit(list, persist: false, force: true);
+        }
         if (!closed && current == null) {
           await _ensurePersistedLoaded(uid);
           if (!closed && isDirect && _cachedSummaries != null) {
@@ -1928,6 +1942,26 @@ class ChatService {
                 scheduleRefresh();
               }
             }
+          },
+        );
+        channel!.onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'profiles',
+          callback: (payload) {
+            // Pwofil piblik chanje: foto a mete ajou
+            // enstantaneman nan lis la, san refresh konplè.
+            final row = _asStringMap(payload.newRecord);
+            final list = current;
+            if (row == null || list == null) return;
+            final pid = row['id']?.toString();
+            if (pid == null || !list.any((s) => s.otherId == pid)) return;
+            emit([
+              for (final s in list)
+                s.otherId == pid
+                    ? s.copyWith(otherPhotoUrl: row['photo_url']?.toString())
+                    : s,
+            ]);
           },
         );
         channel!.onPostgresChanges(

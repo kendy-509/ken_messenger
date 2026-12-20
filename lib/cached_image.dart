@@ -231,8 +231,10 @@ class _CachedNetImageState extends State<CachedNetImage> {
     final file = await CachedImageCache.fileFor(url);
     if (!mounted || widget.url != url) return;
     setState(() {
-      _file = file;
-      _failed = file == null;
+      // Offline / echèk telechajman: ansyen foto a rete parèt,
+      // li pa janm ranplase pa placeholder la.
+      if (file != null) _file = file;
+      _failed = file == null && _file == null;
     });
   }
 

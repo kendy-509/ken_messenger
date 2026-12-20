@@ -100,3 +100,29 @@ bool shouldShowContactBanner({
 }) {
   return !isSaved && !dismissed && hasIncomingMessage;
 }
+
+/// Aperçu lis la maske sèlman jous premye senkronizasyon an
+/// rezoud (siksè OSWA echèk rezo): offline, aperçu kach la
+/// parèt tankou WhatsApp, li pa rete ba gri pou tout tan.
+bool shouldMaskPreview({required bool synced, required bool refreshFailed}) =>
+    !synced && !refreshFailed;
+
+/// Mizajou pwofil piblik an dirèk: foto nouvo a antre nan
+/// kontak anrejistre a enstantaneman, san tann refresh.
+List<Map<String, dynamic>> applyProfilePhotoToContacts(
+  List<Map<String, dynamic>> contacts,
+  Map<String, dynamic> profile,
+) {
+  final pid = profile['id']?.toString() ?? '';
+  final phone = profile['phone']?.toString() ?? '';
+  return [
+    for (final c in contacts)
+      if ((pid.isNotEmpty && c['profile_id']?.toString() == pid) ||
+          (phone.isNotEmpty &&
+              KmConfig.normalizePhone(c['contact_phone']?.toString() ?? '') ==
+                  KmConfig.normalizePhone(phone)))
+        {...c, 'profile_id': pid, 'photo_url': profile['photo_url']}
+      else
+        c,
+  ];
+}
