@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -103,9 +104,34 @@ class SecurityService {
     return _deviceKey = key;
   }
 
-  String get _label =>
-      Platform.isAndroid ? 'Android' : Platform.operatingSystem;
   String get _platform => Platform.operatingSystem;
+
+  String? _deviceLabel;
+
+  /// Vrè non/modèl telefòn lan (pa « Android » jenerik):
+  /// non aparèy la si li la, sinon mak + modèl. Sèvè a sove l
+  /// nan label aparèy la, mèt kont lan wè l nan lis sesyon yo.
+  Future<String> deviceLabel() async {
+    final cached = _deviceLabel;
+    if (cached != null) return cached;
+    var label = Platform.isAndroid ? 'Android' : Platform.operatingSystem;
+    if (Platform.isAndroid) {
+      try {
+        const channel = MethodChannel('ken_messenger/device');
+        final info = await channel.invokeMapMethod<String, String>(
+          'deviceInfo',
+        );
+        if (info != null) {
+          label = composeDeviceLabel(
+            deviceName: info['deviceName'],
+            manufacturer: info['manufacturer'],
+            model: info['model'],
+          );
+        }
+      } catch (_) {}
+    }
+    return _deviceLabel = label;
+  }
 
   Map<String, dynamic> _asMap(dynamic result) =>
       result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
@@ -131,7 +157,7 @@ class SecurityService {
           'register_trusted_device',
           params: {
             'p_device_key': await deviceKey(),
-            'p_label': _label,
+            'p_label': await deviceLabel(),
             'p_platform': _platform,
           },
         )
@@ -151,7 +177,7 @@ class SecurityService {
           params: {
             'p_pin': pin,
             'p_device_key': await deviceKey(),
-            'p_label': _label,
+            'p_label': await deviceLabel(),
             'p_platform': _platform,
           },
         )
@@ -221,7 +247,7 @@ class SecurityService {
             'p_password': password,
             'p_new_pin': newPin,
             'p_device_key': await deviceKey(),
-            'p_label': _label,
+            'p_label': await deviceLabel(),
             'p_platform': _platform,
           },
         )
@@ -236,13 +262,50 @@ class SecurityService {
     return map;
   }
 
-  /// Efase kont lan definitivman sou sèvè a (modpas obligatwa).
-  /// Retounen 'ok' oswa 'wrong_password'.
-  Future<String> deleteAccount(String password) async {
+  /// Verifye modpas (+ PIN si aktive) ANVAN dialog final
+  /// sipresyon an. Retounen map la: status ok / wrong_password /
+  /// wrong_pin / needs_pin / locked (+ remaining/minutes).
+  /// Limit sèvè: 5 move esè = blokaj 15 minit.
+  Future<Map<String, dynamic>> verifyDeleteCredentials(
+    String password, {
+    String? pin,
+  }) async {
     final result = await _client
-        .rpc('delete_my_account', params: {'p_password': password})
+        .rpc(
+          'verify_delete_password',
+          params: {'p_password': password, 'p_pin': pin},
+        )
         .timeout(_timeout);
-    return _asMap(result)['status']?.toString() ?? 'error';
+    return _asMap(result);
+  }
+
+  /// Efase kont lan definitivman sou sèvè a (modpas obligatwa,
+  /// PIN obligatwa si vérification deux étapes aktive).
+  /// Retounen map la: status ok / wrong_password / wrong_pin /
+  /// needs_pin / locked.
+  Future<Map<String, dynamic>> deleteAccount(
+    String password, {
+    String? pin,
+  }) async {
+    final result = await _client
+        .rpc(
+          'delete_my_account',
+          params: {'p_password': password, 'p_pin': pin},
+        )
+        .timeout(_timeout);
+    return _asMap(result);
+  }
+
+  /// Istorik sesyon pwòp kont mwen an: modèl telefòn, lè
+  /// koneksyon, lè dekoneksyon. Sèl mèt kont lan wè l (sèvè a
+  /// filtre sou auth.uid()).
+  Future<List<Map<String, dynamic>>> listSessionHistory() async {
+    final rows = await _client
+        .rpc('list_my_session_history', params: {'p_limit': 30})
+        .timeout(_timeout) as List<dynamic>;
+    return rows
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .toList(growable: false);
   }
 
   Future<List<Map<String, dynamic>>> listDevices() async {
@@ -273,6 +336,17 @@ class SecurityService {
     try {
       await _client
           .rpc('touch_device', params: {'p_device_key': await deviceKey()})
+          .timeout(_timeout);
+      // Ansyen aparèy ki te anrejistre kòm « Android » jenerik:
+      // mete vrè modèl la ajou sou sèvè a.
+      await _client
+          .rpc(
+            'update_device_label',
+            params: {
+              'p_device_key': await deviceKey(),
+              'p_label': await deviceLabel(),
+            },
+          )
           .timeout(_timeout);
     } catch (_) {}
   }
@@ -308,4 +382,29 @@ class SecurityService {
     _deviceChannel?.unsubscribe();
     _deviceChannel = null;
   }
+}
+
+/// Konpoze non aparèy la: non telefòn lan an premye (egzanp
+/// « Redmi Note 14 »), sinon mak + modèl (egzanp « Xiaomi
+/// 24117RN76G »), sinon « Android ».
+String composeDeviceLabel({
+  String? deviceName,
+  String? manufacturer,
+  String? model,
+}) {
+  final name = deviceName?.trim() ?? '';
+  if (name.length >= 2 && name.toLowerCase() != 'android') return name;
+  var maker = manufacturer?.trim() ?? '';
+  final mod = model?.trim() ?? '';
+  if (maker.isNotEmpty && maker != maker.toUpperCase()) {
+    maker = maker[0].toUpperCase() + maker.substring(1);
+  }
+  if (maker.isNotEmpty && mod.isNotEmpty) {
+    return mod.toLowerCase().startsWith(maker.toLowerCase())
+        ? mod
+        : '$maker $mod';
+  }
+  if (mod.isNotEmpty) return mod;
+  if (maker.isNotEmpty) return maker;
+  return 'Android';
 }

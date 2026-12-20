@@ -668,6 +668,7 @@ class SecurityPage extends StatefulWidget {
 
 class _SecurityPageState extends State<SecurityPage> {
   List<Map<String, dynamic>> _devices = const [];
+  List<Map<String, dynamic>> _history = const [];
   bool _loaded = false;
 
   @override
@@ -680,9 +681,17 @@ class _SecurityPageState extends State<SecurityPage> {
     try {
       await SecurityService.instance.status();
       final devices = await SecurityService.instance.listDevices();
+      var history = const <Map<String, dynamic>>[];
+      try {
+        history = await SecurityService.instance.listSessionHistory();
+      } catch (_) {
+        // SQL istorik la poko kouri: seksyon an rete vid, paj la
+        // mache nòmalman.
+      }
       if (!mounted) return;
       setState(() {
         _devices = devices;
+        _history = history;
         _loaded = true;
       });
     } catch (_) {
@@ -977,6 +986,111 @@ class _SecurityPageState extends State<SecurityPage> {
                   ),
                 ),
               ),
+          if (_history.isNotEmpty) ...[
+            const SizedBox(height: 26),
+            Text(
+              t('sessionHistory'),
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              t('sessionHistorySub'),
+              style: TextStyle(fontSize: 13.5, height: 1.4, color: sub),
+            ),
+            const SizedBox(height: 14),
+            for (var i = 0; i < _history.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: card,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.phone_android_rounded,
+                        color: _history[i]['disconnected_at'] == null
+                            ? const Color(0xFF2F7CF6)
+                            : sub,
+                        size: 26,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${_history[i]['label'] ?? _history[i]['platform'] ?? ''}',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              t('connectedAt').replaceAll(
+                                '{n}',
+                                formatSessionDate(
+                                  '${_history[i]['connected_at'] ?? ''}',
+                                ),
+                              ),
+                              style: TextStyle(fontSize: 12.5, color: sub),
+                            ),
+                            Text(
+                              _history[i]['disconnected_at'] == null
+                                  ? t('currentSession')
+                                  : t('disconnectedAt').replaceAll(
+                                      '{n}',
+                                      formatSessionDate(
+                                        '${_history[i]['disconnected_at']}',
+                                      ),
+                                    ),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: _history[i]['disconnected_at'] == null
+                                    ? const Color(0xFF2F7CF6)
+                                    : sub,
+                                fontWeight:
+                                    _history[i]['disconnected_at'] == null
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Sesyon aktif yon lòt telefòn: mèt kont lan
+                      // revoke l touswit depi lis la, lòt aparèy
+                      // la dekonekte imedyatman.
+                      if (_history[i]['disconnected_at'] == null &&
+                          _history[i]['device_id'] != null &&
+                          _history[i]['device_id'] !=
+                              SecurityService.instance.deviceId)
+                        IconButton(
+                          onPressed: () => _revoke({
+                            'id': _history[i]['device_id'],
+                          }),
+                          icon: const Icon(
+                            Icons.logout_rounded,
+                            color: Color(0xFFE5484D),
+                          ),
+                          tooltip: t('revokeDevice'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
           const SizedBox(height: 30),
           _Rise(
             index: 7,
@@ -1133,18 +1247,68 @@ class DeleteAccountPage extends StatefulWidget {
 
 class _DeleteAccountPageState extends State<DeleteAccountPage> {
   final _password = TextEditingController();
+  final _pin = TextEditingController();
   bool _busy = false;
   String? _error;
+
+  bool get _pinRequired => SecurityService.instance.pinEnabled;
+  bool get _ready =>
+      _password.text.isNotEmpty &&
+      (!_pinRequired || _pin.text.length == 6);
 
   @override
   void dispose() {
     _password.dispose();
+    _pin.dispose();
     super.dispose();
+  }
+
+  String _statusError(Map<String, dynamic> result) {
+    final t = AppSettings.instance.t;
+    final remaining = '${result['remaining'] ?? ''}';
+    switch (result['status']) {
+      case 'wrong_password':
+        return t('deleteAccountWrongPassword').replaceAll('{n}', remaining);
+      case 'wrong_pin':
+        return t('twoStepWrongPin').replaceAll('{n}', remaining);
+      case 'needs_pin':
+        return t('deleteAccountPin');
+      case 'locked':
+        return t('twoStepLocked')
+            .replaceAll('{n}', '${result['minutes'] ?? 15}');
+      default:
+        return t('error');
+    }
   }
 
   Future<void> _delete() async {
     final t = AppSettings.instance.t;
-    if (_busy || _password.text.isEmpty) return;
+    if (_busy || !_ready) return;
+    // 1) Verifye modpas (+ PIN si aktive) sou sèvè a ANVAN
+    // dialog final la: move modpas = erè klè touswit, anyen
+    // pa siprime. Limit: 5 move esè = blokaj 15 minit.
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final check = await SecurityService.instance.verifyDeleteCredentials(
+        _password.text,
+        pin: _pinRequired ? _pin.text : null,
+      );
+      if (!mounted) return;
+      if (check['status'] != 'ok') {
+        setState(() => _error = _statusError(check));
+        return;
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = t('securityCheckFailed'));
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    // 2) Modpas la bon: dialog konfimasyon final la.
     final ok = await safeShowDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1172,15 +1336,13 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
       _error = null;
     });
     try {
-      final status =
-          await SecurityService.instance.deleteAccount(_password.text);
+      final result = await SecurityService.instance.deleteAccount(
+        _password.text,
+        pin: _pinRequired ? _pin.text : null,
+      );
       if (!mounted) return;
-      if (status != 'ok') {
-        setState(
-          () => _error = status == 'wrong_password'
-              ? t('twoStepWrongPassword')
-              : t('error'),
-        );
+      if (result['status'] != 'ok') {
+        setState(() => _error = _statusError(result));
         return;
       }
       HapticFeedback.heavyImpact();
@@ -1295,6 +1457,25 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
               ),
             ),
           ),
+          if (_pinRequired) ...[
+            const SizedBox(height: 14),
+            TextField(
+              controller: _pin,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _delete(),
+              decoration: InputDecoration(
+                labelText: t('deleteAccountPin'),
+                counterText: '',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 14),
             Text(
@@ -1310,7 +1491,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
           _Rise(
             index: 2,
             child: FilledButton(
-              onPressed: _busy || _password.text.isEmpty ? null : _delete,
+              onPressed: _busy || !_ready ? null : _delete,
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFFE5484D),
                 minimumSize: const Size.fromHeight(54),
@@ -1331,4 +1512,14 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
       ),
     );
   }
+}
+
+/// Dat/lè sesyon an nan lè lokal telefòn lan: jj/mm/aaaa hh:mm.
+String formatSessionDate(String iso) {
+  final parsed = DateTime.tryParse(iso);
+  if (parsed == null) return iso;
+  final local = parsed.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(local.day)}/${two(local.month)}/${local.year} '
+      '${two(local.hour)}:${two(local.minute)}';
 }

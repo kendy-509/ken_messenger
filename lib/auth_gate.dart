@@ -5,6 +5,7 @@ import 'app_settings.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
 import 'home_page.dart';
+import 'login_page.dart';
 import 'security_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
@@ -27,8 +28,29 @@ class AuthGate extends StatefulWidget {
 
 enum _GateState { checking, trusted, needsPin, error }
 
+enum GateDecision { enter, needsPin, register, revoked }
+
+/// Desizyon pòt la, lojik pi pou tès yo:
+/// - aparèy revoke + sesyon restore (san modpas frèch): dekonekte;
+/// - aparèy revoke + login frèch (modpas fèk pwouve): PA dekonekte,
+///   PIN aktive = ekran PIN, san PIN = anrejistre epi antre
+///   (lòt aparèy la dekonekte sou sèvè a). Se koreksyon bouk la.
+GateDecision decideGate({
+  required bool freshLogin,
+  required bool revoked,
+  required bool trusted,
+  required bool pinEnabled,
+}) {
+  if (trusted && !revoked) return GateDecision.enter;
+  if (revoked && !freshLogin) return GateDecision.revoked;
+  if (pinEnabled) return GateDecision.needsPin;
+  return GateDecision.register;
+}
+
 class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   _GateState _state = _GateState.checking;
+  bool _entered = false;
+  bool _revokeHandled = false;
 
   @override
   void initState() {
@@ -59,6 +81,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (SecurityService.instance.onSessionRevoked == _revoked) {
+      SecurityService.instance.onSessionRevoked = null;
+    }
     super.dispose();
   }
 
@@ -71,14 +96,35 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   }
 
   Future<void> _revoked() async {
+    // Gad anti-repetisyon: realtime + background + retou devan
+    // ka rele l an menm tan, mesaj la parèt yon sèl fwa.
+    if (_revokeHandled) return;
+    // Login frèch poko antre: aparèy la make revoke paske lòt
+    // telefòn lan te konekte, men modpas la fèk pwouve — pa
+    // dekonekte, _check() ap mande PIN oswa anrejistre aparèy la.
+    if (widget.freshLogin && !_entered) return;
+    _revokeHandled = true;
     SecurityService.instance.stopWatching();
     await ChatService.instance.clearAccountCache();
     await AuthService.instance.signOutLocal();
     if (!mounted) return;
+    final t = AppSettings.instance.t;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(AppSettings.instance.t('sessionEndedOtherDevice')),
+        content: Text(t('sessionEndedOtherDevice')),
         behavior: SnackBarBehavior.floating,
+        // Mesaj la anlè bouton Commencer a, li pa janm kouvri l.
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+        duration: const Duration(seconds: 10),
+        showCloseIcon: true,
+        action: SnackBarAction(
+          label: t('reconnect'),
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const LoginPage()),
+            );
+          },
+        ),
       ),
     );
   }
@@ -100,23 +146,30 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     try {
       final status = await SecurityService.instance.status();
       if (!mounted) return;
-      if (status['device_revoked'] == true) {
-        await _revoked();
-        return;
-      }
-      if (status['device_trusted'] == true) {
-        _enter();
-        return;
-      }
-      if (status['pin_enabled'] == true) {
-        if (_state != _GateState.trusted) {
-          setState(() => _state = _GateState.needsPin);
-        } else {
-          // Te antre depi kach la men sèvè a di aparèy la pa
-          // konfyans ankò: fèmen sesyon an.
+      final decision = decideGate(
+        freshLogin: widget.freshLogin,
+        revoked: status['device_revoked'] == true,
+        trusted: status['device_trusted'] == true,
+        pinEnabled: status['pin_enabled'] == true,
+      );
+      switch (decision) {
+        case GateDecision.revoked:
           await _revoked();
-        }
-        return;
+          return;
+        case GateDecision.enter:
+          _enter();
+          return;
+        case GateDecision.needsPin:
+          if (_state != _GateState.trusted) {
+            setState(() => _state = _GateState.needsPin);
+          } else {
+            // Te antre depi kach la men sèvè a di aparèy la pa
+            // konfyans ankò: fèmen sesyon an.
+            await _revoked();
+          }
+          return;
+        case GateDecision.register:
+          break;
       }
       final registered = await SecurityService.instance.registerDevice();
       if (!mounted) return;
@@ -138,6 +191,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   }
 
   void _enter() {
+    _entered = true;
     SecurityService.instance.watchRevocation();
     SecurityService.instance.touch();
     if (mounted) setState(() => _state = _GateState.trusted);
