@@ -2,10 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ken_messenger/contact_display.dart';
 
 void main() {
-  test('aperçu maske sèlman jous refresh la rezoud', () {
-    expect(shouldMaskPreview(synced: false, refreshFailed: false), isTrue);
+  test('aperçu a pa janm maske, menm 1 segond, online kou offline', () {
+    // Egzijans Kendy 2026-12-19 22:25: ba gri a pa dwe parèt
+    // menm pou 1 segond pandan senkronizasyon an.
+    expect(shouldMaskPreview(synced: false, refreshFailed: false), isFalse);
     expect(shouldMaskPreview(synced: true, refreshFailed: false), isFalse);
-    // Offline: echèk rezo a demaske aperçu kach la.
     expect(shouldMaskPreview(synced: false, refreshFailed: true), isFalse);
   });
 

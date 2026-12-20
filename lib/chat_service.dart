@@ -1243,7 +1243,10 @@ class ChatService {
         cb(message.toRow());
       }
     }
-    _persistSoon();
+    // Sove TOUSWIT: si app la fèmen/toue nan 2 segond debounce
+    // la, mesaj offline la pa pèdi, li rete an atant epi li
+    // pati lè net la retounen.
+    persistNow();
     _summariesOnMessage?.call(message);
     _supportOnMessage?.call(message);
     _schedulePendingRetry();

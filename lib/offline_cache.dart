@@ -29,22 +29,45 @@ class OfflineCache {
     return File('${dir.path}/ken_messenger_cache_$safe.json');
   }
 
+  // Dekodaj pataje: chat + statut + pwofil + admin li menm
+  // fichye a nan demaraj la; san pataj sa a, gwo JSON lan
+  // dekode 3-4 fwa epi premye ekran an tann (foto « K »,
+  // aperçu an reta). Yon sèl lekti, tout moun pataje l.
+  String? _loadedOwner;
+  Map<String, dynamic>? _loadedData;
+  Future<Map<String, dynamic>?>? _loading;
+  String? _loadingOwner;
+
   /// Li kach kont lan. Retounen null si pa genyen, si l koronpi,
   /// oswa si se pa menm kont lan.
-  Future<Map<String, dynamic>?> load(String ownerId) async {
-    try {
-      final file = await _fileFor(ownerId);
-      if (!await file.exists()) return null;
-      // Dekodaj la nan yon isolate: gwo kach la pa bloke premye ekran an.
-      final raw = await file.readAsString();
-      final decoded = await compute(_decodeJson, raw);
-      if (decoded is! Map) return null;
-      final data = Map<String, dynamic>.from(decoded);
-      if (data['owner']?.toString() != ownerId) return null;
-      return data;
-    } catch (_) {
-      return null;
+  Future<Map<String, dynamic>?> load(String ownerId) {
+    if (_loadedOwner == ownerId && _loadedData != null) {
+      return Future.value(_loadedData);
     }
+    if (_loadingOwner == ownerId && _loading != null) return _loading!;
+    _loadingOwner = ownerId;
+    return _loading = () async {
+      try {
+        final file = await _fileFor(ownerId);
+        if (!await file.exists()) return null;
+        // Dekodaj la nan yon isolate: gwo kach la pa bloke premye ekran an.
+        final raw = await file.readAsString();
+        final decoded = await compute(_decodeJson, raw);
+        if (decoded is! Map) return null;
+        final data = Map<String, dynamic>.from(decoded);
+        if (data['owner']?.toString() != ownerId) return null;
+        _loadedOwner = ownerId;
+        _loadedData = data;
+        return data;
+      } catch (_) {
+        return null;
+      } finally {
+        if (_loadingOwner == ownerId) {
+          _loading = null;
+          _loadingOwner = null;
+        }
+      }
+    }();
   }
 
   Future<void> _saveChain = Future.value();
@@ -73,6 +96,12 @@ class OfflineCache {
       final encoded = await compute(_encodeJson, data);
       await tmp.writeAsString(encoded, flush: true);
       await tmp.rename(file.path);
+      // Memwa a rete senkronize ak disk la: pwochen load la pa
+      // re-dekode fichye a, epi li pa janm bay ansyen valè.
+      if (_loadedOwner == ownerId || _loadedOwner == null) {
+        _loadedOwner = ownerId;
+        _loadedData = data;
+      }
     } catch (_) {
       // Kach la pa janm bloke app la.
     }
@@ -89,6 +118,8 @@ class OfflineCache {
     try {
       final existing = await load(ownerId);
       if (existing == null) return;
+      _loadedOwner = null;
+      _loadedData = null;
       final kept = <String, dynamic>{'owner': ownerId};
       final profile = existing['my_profile'];
       if (profile is Map) kept['my_profile'] = profile;
@@ -99,6 +130,10 @@ class OfflineCache {
 
   /// Efase kach kont lan nèt sou telefòn lan (efase kont).
   Future<void> clear(String ownerId) async {
+    if (_loadedOwner == ownerId) {
+      _loadedOwner = null;
+      _loadedData = null;
+    }
     try {
       final file = await _fileFor(ownerId);
       if (await file.exists()) await file.delete();

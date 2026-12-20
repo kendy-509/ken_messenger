@@ -483,7 +483,8 @@ class AuthService {
     try {
       final data = await OfflineCache.instance.load(uid);
       final profile = data?['my_profile'];
-      if (profile is Map && profile['id']?.toString() == uid) {
+      final profileId = profile is Map ? profile['id']?.toString() : null;
+      if (profile is Map && (profileId == null || profileId == uid)) {
         _cachedProfileUserId = uid;
         _cachedProfile = Map<String, dynamic>.from(profile);
         final photo = _cachedProfile?['photo_url']?.toString();
@@ -510,6 +511,24 @@ class AuthService {
     } catch (_) {}
   }
 
+  /// Yon repons sèvè ki retounen san foto/non (vid, pasyèl,
+  /// oswa foto a poko senkronize) pa janm efase foto/non konnen
+  /// an nan kach la: foto pwofil la rete parèt, li pa vin « K ».
+  Map<String, dynamic> _mergeKnownProfile(
+    String uid,
+    Map<String, dynamic> incoming,
+  ) {
+    final known = _cachedProfileUserId == uid ? _cachedProfile : null;
+    if (known == null) return incoming;
+    final merged = Map<String, dynamic>.from(incoming);
+    for (final key in const ['photo_url', 'display_name', 'phone']) {
+      final next = merged[key]?.toString() ?? '';
+      final prev = known[key]?.toString() ?? '';
+      if (next.isEmpty && prev.isNotEmpty) merged[key] = known[key];
+    }
+    return merged;
+  }
+
   void _persistProfile(String uid, Map<String, dynamic> profile) {
     unawaited(
       OfflineCache.instance.saveMerged(uid, {'my_profile': profile}),
@@ -531,6 +550,13 @@ class AuthService {
       _profileShared?.reset();
       _profileSharedUid = uid;
       _profileShared = SharedStream<Map<String, dynamic>?>(() async* {
+        // Kach disk la ANVAN sèvè a: si preload demaraj la poko
+        // fini (gwo fichye kach), nou tann li isit la olye nou
+        // montre lèt « K » a pandan requête sèvè a ap tann
+        // timeout offline (15 segond).
+        if (_cachedProfileUserId != uid || _cachedProfile == null) {
+          await preloadProfile();
+        }
         if (_cachedProfileUserId == uid && _cachedProfile != null) {
           yield _cachedProfile;
         }
@@ -545,7 +571,10 @@ class AuthService {
               .limit(1)
               .timeout(const Duration(seconds: 15));
           if (rows.isNotEmpty) {
-            final profile = Map<String, dynamic>.from(rows.first);
+            final profile = _mergeKnownProfile(
+              uid,
+              Map<String, dynamic>.from(rows.first),
+            );
             _cachedProfileUserId = uid;
             _cachedProfile = profile;
             _persistProfile(uid, profile);
@@ -567,7 +596,7 @@ class AuthService {
                       ? _cachedProfile
                       : null;
                 }
-                final profile = rows.first;
+                final profile = _mergeKnownProfile(uid, rows.first);
                 _cachedProfileUserId = uid;
                 _cachedProfile = profile;
                 _persistProfile(uid, profile);

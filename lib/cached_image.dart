@@ -22,6 +22,19 @@ class CachedImageCache {
 
   static final Map<String, File> _known = {};
   static final Map<String, Future<File?>> _inFlight = {};
+
+  /// Revizyon kach la: lè yon nouvo foto fin telechaje an
+  /// background, widget yo rebati epi nouvo foto a parèt
+  /// enstantaneman, san restart.
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// Non fichye estab la: menm foto a san paramèt ?v=... la.
+  /// Foto pwofil la monte sou menm chemen an chak fwa ak yon
+  /// nouvo ?v=timestamp: san kopi estab sa a, nouvo URL la pa
+  /// gen fichye nan kach la epi offline foto a vin lèt « K »
+  /// malgre ansyen foto a sou disk la.
+  static String stableFileNameFor(String url) =>
+      fileNameFor(url.split('?').first);
   static Directory? _dir;
   static int _downloadsSincePrune = 0;
 
@@ -66,6 +79,8 @@ class CachedImageCache {
   static File? knownFile(String url) => _known[url];
 
   /// Fichye kach la si l deja sou disk la (san telechajman).
+  /// Si URL egzak la poko la men kopi estab la la (menm foto,
+  /// ansyen ?v=), kopi estab la retounen: foto a parèt offline.
   static Future<File?> cachedFile(String url) async {
     final known = _known[url];
     if (known != null) return known;
@@ -76,8 +91,24 @@ class CachedImageCache {
         _known[url] = file;
         return file;
       }
+      final stable = File('${dir.path}/${stableFileNameFor(url)}');
+      if (stable.path != file.path &&
+          await stable.exists() &&
+          await stable.length() > 0) {
+        _known[url] = stable;
+        return stable;
+      }
     } catch (_) {}
     return null;
+  }
+
+  static Future<void> _saveStableCopy(String url, File file) async {
+    try {
+      final dir = await _directory();
+      final stable = File('${dir.path}/${stableFileNameFor(url)}');
+      if (stable.path == file.path) return;
+      await file.copy(stable.path);
+    } catch (_) {}
   }
 
   /// Fichye kach la, telechaje l yon sèl fwa si l poko la.
@@ -85,11 +116,20 @@ class CachedImageCache {
   static Future<File?> fileFor(String url) {
     if (url.isEmpty) return Future.value(null);
     final known = _known[url];
-    if (known != null) return Future.value(known);
+    if (known != null) {
+      // Foto konnen an parèt touswit; si se kopi estab la (nouvo
+      // ?v=), nouvo foto a telechaje an background epi revizyon
+      // an fè l parèt depi l pare, san flash, san « K ».
+      unawaited(_refreshIfStale(url, known));
+      return Future.value(known);
+    }
     return _inFlight.putIfAbsent(url, () async {
       try {
         final onDisk = await cachedFile(url);
-        if (onDisk != null) return onDisk;
+        if (onDisk != null) {
+          unawaited(_refreshIfStale(url, onDisk));
+          return onDisk;
+        }
         final dir = await _directory();
         final file = File('${dir.path}/${fileNameFor(url)}');
         final client = HttpClient()
@@ -125,6 +165,8 @@ class CachedImageCache {
           client.close(force: true);
         }
         _known[url] = file;
+        await _saveStableCopy(url, file);
+        revision.value++;
         if (++_downloadsSincePrune >= 40) {
           _downloadsSincePrune = 0;
           unawaited(_prune(dir));
@@ -136,6 +178,34 @@ class CachedImageCache {
         _inFlight.remove(url);
       }
     });
+  }
+
+  static final Set<String> _refreshing = {};
+
+  /// Si fichye yo bay la se kopi estab la epi URL egzak la poko
+  /// telechaje, telechaje l an background (online sèlman ap
+  /// reyisi; offline ansyen foto a rete, okenn erè pa parèt).
+  static Future<void> _refreshIfStale(String url, File current) async {
+    try {
+      final dir = await _directory();
+      final exact = File('${dir.path}/${fileNameFor(url)}');
+      if (current.path == exact.path) return;
+      if (await exact.exists() && await exact.length() > 0) {
+        _known[url] = exact;
+        revision.value++;
+        return;
+      }
+      if (!_refreshing.add(url)) return;
+      try {
+        // Retire _known tanporèman pou fileFor telechaje vre a;
+        // widget yo kenbe ansyen foto a (gapless) pandan sa.
+        final saved = _known.remove(url);
+        final fresh = await fileFor(url);
+        if (fresh == null && saved != null) _known[url] = saved;
+      } finally {
+        _refreshing.remove(url);
+      }
+    } catch (_) {}
   }
 
   /// Prechaje yon foto an background (pwochen statut la, elatriye).
@@ -167,6 +237,7 @@ class CachedImageCache {
   static void resetForTest() {
     _known.clear();
     _inFlight.clear();
+    _refreshing.clear();
     _dir = null;
     _downloadsSincePrune = 0;
   }
@@ -209,7 +280,24 @@ class _CachedNetImageState extends State<CachedNetImage> {
   void initState() {
     super.initState();
     _file = CachedImageCache.knownFile(widget.url);
+    CachedImageCache.revision.addListener(_onRevision);
     _load();
+  }
+
+  @override
+  void dispose() {
+    CachedImageCache.revision.removeListener(_onRevision);
+    super.dispose();
+  }
+
+  void _onRevision() {
+    final file = CachedImageCache.knownFile(widget.url);
+    if (file != null && mounted && file.path != _file?.path) {
+      setState(() {
+        _file = file;
+        _failed = false;
+      });
+    }
   }
 
   @override

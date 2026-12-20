@@ -141,8 +141,11 @@ class _OwnCircleState extends State<_OwnCircle> {
     final fg = dark ? Colors.white : const Color(0xFF111114);
     return StreamBuilder<Map<String, dynamic>?>(
       stream: _profileStream,
+      // Premye frame lan: pwofil kach la touswit, san « K ».
+      initialData: AuthService.instance.cachedMyProfile,
       builder: (context, snapshot) {
-        final profile = snapshot.data;
+        final profile = snapshot.data ??
+            AuthService.instance.cachedMyProfile;
         final name = (profile?['display_name'] as String?) ?? '';
         return Column(
           children: [

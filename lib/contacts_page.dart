@@ -398,7 +398,9 @@ class PersonAvatar extends StatelessWidget {
                 height: radius * 2,
                 fit: BoxFit.cover,
                 cacheWidth: (radius * 4).round().clamp(64, 320),
-                placeholder: Center(child: initial),
+                // Pandan foto a ap soti nan kach disk la, okenn
+                // lèt pa flache: sèk vyolè a sèlman, apre foto a.
+                placeholder: const SizedBox.shrink(),
                 errorWidget: Center(child: initial),
               ),
             )

@@ -101,11 +101,15 @@ bool shouldShowContactBanner({
   return !isSaved && !dismissed && hasIncomingMessage;
 }
 
-/// Aperçu lis la maske sèlman jous premye senkronizasyon an
-/// rezoud (siksè OSWA echèk rezo): offline, aperçu kach la
-/// parèt tankou WhatsApp, li pa rete ba gri pou tout tan.
+/// Aperçu lis la PA JANM maske (egzijans Kendy 2026-12-19
+/// 22:25): ba gri a pa dwe parèt menm pou 1 segond, online
+/// kou offline. Aperçu kach la parèt touswit tankou WhatsApp;
+/// pwoteksyon mesaj siprime yo rete atravè deleted_ids /
+/// deleted_everyone_ids ki transfòme aperçu a an tombstone
+/// anvan premye afichaj la, epi senkronizasyon sèvè a korije
+/// an background san flash.
 bool shouldMaskPreview({required bool synced, required bool refreshFailed}) =>
-    !synced && !refreshFailed;
+    false;
 
 /// Mizajou pwofil piblik an dirèk: foto nouvo a antre nan
 /// kontak anrejistre a enstantaneman, san tann refresh.
