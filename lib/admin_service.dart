@@ -676,21 +676,49 @@ class AdminService {
         }
       } catch (_) {}
     }
-    yield* _client
-        .from('app_backgrounds')
-        .stream(primaryKey: ['key']).map((rows) {
+    // Yon emisyon vid/erè stream lan pa janm efase fond konnen
+    // an: fond admin lan pa retounen fond defò a an silans.
+    // Requête dirèk an premye, stream realtime la apre.
+    try {
+      final rows = await _client
+          .from('app_backgrounds')
+          .select()
+          .timeout(const Duration(seconds: 15));
       final backgrounds = AppBackgrounds.fromRows(rows);
-      _cachedBackgrounds = backgrounds;
-      if (backgrounds.signature != _backgroundsSignature) {
-        _backgroundsSignature = backgrounds.signature;
-        unawaited(
-          OfflineCache.instance.saveMerged(uid, {
-            'app_backgrounds': backgrounds.toCache(),
-          }),
-        );
+      if (backgrounds.homeUrl != null ||
+          backgrounds.profileUrl != null ||
+          _cachedBackgrounds == null) {
+        _cachedBackgrounds = backgrounds;
+        yield backgrounds;
       }
-      return backgrounds;
-    });
+    } catch (_) {
+      if (_cachedBackgrounds != null) yield _cachedBackgrounds!;
+    }
+    try {
+      yield* _client
+          .from('app_backgrounds')
+          .stream(primaryKey: ['key']).map((rows) {
+        final backgrounds = AppBackgrounds.fromRows(rows);
+        final known = _cachedBackgrounds;
+        if (rows.isEmpty &&
+            known != null &&
+            (known.homeUrl != null || known.profileUrl != null)) {
+          return known;
+        }
+        _cachedBackgrounds = backgrounds;
+        if (backgrounds.signature != _backgroundsSignature) {
+          _backgroundsSignature = backgrounds.signature;
+          unawaited(
+            OfflineCache.instance.saveMerged(uid, {
+              'app_backgrounds': backgrounds.toCache(),
+            }),
+          );
+        }
+        return backgrounds;
+      });
+    } catch (_) {
+      if (_cachedBackgrounds != null) yield _cachedBackgrounds!;
+    }
   }
 
   String? _backgroundPathFromUrl(String? url) {

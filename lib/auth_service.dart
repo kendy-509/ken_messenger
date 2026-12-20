@@ -502,19 +502,50 @@ class AuthService {
         if (_cachedProfileUserId == uid && _cachedProfile != null) {
           yield _cachedProfile;
         }
-        yield* _client
-            .from('profiles')
-            .stream(primaryKey: ['id'])
-            .eq('id', uid)
-            .map((rows) {
-              final profile = rows.isEmpty ? null : rows.first;
-              if (profile != null) {
+        // Yon emisyon vid/erè stream lan pa janm efase pwofil
+        // konnen an (foto a pa vin lèt « K » an silans): requête
+        // dirèk an premye, stream realtime la apre, kach la rete.
+        try {
+          final rows = await _client
+              .from('profiles')
+              .select()
+              .eq('id', uid)
+              .limit(1)
+              .timeout(const Duration(seconds: 15));
+          if (rows.isNotEmpty) {
+            final profile = Map<String, dynamic>.from(rows.first);
+            _cachedProfileUserId = uid;
+            _cachedProfile = profile;
+            _persistProfile(uid, profile);
+            yield profile;
+          }
+        } catch (_) {
+          if (_cachedProfileUserId == uid && _cachedProfile != null) {
+            yield _cachedProfile;
+          }
+        }
+        try {
+          yield* _client
+              .from('profiles')
+              .stream(primaryKey: ['id'])
+              .eq('id', uid)
+              .map((rows) {
+                if (rows.isEmpty) {
+                  return _cachedProfileUserId == uid
+                      ? _cachedProfile
+                      : null;
+                }
+                final profile = rows.first;
                 _cachedProfileUserId = uid;
                 _cachedProfile = profile;
                 _persistProfile(uid, profile);
-              }
-              return profile;
-            });
+                return profile;
+              });
+        } catch (_) {
+          if (_cachedProfileUserId == uid && _cachedProfile != null) {
+            yield _cachedProfile;
+          }
+        }
       });
     }
     return _profileShared!.stream;

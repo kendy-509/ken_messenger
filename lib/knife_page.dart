@@ -8,6 +8,7 @@ import 'auth_service.dart';
 import 'cached_image.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
+import 'ken_log.dart';
 import 'knife_service.dart';
 
 /// Knife Hit: menm konsepsyon ak demo Kendy a apwouve a, san
@@ -349,7 +350,9 @@ class _KnifeTableState extends State<KnifeTable>
     try {
       final st = await KnifeService.instance.view(widget.session.id);
       if (mounted) _applyState(st);
-    } catch (_) {
+    } catch (e) {
+      // Pa janm silans: tras la rete, eta a rete jan l te ye a.
+      logError('knife_view', e);
     } finally {
       _refreshing = false;
       if (_refreshQueued && mounted) {
@@ -365,8 +368,16 @@ class _KnifeTableState extends State<KnifeTable>
     try {
       final st = await action();
       if (mounted) _applyState(st);
-    } catch (_) {
-      if (mounted) _refresh();
+    } catch (e) {
+      // Erè a parèt klè devan moun lan, pa janm silans: bouton
+      // an pa janm mò san eksplikasyon (koreksyon lanse 2026-12-19).
+      logError('knife_action', e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(t('error'))),
+        );
+        _refresh();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

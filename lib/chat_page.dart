@@ -81,7 +81,7 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _composer = TextEditingController();
   final _scroll = ScrollController();
   String? _conversationId;
@@ -142,6 +142,7 @@ class _ChatPageState extends State<ChatPage> {
     unawaited(AuthService.instance.loadContactNamesByPhone());
     _composer.addListener(_onComposerChanged);
     _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addObserver(this);
     AdminService.instance.loadAdminIds();
     if (widget.support && widget.conversationId != null) {
       // Chan admin lan pa gen kadna: mesaj yo parèt touswit.
@@ -186,6 +187,41 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _open() async {
     try {
+      // Kach la anvan sèvè a: si li poko chaje lè paj la louvri,
+      // diskisyon an parèt apati kach la touswit menm san net,
+      // san ekran erè (jan WhatsApp). Sèvè a verifye apre.
+      await ChatService.instance.ensureCacheLoaded();
+      if (!mounted) return;
+      if (_conversationId == null && !widget.support) {
+        final cachedConvId =
+            ChatService.instance.cachedConversationId(widget.otherId);
+        if (cachedConvId != null) {
+          _conversationId = cachedConvId;
+          PushService.pushActiveConversation(cachedConvId);
+          _messagesStream =
+              ChatService.instance.messagesStream(cachedConvId);
+          _wallpaper =
+              ChatService.instance.cachedWallpaper(cachedConvId) ??
+                  'default';
+          _blockedByMe =
+              ChatService.instance.cachedBlocked(widget.otherId) ??
+                  false;
+          _bannerDismissed =
+              ChatService.instance.cachedBannerDismissed(cachedConvId) ??
+                  false;
+          final cachedLock =
+              ChatService.instance.cachedHasLock(cachedConvId);
+          _hasLock = cachedLock ?? false;
+          if (cachedLock != true) {
+            // Pa gen kadna konnen: mesaj kach yo parèt touswit,
+            // verifikasyon sèvè a kontinye anba a.
+            _unlocked = true;
+            _loading = false;
+            _failed = false;
+          }
+          if (mounted) setState(() {});
+        }
+      }
       final convId = _conversationId ??
           (widget.support
               ? await AdminService.instance.supportConversationId()
@@ -247,15 +283,31 @@ class _ChatPageState extends State<ChatPage> {
         _otherPublicName = otherProfile?['display_name']?.toString();
         _otherPhotoUrl = otherProfile?['photo_url']?.toString();
       });
-    } catch (_) {
+    } catch (e) {
+      // Tras la rete: kòz reyèl la (RPC kadna, timeout, sèvè)
+      // pa janm vale an silans.
+      logError('chatOpen', e);
       if (!mounted) return;
-      // San net + eta kadna enkoni: mesaj yo pa parèt. Si kach la
-      // te di gen kadna, ekran kadna a parèt; sinon erè ak re-esè.
+      // San net: si diskisyon an konnen nan kach la, mesaj yo
+      // rete afiche apati kach la, san ekran erè; voye a rete an
+      // atant epi li pati lè net la retounen. Ekran kadna a
+      // sèlman si kach la di gen kadna. Erè ak re-esè sèlman si
+      // okenn diskisyon pa konnen ditou.
       setState(() {
         _loading = false;
         if (!_lockVerified && _hasLock && _conversationId != null) {
           _unlocked = false;
           _failed = false;
+        } else if (_conversationId != null) {
+          _unlocked = true;
+          _failed = false;
+          _messagesStream ??=
+              ChatService.instance.messagesStream(_conversationId!);
+          if (_presence == null) {
+            _presence = ChatPresence(_conversationId!)
+              ..start(_myId);
+            _presenceStream = _presence!.stream;
+          }
         } else if (!_lockVerified) {
           _failed = true;
         }
@@ -274,6 +326,7 @@ class _ChatPageState extends State<ChatPage> {
     _presence?.setTyping(_myId, false);
     _presence?.setRecording(_myId, false);
     _presence?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     _composer.dispose();
     _scroll.dispose();
     super.dispose();
@@ -301,9 +354,26 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+  bool get _nearBottom {
+    if (!_scroll.hasClients) return true;
+    final pos = _scroll.position;
+    return pos.maxScrollExtent - pos.pixels < 320;
+  }
+
+  /// Klavye a louvri/fèmen: lis la retresi, dènye mesaj la rete
+  /// vizib si moun lan te pre anba a (mesaj yo monte anlè).
+  @override
+  void didChangeMetrics() {
+    if (_nearBottom) _scrollToBottom(animate: false);
+  }
+
   void _onComposerChanged() {
     final hasText = _composer.text.trim().isNotEmpty;
     if (hasText != _hasText) setState(() => _hasText = hasText);
+    // Chan an grandi (jous 4 liy): mesaj yo monte anlè, dènye
+    // mesaj la rete vizib pandan ekri a, san flash. Si moun lan
+    // ap li ansyen mesaj anlè, nou pa deplase l.
+    if (_nearBottom) _scrollToBottom(animate: false);
     _presence?.setTyping(_myId, hasText);
     _typingTimer?.cancel();
     if (hasText) {

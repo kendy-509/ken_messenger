@@ -339,5 +339,83 @@ void main() {
       expect(page, contains('KnifeTable('));
       expect(page, contains('KnifeLogo()'));
     });
+
+    // Koreksyon lanse 2026-12-19: bouton LANCER a te parèt mò
+    // paske knife_angle_diff te sèvi ak mod(double, double),
+    // ki pa egziste nan PostgreSQL, epi kliyan an te vale erè a.
+    test('sik konplè: 16 lanse, tou pa lòt, stok, score, gayan', () {
+      var carrots = List<bool>.filled(8, true);
+      final planted = <double>[];
+      var scoreX = 0;
+      var scoreO = 0;
+      var thrownX = 0;
+      var thrownO = 0;
+      // Chak lanse vize yon kawòt diferan: wou a vire pou kawòt
+      // (tour % 8) tonbe egzakteman sou pwen antre jwè a.
+      for (var tour = 0; tour < 16; tour++) {
+        final xTurn = tour.isEven;
+        final entry = xTurn ? math.pi / 2 : -math.pi / 2;
+        final carrot = tour % 8;
+        final wheel = entry - KnifeRules.carrotAngle(carrot);
+        final r = KnifeRules.resolveThrow(
+          entryAngle: entry,
+          wheelAngle: wheel,
+          carrotsLeft: carrots,
+          planted: planted,
+        );
+        if (xTurn) {
+          thrownX++;
+        } else {
+          thrownO++;
+        }
+        if (tour < 8) {
+          // Premye 8 lanse yo: chak touche kawòt li, +10.
+          expect(r.kind, KnifeThrowKind.carrot, reason: 'tour $tour');
+          expect(r.carrotIndex, carrot);
+          carrots[carrot] = false;
+          planted.add(r.angle);
+          if (xTurn) {
+            scoreX += KnifeRules.carrotPoints;
+          } else {
+            scoreO += KnifeRules.carrotPoints;
+          }
+        } else {
+          // Kawòt yo fini: lanse yo plante oswa frape kouto,
+          // score a pa monte ankò.
+          expect(r.kind, isNot(KnifeThrowKind.carrot),
+              reason: 'tour $tour');
+          if (r.kind == KnifeThrowKind.planted) planted.add(r.angle);
+        }
+        expect(thrownX, lessThanOrEqualTo(KnifeRules.knivesEach));
+        expect(thrownO, lessThanOrEqualTo(KnifeRules.knivesEach));
+      }
+      expect(thrownX, 8);
+      expect(thrownO, 8);
+      expect(scoreX, 40);
+      expect(scoreO, 40);
+      expect(KnifeRules.winnerIsX(scoreX, scoreO), isNull);
+      expect(carrots.every((c) => !c), isTrue);
+    });
+
+    test('erè lanse a parèt klè, pa janm silans, pa bouton mò', () {
+      final page = File('lib/knife_page.dart').readAsStringSync();
+      // Okenn catch vid nan paj Knife la ankò.
+      expect(page, isNot(contains('catch (_)')));
+      // Erè aksyon an montre mesaj la epi rafrechi eta a.
+      expect(page, contains("SnackBar(content: Text(t('error')))"));
+      expect(page, contains("logError('knife_action', e)"));
+      // Bouton an branche sou RPC a, arèn nan tou.
+      expect('throwKnife(widget.session.id)'.allMatches(page).length, 2);
+    });
+
+    test('SQL koreksyon an: atan2, okenn mod double', () {
+      final sql = File('../sql-knife-koreksyon-lanse-v1.sql')
+          .readAsStringSync();
+      expect(sql, contains('atan2(sin(p_a - p_b), cos(p_a - p_b))'));
+      expect(sql, isNot(contains(':= mod(')));
+      expect(sql, contains('create or replace function public.knife_throw'));
+      final orig = File('../sql-knife-hit-v1.sql').readAsStringSync();
+      expect(orig, isNot(contains(':= mod(')));
+    });
   });
 }

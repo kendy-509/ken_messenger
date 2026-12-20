@@ -744,6 +744,15 @@ class ChatService {
   /// Chaje kach pèsistan kont lan yon sèl fwa pa sesyon: lis
   /// konvèsasyon yo, mesaj yo ak mesaj an atant yo parèt touswit,
   /// menm san net apre relouvri app la. Sèvè a ranplase yo apre.
+  /// Chaje kach pèsistan an kounya (ouvèti diskisyon): mesaj yo
+  /// parèt apati kach la touswit, menm san net, san tann sèvè a.
+  Future<void> ensureCacheLoaded() async {
+    final uid = myId;
+    if (uid == null) return;
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+  }
+
   Future<void> _ensurePersistedLoaded(String uid) {
     if (_persistedLoadedFor == uid) return Future.value();
     return _persistedLoading ??= () async {
@@ -2202,18 +2211,22 @@ class ChatService {
       } catch (error) {
         logError('messagesRefresh', error);
         if (closed) return;
-        if (byId.isNotEmpty) {
-          // Mesaj konnen yo rete afiche, erè a pa efase ekran an.
-          emitCurrent();
-        } else if (_cachedMessagesByConv[conversationId] == null) {
-          await _ensurePersistedLoaded(uid);
-          if (!closed && _cachedMessagesByConv[conversationId] != null) {
-            emitCurrent();
-          } else if (!closed) {
-            controller.addError(error);
+        // San net: mesaj kach yo rete afiche, erè a pa efase
+        // ekran an ni li pa bay ekran erè a si kach la gen mesaj.
+        await _ensurePersistedLoaded(uid);
+        if (closed) return;
+        final cached = _cachedMessagesByConv[conversationId];
+        if (cached != null) {
+          for (final m in cached) {
+            if (!m.pending && !deletedIds.contains(m.id)) {
+              byId.putIfAbsent(m.id, () => m);
+            }
           }
-        } else {
+        }
+        if (byId.isNotEmpty || cached != null) {
           emitCurrent();
+        } else {
+          controller.addError(error);
         }
       }
     }
