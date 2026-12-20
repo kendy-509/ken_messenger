@@ -123,6 +123,10 @@ class OfflineCache {
       final kept = <String, dynamic>{'owner': ownerId};
       final profile = existing['my_profile'];
       if (profile is Map) kept['my_profile'] = profile;
+      // Fond admin yo piblik: yo rete tou, sinon offline fond
+      // Akèy/Pwofil la retounen defò a apre yon dekoneksyon.
+      final backgrounds = existing['app_backgrounds'];
+      if (backgrounds is Map) kept['app_backgrounds'] = backgrounds;
       if (homeSkeleton.isNotEmpty) kept['home_skeleton'] = homeSkeleton;
       await save(ownerId, kept);
     } catch (_) {}

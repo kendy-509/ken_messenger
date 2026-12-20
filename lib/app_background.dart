@@ -41,8 +41,11 @@ class _AppBackgroundState extends State<AppBackground> {
   Widget build(BuildContext context) {
     return StreamBuilder<AppBackgrounds>(
       stream: _stream,
+      // Premye frame lan: fond kach la touswit, pa fond defò a.
+      initialData: AdminService.instance.cachedBackgrounds,
       builder: (context, snapshot) {
-        final backgrounds = snapshot.data;
+        final backgrounds =
+            snapshot.data ?? AdminService.instance.cachedBackgrounds;
         final url = widget.bgKey == 'home'
             ? backgrounds?.homeUrl
             : backgrounds?.profileUrl;

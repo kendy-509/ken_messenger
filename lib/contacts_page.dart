@@ -1530,7 +1530,17 @@ class PersonProfilePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final p = _Palette(dark);
-    return ValueListenableBuilder<Map<String, String>>(
+    return ValueListenableBuilder<Map<String, dynamic>?>(
+      valueListenable: AuthService.instance.profileUpdateNotifier,
+      builder: (context, profileRow, __) {
+        // Foto piblik la an dirèk: si moun sa a chanje foto li,
+        // paj sa a montre nouvo a enstantaneman.
+        final livePhoto = (profileRow != null &&
+                calleeId != null &&
+                profileRow['id']?.toString() == calleeId)
+            ? (profileRow['photo_url']?.toString() ?? photoUrl)
+            : photoUrl;
+        return ValueListenableBuilder<Map<String, String>>(
       valueListenable: AuthService.instance.contactNamesNotifier,
       builder: (context, _, __) {
         final savedName = AuthService.instance.savedContactNameFor(
@@ -1627,7 +1637,7 @@ class PersonProfilePage extends StatelessWidget {
                   child: Column(
                     children: [
                       GestureDetector(
-                        onTap: photoUrl == null
+                        onTap: livePhoto == null
                             ? null
                             : () => safePush(
                                 context,
@@ -1635,7 +1645,7 @@ class PersonProfilePage extends StatelessWidget {
                                   builder: (_) => FullPhotoPage(
                                     dark: dark,
                                     name: displayName,
-                                    photoUrl: photoUrl!,
+                                    photoUrl: livePhoto,
                                   ),
                                 ),
                               ),
@@ -1652,7 +1662,7 @@ class PersonProfilePage extends StatelessWidget {
                           child: PersonAvatar(
                             name: displayName,
                             radius: 46,
-                            photoUrl: photoUrl,
+                            photoUrl: livePhoto,
                           ),
                         ),
                       ),
@@ -1742,7 +1752,7 @@ class PersonProfilePage extends StatelessWidget {
                             dark: dark,
                             name: displayName,
                             phone: phone,
-                            photoUrl: photoUrl,
+                            photoUrl: livePhoto,
                             otherId: calleeId,
                           ),
                         ),
@@ -1759,7 +1769,7 @@ class PersonProfilePage extends StatelessWidget {
                             phone: phone,
                             calleeId: calleeId,
                             displayName: displayName,
-                            photoUrl: photoUrl,
+                            photoUrl: livePhoto,
                           ),
                         ),
                       ),
@@ -1775,7 +1785,7 @@ class PersonProfilePage extends StatelessWidget {
                             phone: phone,
                             calleeId: calleeId,
                             displayName: displayName,
-                            photoUrl: photoUrl,
+                            photoUrl: livePhoto,
                           ),
                         ),
                       ),
@@ -1855,6 +1865,8 @@ class PersonProfilePage extends StatelessWidget {
           ),
         );
       },
+        );
+      },
     );
   }
 
@@ -1923,6 +1935,8 @@ class PersonProfilePage extends StatelessWidget {
 }
 
 /// Foto pwofil an gran plan, lè moun lan peze foto a.
+
+
 class FullPhotoPage extends StatelessWidget {
   const FullPhotoPage({
     required this.dark,

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_service.dart';
 import 'app_settings.dart';
 import 'auth_gate.dart';
 import 'auth_service.dart';
@@ -48,6 +49,7 @@ Future<void> main() async {
       ChatService.instance.preloadCache(),
       StatusService.instance.preloadCache(),
       AuthService.instance.preloadProfile(),
+      AdminService.instance.preloadBackgrounds(),
       SecurityService.instance.loadGateCache(),
     ]).timeout(const Duration(seconds: 2));
   } catch (_) {}

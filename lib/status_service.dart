@@ -469,6 +469,15 @@ class StatusService {
       }
     }
 
+    void onProfileUpdated() {
+      final row = AuthService.instance.profileUpdateNotifier.value;
+      final id = row?['id']?.toString();
+      if (row == null || id == null) return;
+      _cachedProfilesById = {..._cachedProfilesById, id: row};
+      _persistSoon();
+      emitCurrent();
+    }
+
     void resync() {
       // Stream statuses la resinkronize pou kont li sou rekoneksyon;
       // views yo + non yo rafrechi isit la.
@@ -491,6 +500,8 @@ class StatusService {
         }
         _seenUpdatedCallbacks.add(emitCurrent);
         AuthService.instance.contactNamesNotifier.addListener(emitCurrent);
+        AuthService.instance.profileUpdateNotifier
+            .addListener(onProfileUpdated);
         AdminService.instance.adminIdsNotifier.addListener(emitCurrent);
         unawaited(AdminService.instance.loadAdminIds());
         unawaited(AuthService.instance.loadContactNamesByPhone());
@@ -574,6 +585,8 @@ class StatusService {
         if (_resyncCallback == resync) _resyncCallback = null;
         _seenUpdatedCallbacks.remove(emitCurrent);
         AuthService.instance.contactNamesNotifier.removeListener(emitCurrent);
+        AuthService.instance.profileUpdateNotifier
+            .removeListener(onProfileUpdated);
         AdminService.instance.adminIdsNotifier.removeListener(emitCurrent);
         unawaited(statusSub?.cancel() ?? Future<void>.value());
         final ch = viewsChannel;

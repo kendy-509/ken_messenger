@@ -73,6 +73,16 @@ class SharedStream<T> {
     onTeardown?.call();
   }
 
+  /// Pouse yon nouvo valè bay abòne yo san demonte abònman an
+  /// (chanjman non/foto pwofil: ekran yo mete ajou an dirèk,
+  /// okenn re-kreyasyon channel/requête).
+  void push(T value) {
+    _latest = value;
+    _hasLatest = true;
+    final controller = _controller;
+    if (controller != null && !controller.isClosed) controller.add(value);
+  }
+
   /// Dekoneksyon / chanjman kont: fèmen epi bliye dènye valè a.
   void reset() => _teardown();
 }

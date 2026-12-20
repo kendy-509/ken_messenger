@@ -223,7 +223,7 @@ Deno.serve(async (req: Request) => {
       const { data: game } = await admin
         .from("game_sessions")
         .select(
-          "id, conversation_id, status, inviter_id, invitee_id, rematch_requested_by",
+          "id, conversation_id, status, inviter_id, invitee_id, rematch_requested_by, game",
         )
         .eq("id", sessionId)
         .maybeSingle();
@@ -238,9 +238,21 @@ Deno.serve(async (req: Request) => {
         game.inviter_id === user.id
           ? String(game.invitee_id)
           : String(game.inviter_id);
+      // Vrè non jwèt la (pa Tic-Tac-Toe pou tout jwèt yo).
+      const gameNames: Record<string, string> = {
+        tic_tac_toe: "Tic-Tac-Toe",
+        kat: "Cartes",
+        balon: "Flèche Ballon",
+        ludo: "Ken Ludo",
+        knife_hit: "Knife Hit",
+        kesyon_ke: "Questions du cœur",
+        vrai_amour: "Vrai Amour",
+      };
+      const gameName = gameNames[String(game.game ?? "")] ?? "Ken Messenger";
       text = isRematch
-        ? "🎮 vous invite à une revanche · Tic-Tac-Toe"
-        : "🎮 vous invite à jouer · Tic-Tac-Toe";
+        ? `🎮 vous invite à une revanche · ${gameName}`
+        : `🎮 vous invite à jouer · ${gameName}`;
+      data.game = String(game.game ?? "");
       data.conversation_id = String(game.conversation_id);
       data.session_id = String(game.id);
     } else {
@@ -249,6 +261,34 @@ Deno.serve(async (req: Request) => {
 
     if (!recipientId || recipientId === user.id) {
       return jsonResponse({ sent: 0 });
+    }
+
+    // Blokaj: si resevè a bloke emetè a, okenn push (mesaj,
+    // apèl, jwèt) pa ale.
+    const { data: blockRow } = await admin
+      .from("chat_blocks")
+      .select("blocked_id")
+      .eq("blocker_id", recipientId)
+      .eq("blocked_id", user.id)
+      .maybeSingle();
+    if (blockRow) return jsonResponse({ sent: 0, skipped: "blocked" });
+
+    // Preferans notifikasyon resevè a (metadata kont lan,
+    // menm kote app la sove yo): koupe = okenn push kalite sa a.
+    const { data: recipientUser } = await admin.auth.admin.getUserById(
+      recipientId,
+    );
+    const prefs = (recipientUser?.user?.user_metadata ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const prefKey = type === "message"
+      ? "notif_messages"
+      : type === "call"
+        ? "notif_calls"
+        : "notif_games";
+    if (prefs[prefKey] === false) {
+      return jsonResponse({ sent: 0, skipped: "preference" });
     }
 
     // Tit la: non resevè a te anrejistre pou moun sa a, sinon nimewo a.

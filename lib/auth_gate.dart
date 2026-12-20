@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'chat_service.dart';
 import 'home_page.dart';
 import 'security_page.dart';
 import 'security_service.dart';
@@ -71,6 +72,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   Future<void> _revoked() async {
     SecurityService.instance.stopWatching();
+    await ChatService.instance.clearAccountCache();
     await AuthService.instance.signOutLocal();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

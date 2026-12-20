@@ -58,8 +58,12 @@ class _ProfilePageState extends State<ProfilePage> {
         SafeArea(
           child: StreamBuilder<Map<String, dynamic>?>(
             stream: _profileStream,
+            // Premye frame lan: pwofil kach la touswit, san « K »
+            // vyolè, san non defò, offline kou online (vag 1).
+            initialData: AuthService.instance.cachedMyProfile,
             builder: (context, snapshot) {
-              final profile = snapshot.data;
+              final profile = snapshot.data ??
+                  AuthService.instance.cachedMyProfile;
               final name =
                   (profile?['display_name'] as String?) ?? 'Ken Messenger';
               final phone = (profile?['phone'] as String?) ?? '';
@@ -326,6 +330,8 @@ class _ProfilePageState extends State<ProfilePage> {
     );
     if (ok != true || !context.mounted) return;
     try {
+      // Dekoneksyon eksplisit sèlman: kach kont lan efase.
+      await ChatService.instance.clearAccountCache();
       await AuthService.instance.signOut();
     } catch (_) {
       // Dekoneksyon lokal la fèt kanmenm nan signOut; si yon bagay
@@ -520,9 +526,12 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     final t = AppSettings.instance.t;
     return StreamBuilder<Map<String, dynamic>?>(
       stream: _profileStream,
+      initialData: AuthService.instance.cachedMyProfile,
       builder: (context, snapshot) {
         // Pwofil an dirèk la: foto a ajou touswit apre chanjman an.
-        final live = snapshot.data ?? widget.profile;
+        final live = snapshot.data ??
+            widget.profile ??
+            AuthService.instance.cachedMyProfile;
         final photo = live?['photo_url'] as String?;
         final livePhone = (live?['phone'] as String?) ?? '';
         if (livePhone.isNotEmpty && _phone.text != livePhone) {

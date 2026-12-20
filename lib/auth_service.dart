@@ -442,6 +442,15 @@ class AuthService {
     _contactsLoading = null;
     _contactsLoadingUid = null;
     _profileByPhoneCache.clear();
+    // Kanal pwofil piblik la fèmen nan dekoneksyon: ansyen kont
+    // lan pa resevwa evènman ankò, okenn fwit ant kont yo.
+    final profilesChannel = _profilesChannel;
+    _profilesChannel = null;
+    _profilesChannelUid = null;
+    if (profilesChannel != null) {
+      unawaited(_client.removeChannel(profilesChannel));
+    }
+    profileUpdateNotifier.value = null;
     _profileShared?.reset();
     _profileShared = null;
     _profileSharedUid = null;
@@ -477,9 +486,18 @@ class AuthService {
   /// Demaraj enstantane: pwofil la (non, nimewo, foto) soti nan
   /// kach senkronize a anvan premye ekran an, foto a prechaje
   /// depi disk la. Sèvè a rete verite a: stream lan ranplase l.
+  /// Demare kanal pwofil piblik la depi sesyon an aktif (pa
+  /// tann paj Kontak la): chanjman foto/non nenpòt moun rive
+  /// enstantaneman sou tout ekran yo.
+  void startProfilesRealtime() {
+    final uid = _tryUserId();
+    if (uid != null) _ensureProfilesRealtime(uid);
+  }
+
   Future<void> preloadProfile() async {
     final uid = _tryUserId();
     if (uid == null) return;
+    _ensureProfilesRealtime(uid);
     try {
       final data = await OfflineCache.instance.load(uid);
       final profile = data?['my_profile'];
@@ -626,8 +644,8 @@ class AuthService {
     if (_cachedProfileUserId == user.id && _cachedProfile != null) {
       _cachedProfile = {..._cachedProfile!, 'display_name': name.trim()};
       _persistProfile(user.id, _cachedProfile!);
-      _profileShared?.reset();
-      _profileShared = null;
+      _profileShared?.push(_cachedProfile);
+      profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
     }
   }
 
@@ -656,8 +674,8 @@ class AuthService {
     if (_cachedProfileUserId == user.id && _cachedProfile != null) {
       _cachedProfile = {..._cachedProfile!, 'photo_url': photoUrl};
       _persistProfile(user.id, _cachedProfile!);
-      _profileShared?.reset();
-      _profileShared = null;
+      _profileShared?.push(_cachedProfile);
+      profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
     }
   }
 
@@ -778,6 +796,13 @@ class AuthService {
         final row = Map<String, dynamic>.from(payload.newRecord);
         if (row.isEmpty) return;
         profileUpdateNotifier.value = row;
+        // Kach pa nimewo a (5 minit) pa janm kenbe ansyen
+        // foto/non an: mizajou realtime la ranplase l touswit.
+        final rowPhone = row['phone']?.toString();
+        if (rowPhone != null && rowPhone.isNotEmpty) {
+          _profileByPhoneCache[KmConfig.normalizePhone(rowPhone)] =
+              (DateTime.now(), Map<String, dynamic>.from(row));
+        }
         final photo = row['photo_url']?.toString();
         if (photo != null && photo.isNotEmpty) {
           CachedImageCache.warm(photo);
@@ -790,6 +815,7 @@ class AuthService {
           _cachedProfileUserId = uid;
           _cachedProfile = {...?_cachedProfile, ...row};
           _persistProfile(uid, _cachedProfile!);
+          _profileShared?.push(_cachedProfile);
         }
       },
     );

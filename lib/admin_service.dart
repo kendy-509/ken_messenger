@@ -6,6 +6,7 @@ import 'app_settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'cached_image.dart';
 import 'chat_service.dart' show isUuid;
 import 'ken_log.dart';
 import 'offline_cache.dart';
@@ -653,6 +654,25 @@ class AdminService {
   AppBackgrounds? _cachedBackgrounds;
   String? _backgroundsSignature;
 
+  /// Fond konnen yo (memwa), pou premye frame lan san fond defò.
+  AppBackgrounds? get cachedBackgrounds => _cachedBackgrounds;
+
+  /// Demaraj: fond yo soti nan kach disk la anvan premye ekran
+  /// an, foto yo prechaje. Offline, fond admin lan rete parèt.
+  Future<void> preloadBackgrounds() async {
+    final uid = myId;
+    if (uid == null || _cachedBackgrounds != null) return;
+    try {
+      final data = await OfflineCache.instance.load(uid);
+      final cached = data?['app_backgrounds'];
+      if (cached is Map) {
+        _cachedBackgrounds = AppBackgrounds.fromCache(cached);
+        CachedImageCache.warm(_cachedBackgrounds?.homeUrl);
+        CachedImageCache.warm(_cachedBackgrounds?.profileUrl);
+      }
+    } catch (_) {}
+  }
+
   Stream<AppBackgrounds> backgroundsStream() {
     final uid = myId;
     if (uid == null) return Stream.value(const AppBackgrounds());
@@ -689,6 +709,19 @@ class AdminService {
           backgrounds.profileUrl != null ||
           _cachedBackgrounds == null) {
         _cachedBackgrounds = backgrounds;
+        // Pèsiste depi requête dirèk la tou (pa sèlman realtime):
+        // sinon kach fond la ka rete vid epi offline fond lan
+        // retounen defò a malgre sèvè a te reponn anvan.
+        if (backgrounds.signature != _backgroundsSignature) {
+          _backgroundsSignature = backgrounds.signature;
+          unawaited(
+            OfflineCache.instance.saveMerged(uid, {
+              'app_backgrounds': backgrounds.toCache(),
+            }),
+          );
+        }
+        CachedImageCache.warm(backgrounds.homeUrl);
+        CachedImageCache.warm(backgrounds.profileUrl);
         yield backgrounds;
       }
     } catch (_) {

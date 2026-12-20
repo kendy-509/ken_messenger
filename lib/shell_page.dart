@@ -54,6 +54,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     }
     AppSettings.instance.dark.value = s['dark'] == true;
     CallService.instance.startListening();
+    AuthService.instance.startProfilesRealtime();
     ChatService.instance.startGlobal();
     _checkBanned();
     PushService.instance.init(
@@ -207,6 +208,8 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                           child: FilledButton(
                             onPressed: () async {
                               try {
+                                await ChatService.instance
+                                    .clearAccountCache();
                                 await AuthService.instance.signOut();
                               } catch (_) {}
                               if (!context.mounted) return;

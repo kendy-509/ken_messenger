@@ -1392,10 +1392,18 @@ class ChatService {
 
   /// Kòmanse prezans lan + make mesaj k ap antre yo delivered
   /// (✓✓ onèt: telefòn lan resevwa yo vre).
+  bool _profileListenerOn = false;
+
   void startGlobal() {
     final uid = myId;
     _ensureCacheOwner(uid);
     if (uid == null) return;
+    AuthService.instance.startProfilesRealtime();
+    if (!_profileListenerOn) {
+      _profileListenerOn = true;
+      AuthService.instance.profileUpdateNotifier
+          .addListener(_onProfileUpdated);
+    }
     // Kach pèsistan an + file mesaj an atant yo depi demaraj la.
     unawaited(_ensurePersistedLoaded(uid).then((_) => flushPending()));
     if (_presenceChannel != null) return;
@@ -1442,6 +1450,7 @@ class ChatService {
           // resinkronize lis la + diskisyon louvri yo.
           _notifySummaryWatchers();
           resyncOpenChats();
+          markDeliveredUnread();
           unawaited(flushPending());
         }
       }
@@ -1461,17 +1470,66 @@ class ChatService {
     }
     _notifySummaryWatchers();
     resyncOpenChats();
+    markDeliveredUnread();
     unawaited(flushPending());
   }
 
+  /// Fèmen sèlman kanal rezo yo. Kach offline la ak mesaj an
+  /// atant yo PA efase isit la: detwi paj rasin lan (transition,
+  /// hot restart) pa dwe janm pèdi done yo. Efase kach kont lan
+  /// se clearAccountCache(), rele sèlman nan dekoneksyon eksplisit.
   void stopGlobal() {
     final channel = _presenceChannel;
     _presenceChannel = null;
     _onlineIds = const {};
-    // Dekoneksyon: kach kont lan efase nèt sou telefòn lan.
-    unawaited(clearAccountCache());
     if (!_onlineController.isClosed) _onlineController.add(const {});
     if (channel != null) unawaited(_client.removeChannel(channel));
+  }
+
+  /// Apre rekoneksyon/retou devan: make delivered tout
+  /// diskisyon ki gen mesaj non-li yo, san moun lan pa bezwen
+  /// louvri chak diskisyon (✓✓ emetè a parèt touswit).
+  void markDeliveredUnread() {
+    final summaries = _cachedSummaries;
+    if (summaries == null) return;
+    for (final s in summaries) {
+      if (s.unreadCount > 0) _scheduleMarkDelivered(s.conversationId);
+    }
+  }
+
+  /// Pwofil piblik chanje an dirèk: foto/non nan lis
+  /// diskisyon an mete ajou enstantaneman, san refresh.
+  void _onProfileUpdated() {
+    final row = AuthService.instance.profileUpdateNotifier.value;
+    final id = row?['id']?.toString();
+    final summaries = _cachedSummaries;
+    if (row == null || id == null || summaries == null) return;
+    var changed = false;
+    final next = [
+      for (final s in summaries)
+        if (s.otherId == id)
+          () {
+            final photo = row['photo_url']?.toString();
+            final name = row['display_name']?.toString();
+            if ((photo != null && photo != s.otherPhotoUrl) ||
+                (name != null && name.isNotEmpty && name != s.otherName)) {
+              changed = true;
+              return s.copyWith(
+                otherPhotoUrl: photo ?? s.otherPhotoUrl,
+                otherName: (name != null && name.isNotEmpty)
+                    ? name
+                    : s.otherName,
+              );
+            }
+            return s;
+          }()
+        else
+          s,
+    ];
+    if (!changed) return;
+    _cachedSummaries = next;
+    _summariesOnLocalChange?.call();
+    _persistSoon();
   }
 
   // --------------------------------------------------------------------------

@@ -120,6 +120,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  /// Foto/non piblik lòt moun lan chanje an dirèk: diskisyon
+  /// louvri a mete ajou enstantaneman, san refresh.
+  void _onProfileUpdated() {
+    final row = AuthService.instance.profileUpdateNotifier.value;
+    if (row == null || row['id']?.toString() != widget.otherId) return;
+    if (!mounted) return;
+    setState(() {
+      _otherPhotoUrl = row['photo_url']?.toString() ?? _otherPhotoUrl;
+      _otherPublicName =
+          row['display_name']?.toString() ?? _otherPublicName;
+    });
+  }
+
   String get _displayName {
     final saved = AuthService.instance.savedContactNameFor(
       phone: widget.phone,
@@ -139,6 +152,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     AuthService.instance.contactNamesNotifier.addListener(_onContactsChanged);
+    AuthService.instance.profileUpdateNotifier.addListener(_onProfileUpdated);
     unawaited(AuthService.instance.loadContactNamesByPhone());
     _composer.addListener(_onComposerChanged);
     _scroll.addListener(_onScroll);
@@ -321,6 +335,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     AuthService.instance.contactNamesNotifier.removeListener(
       _onContactsChanged,
     );
+    AuthService.instance.profileUpdateNotifier
+        .removeListener(_onProfileUpdated);
     _typingTimer?.cancel();
     _scroll.removeListener(_onScroll);
     _presence?.setTyping(_myId, false);
@@ -1621,7 +1637,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ? _LockScreen(
               dark: widget.dark,
               name: _displayName,
-              photoUrl: widget.photoUrl,
+              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
               onUnlock: (secret) async {
                 final ok = await ChatService.instance.verifyLock(
                   _conversationId!,
@@ -1774,7 +1790,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               dark: widget.dark,
               name: _displayName,
               phone: widget.phone,
-              photoUrl: widget.photoUrl,
+              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
               calleeId: widget.otherId,
             ),
           ),
@@ -1921,7 +1937,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               phone: widget.phone,
               calleeId: widget.otherId,
               displayName: _displayName,
-              photoUrl: widget.photoUrl,
+              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
             ),
             tooltip: t('call'),
             icon: Icon(Icons.call_rounded, size: 24, color: p.fg),
@@ -1934,7 +1950,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               phone: widget.phone,
               calleeId: widget.otherId,
               displayName: _displayName,
-              photoUrl: widget.photoUrl,
+              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
             ),
             tooltip: t('video'),
             icon: Icon(Icons.videocam_rounded, size: 27, color: p.fg),
@@ -2230,7 +2246,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             otherOnline: otherOnline,
                             showAvatar: !mine && lastOfGroup,
                             otherName: _displayName,
-                            otherPhotoUrl: widget.photoUrl,
+                            otherPhotoUrl: _otherPhotoUrl ?? widget.photoUrl,
                             replyPreview: _replyPreview(message, messagesById),
                             onTap: () => message.failed
                                 ? _showFailedActions(message)

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
+import 'chat_service.dart';
 import 'nav.dart';
 import 'offline_cache.dart';
 import 'security_service.dart';
@@ -1185,6 +1186,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
       HapticFeedback.heavyImpact();
       SecurityService.instance.stopWatching();
       // Kont efase: okenn foto/kach pa rete sou telefòn lan.
+      await ChatService.instance.clearAccountCache();
       final uid = AuthService.instance.currentUser?.id;
       if (uid != null) await OfflineCache.instance.clear(uid);
       await AuthService.instance.signOutLocal();
