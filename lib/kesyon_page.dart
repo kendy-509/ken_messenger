@@ -187,7 +187,11 @@ class _KesyonTableState extends State<KesyonTable> {
                       fontSize: 14.5, fontWeight: FontWeight.w800, color: _fg)),
             ),
             const SizedBox(width: 8),
-            _avatar(widget.otherPhotoUrl, widget.otherName),
+            LiveGamePhotoBuilder(
+              session: widget.session,
+              fallbackUrl: widget.otherPhotoUrl,
+              builder: (photo) => _avatar(photo, widget.otherName),
+            ),
           ],
         ),
         const SizedBox(height: 10),

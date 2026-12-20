@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
+import 'auth_service.dart';
+import 'game_service.dart';
 
 /// Son + vibrasyon tout jwèt yo: chak jwèt gen pwòp ti son dous
 /// pwofesyonèl li (klik sistèm + vibrasyon selon fòs aksyon an),
@@ -20,6 +22,7 @@ class GameFx {
   static final ValueNotifier<bool> vibrate = ValueNotifier<bool>(true);
 
   static AudioPlayer? _player;
+  static Future<void> _soundQueue = Future<void>.value();
   static final Map<int, Uint8List> _tones = {};
 
   /// Ton sentetize a (WAV an memwa, okenn fichye): [strength] 1 =
@@ -80,7 +83,9 @@ class GameFx {
   /// okenn son). Vibrasyon an dous epi kout, pa twò fò.
   static void play({int strength = 1}) {
     if (sound.value) {
-      unawaited(() async {
+      // Verrou: de tape rapid pa melanje stop/play sou menm
+      // player a; son yo pase youn apre lòt, san erè eta.
+      _soundQueue = _soundQueue.then((_) async {
         try {
           final player = _player ??= AudioPlayer();
           await player.stop();
@@ -89,7 +94,8 @@ class GameFx {
         } catch (_) {
           // Son an pa janm bloke jwèt la.
         }
-      }());
+      });
+      unawaited(_soundQueue);
     }
     if (!vibrate.value) return;
     if (strength >= 3) {
@@ -170,6 +176,52 @@ class GameFxToggles extends StatelessWidget {
         toggle(Icons.vibration_rounded, Icons.phone_android_rounded,
             t('knifeVibration'), GameFx.vibrate),
       ],
+    );
+  }
+}
+
+/// Foto advèsè a an dirèk nan paj jwèt yo (vag 3): si advèsè a
+/// chanje foto pandan pati a, nouvo foto a parèt enstantaneman
+/// san restart, san refresh. [fallback] se foto yo te pase nan
+/// ouvèti paj la; li rete si okenn evènman poko rive.
+String? liveOtherPhotoUrl(
+  Map<String, dynamic>? row,
+  GameSession session,
+  String? fallback, {
+  String? myId,
+}) {
+  if (row == null) return fallback;
+  final id = row['id']?.toString();
+  if (id == null || id.isEmpty) return fallback;
+  final mine = myId ?? AuthService.instance.currentUser?.id;
+  final otherId = session.inviterId == mine
+      ? session.inviteeId
+      : session.inviteeId == mine
+          ? session.inviterId
+          : null;
+  if (otherId == null || id != otherId) return fallback;
+  final photo = row['photo_url']?.toString();
+  return (photo != null && photo.isNotEmpty) ? photo : fallback;
+}
+
+class LiveGamePhotoBuilder extends StatelessWidget {
+  const LiveGamePhotoBuilder({
+    super.key,
+    required this.session,
+    required this.fallbackUrl,
+    required this.builder,
+  });
+
+  final GameSession session;
+  final String? fallbackUrl;
+  final Widget Function(String? photoUrl) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Map<String, dynamic>?>(
+      valueListenable: AuthService.instance.profileUpdateNotifier,
+      builder: (context, row, _) =>
+          builder(liveOtherPhotoUrl(row, session, fallbackUrl)),
     );
   }
 }

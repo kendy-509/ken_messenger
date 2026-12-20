@@ -240,6 +240,8 @@ class _KnifeTableState extends State<KnifeTable>
   int _appliedSeq = -1;
   Duration _clockOffset = Duration.zero;
   Timer? _ticker;
+  final ValueNotifier<int> _frame = ValueNotifier<int>(0);
+  final ValueNotifier<int> _second = ValueNotifier<int>(0);
   Timer? _bannerTimer;
   String? _banner;
   bool _finishSent = false;
@@ -308,12 +310,16 @@ class _KnifeTableState extends State<KnifeTable>
         _refresh();
       }
     });
-    // Wou a vire fluide, revèy la mache: ti ticker 16 ms.
+    // Wou a vire fluide san rebati tout ekran an (vag 3): frame
+    // lan repaint arèn nan sèlman, segond lan mete revèy la ajou
+    // 1 fwa pa segond. Header/skor/bouton pa rebati 60 fwa/s.
     _ticker = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (!mounted) return;
       final st = _state;
       if (st == null || !st.isActive) return;
-      setState(() {});
+      _frame.value++;
+      final sec = _secondsLeft(st);
+      if (sec != _second.value) _second.value = sec;
       final deadline = st.deadline;
       if (deadline != null && !_finishSent && !_now.isBefore(deadline)) {
         _finishSent = true;
@@ -329,6 +335,8 @@ class _KnifeTableState extends State<KnifeTable>
     _bannerTimer?.cancel();
     _sessionSub?.cancel();
     _profileSub?.cancel();
+    _frame.dispose();
+    _second.dispose();
     _flight.dispose();
     _pulse.dispose();
     super.dispose();
@@ -557,7 +565,11 @@ class _KnifeTableState extends State<KnifeTable>
                   ),
                 ),
               ),
-              _menuPlayer(_other, widget.otherPhotoUrl, _coral),
+              LiveGamePhotoBuilder(
+                session: widget.session,
+                fallbackUrl: widget.otherPhotoUrl,
+                builder: (photo) => _menuPlayer(_other, photo, _coral),
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -780,7 +792,6 @@ class _KnifeTableState extends State<KnifeTable>
 
   // ---- Arèn nan ----
   Widget _buildArena(KnifeState st) {
-    final seconds = _secondsLeft(st);
     final countdown = _countdown(st);
     final canThrow = st.isActive &&
         st.myTurn &&
@@ -792,14 +803,22 @@ class _KnifeTableState extends State<KnifeTable>
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-          child: Row(
-            children: [
-              _scoreCard(_me, _myPhoto, st.myScore, st.myLeft, _teal,
-                  st.myTurn && st.isActive),
-              _timerRing(seconds, st),
-              _scoreCard(_other, widget.otherPhotoUrl, st.otherScore,
-                  st.otherLeft, _coral, !st.myTurn && st.isActive),
-            ],
+          child: ValueListenableBuilder<int>(
+            valueListenable: _second,
+            builder: (context, _, __) => Row(
+              children: [
+                _scoreCard(_me, _myPhoto, st.myScore, st.myLeft, _teal,
+                    st.myTurn && st.isActive),
+                _timerRing(_secondsLeft(st), st),
+                LiveGamePhotoBuilder(
+                  session: widget.session,
+                  fallbackUrl: widget.otherPhotoUrl,
+                  builder: (photo) => _scoreCard(_other, photo,
+                      st.otherScore, st.otherLeft, _coral,
+                      !st.myTurn && st.isActive),
+                ),
+              ],
+            ),
           ),
         ),
         SizedBox(
@@ -815,7 +834,7 @@ class _KnifeTableState extends State<KnifeTable>
                           KnifeService.instance.throwKnife(widget.session.id))
                       : null,
                   child: AnimatedBuilder(
-                    animation: Listenable.merge([_flight, _pulse]),
+                    animation: Listenable.merge([_flight, _pulse, _frame]),
                     builder: (context, _) => CustomPaint(
                       painter: _ArenaPainter(
                         state: st,
@@ -861,18 +880,21 @@ class _KnifeTableState extends State<KnifeTable>
               if (countdown != null)
                 Positioned.fill(
                   child: Center(
-                    child: Text(
-                      '$countdown',
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _second,
+                      builder: (context, _, __) => Text(
+                        '${_countdown(st) ?? countdown}',
                       style: TextStyle(
                         fontSize: 92,
                         fontWeight: FontWeight.w900,
                         color: _amber,
-                        shadows: [
-                          Shadow(
-                            color: _orange.withValues(alpha: 0.8),
-                            blurRadius: 30,
-                          ),
-                        ],
+                          shadows: [
+                            Shadow(
+                              color: _orange.withValues(alpha: 0.8),
+                              blurRadius: 30,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

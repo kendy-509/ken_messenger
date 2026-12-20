@@ -17,6 +17,15 @@ import 'app_settings.dart';
 const int kCurrentBuild = 2;
 const String kCurrentVersion = '1.0.1';
 
+/// Lyen mise à jour valab: http/https ak yon host reyèl sèlman.
+/// Yon lyen move pa janm parèt kòm « Téléchargé » (vag 3).
+bool isValidUpdateUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  if (uri.scheme != 'https' && uri.scheme != 'http') return false;
+  return uri.host.isNotEmpty;
+}
+
 enum UpdateDecision { none, optional, mandatory }
 
 class UpdateInfo {
@@ -335,9 +344,9 @@ class _VersionChip extends StatelessWidget {
   }
 }
 
-/// Bouton telechajman an ak bèl animasyon: ba pwogrè gradyan
-/// k ap mache dousman, pousantaj, ti efè modèn, epi lè l fini
-/// yon ti mak vèt cute. Pi bèl pase Market Pam.
+/// Bouton mise à jour a (vag 3): okenn fo ba telechajman.
+/// Li louvri lyen ofisyèl la, « Terminé » parèt sèlman si
+/// Android aksepte ouvèti a vre, lyen move = erè klè.
 class _UpdateDownloadButton extends StatefulWidget {
   const _UpdateDownloadButton({
     required this.info,
@@ -359,138 +368,112 @@ class _UpdateDownloadButton extends StatefulWidget {
   State<_UpdateDownloadButton> createState() => _UpdateDownloadButtonState();
 }
 
-class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _progress;
+class _UpdateDownloadButtonState extends State<_UpdateDownloadButton> {
+  bool _opening = false;
   bool _done = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _progress = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    );
-  }
-
-  @override
-  void dispose() {
-    _progress.dispose();
-    super.dispose();
-  }
+  bool _error = false;
 
   Future<void> _start() async {
-    if (_progress.isAnimating || _done) return;
-    final uri = Uri.tryParse(widget.info.downloadUrl.trim());
-    unawaited(_progress.forward(from: 0));
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (_opening || _done) return;
+    // San fo ba telechajman: nou louvri lyen ofisyèl la, epi
+    // « Terminé » parèt sèlman si Android aksepte ouvèti a vre.
+    // Lyen move = erè klè, okenn fo « Téléchargé ».
+    if (!isValidUpdateUrl(widget.info.downloadUrl)) {
+      setState(() => _error = true);
+      return;
     }
-    if (!_progress.isCompleted) {
-      await _progress.animateTo(1,
-          duration: const Duration(milliseconds: 500),
-          curve: Curves.easeOut);
+    final uri = Uri.parse(widget.info.downloadUrl.trim());
+    setState(() {
+      _opening = true;
+      _error = false;
+    });
+    var launched = false;
+    try {
+      launched = await canLaunchUrl(uri) &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      launched = false;
     }
     if (!mounted) return;
-    setState(() => _done = true);
+    if (!launched) {
+      setState(() {
+        _opening = false;
+        _error = true;
+      });
+      return;
+    }
+    setState(() {
+      _opening = false;
+      _done = true;
+    });
     await Future<void>.delayed(const Duration(milliseconds: 900));
     if (mounted) widget.onDone();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _progress,
-      builder: (context, _) {
-        final v = _progress.value;
-        final running = _progress.isAnimating || (v > 0 && !_done);
-        return Column(
-          children: [
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: FilledButton.icon(
-                onPressed: running || _done ? null : _start,
-                icon: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 320),
-                  transitionBuilder: (child, anim) => ScaleTransition(
-                    scale: anim,
-                    child: child,
-                  ),
-                  child: Icon(
-                    _done
-                        ? Icons.check_circle_rounded
-                        : running
-                            ? Icons.downloading_rounded
-                            : Icons.download_rounded,
-                    key: ValueKey(_done ? 'done' : running ? 'run' : 'idle'),
-                    size: 24,
-                  ),
-                ),
-                label: Text(
-                  _done
-                      ? widget.doneLabel
-                      : running
-                          ? '${widget.downloadingLabel} ${(v * 100).round()}%'
-                          : widget.label,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor:
-                      _done ? const Color(0xFF22A06B) : Colors.white,
-                  foregroundColor:
-                      _done ? Colors.white : const Color(0xFF4B2FBF),
-                  disabledBackgroundColor:
-                      _done ? const Color(0xFF22A06B) : Colors.white,
-                  disabledForegroundColor:
-                      _done ? Colors.white : const Color(0xFF4B2FBF),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
+    final t = AppSettings.instance.t;
+    return Column(
+      children: [
+        SizedBox(
+          width: double.infinity,
+          height: 56,
+          child: FilledButton.icon(
+            onPressed: _opening || _done ? null : _start,
+            icon: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 320),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
+              child: Icon(
+                _done
+                    ? Icons.check_circle_rounded
+                    : _opening
+                        ? Icons.downloading_rounded
+                        : Icons.download_rounded,
+                key: ValueKey(_done ? 'done' : _opening ? 'run' : 'idle'),
+                size: 24,
               ),
             ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-              child: (running || _done)
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: Stack(
-                          children: [
-                            Container(
-                              height: 10,
-                              color: Colors.white.withValues(alpha: 0.22),
-                            ),
-                            FractionallySizedBox(
-                              widthFactor: v.clamp(0.02, 1.0),
-                              child: Container(
-                                height: 10,
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      Color(0xFF22A06B),
-                                      Color(0xFF1FB6A6),
-                                      Color(0xFFFFC94D),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+            label: Text(
+              _done
+                  ? widget.doneLabel
+                  : _opening
+                      ? widget.downloadingLabel
+                      : widget.label,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+              ),
             ),
-          ],
-        );
-      },
+            style: FilledButton.styleFrom(
+              backgroundColor:
+                  _done ? const Color(0xFF22A06B) : Colors.white,
+              foregroundColor:
+                  _done ? Colors.white : const Color(0xFF4B2FBF),
+              disabledBackgroundColor:
+                  _done ? const Color(0xFF22A06B) : Colors.white,
+              disabledForegroundColor:
+                  _done ? Colors.white : const Color(0xFF4B2FBF),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+            ),
+          ),
+        ),
+        if (_error) ...[
+          const SizedBox(height: 10),
+          Text(
+            t('updateError'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFFFFC94D),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ],
     );
   }
+
 }

@@ -252,7 +252,11 @@ class _VraiTableState extends State<VraiTable>
           ),
         ),
         const SizedBox(width: 14),
-        _photo(widget.otherPhotoUrl, _other, otherTurn),
+        LiveGamePhotoBuilder(
+          session: widget.session,
+          fallbackUrl: widget.otherPhotoUrl,
+          builder: (photo) => _photo(photo, _other, otherTurn),
+        ),
       ],
     );
   }

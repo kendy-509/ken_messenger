@@ -498,14 +498,18 @@ class _LudoTableState extends State<LudoTable>
     // Advèsè anlè, tablo a, mwen anba: pwòp bò pa m anba toujou.
     return Column(
       children: [
-        _playerCard(
-          name: _other,
-          photo: widget.otherPhotoUrl,
+        LiveGamePhotoBuilder(
+          session: widget.session,
+          fallbackUrl: widget.otherPhotoUrl,
+          builder: (photo) => _playerCard(
+            name: _other,
+            photo: photo,
           color: st.iAmX ? _rose : _blue,
           home: st.otherHome,
           isTurn: !st.finishedGame && !st.myTurn,
-          diceValue: !st.myTurn ? (st.dice ?? st.lastDice ?? 6) : null,
-          canRoll: false,
+            diceValue: !st.myTurn ? (st.dice ?? st.lastDice ?? 6) : null,
+            canRoll: false,
+          ),
         ),
         const SizedBox(height: 10),
         _board(st, ludoRotateFor(st.iAmX)),

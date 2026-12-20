@@ -74,13 +74,15 @@ class _BalonTableState extends State<BalonTable>
   late final Stream<BalonState?> _stream;
   late final Ticker _ticker;
   BalonState? _state;
-  Offset? _aim; // pwen dwèt la pandan w ap vise
   _Arrow? _arrow;
   final List<_PopFx> _fx = [];
   final Set<int> _pendingPops = {};
   DateTime _lastShot = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastFinishTry = DateTime.fromMillisecondsSinceEpoch(0);
   int _streak = 0;
+  final ValueNotifier<int> _frame = ValueNotifier<int>(0);
+  final ValueNotifier<int> _second = ValueNotifier<int>(0);
+  final ValueNotifier<Offset?> _aimNotifier = ValueNotifier<Offset?>(null);
 
   String Function(String) get t => AppSettings.instance.t;
   GameSession get s => widget.session;
@@ -92,8 +94,19 @@ class _BalonTableState extends State<BalonTable>
     _stream = BalonService.instance.stream(s.id);
     WidgetsBinding.instance.addObserver(this);
     BalonService.instance.resync(s.id);
+    // Frame lan repaint sèn lan sèlman (vag 3), segond lan mete
+    // ba skor la ajou 1 fwa pa segond: tout ekran an pa rebati
+    // 60-120 fwa pa segond ankò.
     _ticker = createTicker((_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      _frame.value++;
+      final st = _state;
+      if (st != null) {
+        final remain =
+            (st.endsAt.difference(st.serverNow()).inMilliseconds / 1000)
+                .ceil();
+        if (remain != _second.value) _second.value = remain;
+      }
       _maybeFinish();
     })..start();
   }
@@ -101,6 +114,9 @@ class _BalonTableState extends State<BalonTable>
   @override
   void dispose() {
     _ticker.dispose();
+    _frame.dispose();
+    _second.dispose();
+    _aimNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -231,7 +247,14 @@ class _BalonTableState extends State<BalonTable>
           return SkeletonBoard(dark: AppSettings.instance.dark.value);
         }
         return Column(
-          children: [_scoreBar(st), const SizedBox(height: 10), _scene(st)],
+          children: [
+            ValueListenableBuilder<int>(
+              valueListenable: _second,
+              builder: (context, _, __) => _scoreBar(st),
+            ),
+            const SizedBox(height: 10),
+            _scene(st),
+          ],
         );
       },
     );
@@ -385,12 +408,16 @@ class _BalonTableState extends State<BalonTable>
               ),
             ],
           ),
-          side(
-            name: widget.otherName,
-            photo: widget.otherPhotoUrl,
-            points: st.pointsOf(!_iAmX),
-            pops: st.popsOf(!_iAmX),
-            mine: false,
+          LiveGamePhotoBuilder(
+            session: s,
+            fallbackUrl: widget.otherPhotoUrl,
+            builder: (photo) => side(
+              name: widget.otherName,
+              photo: photo,
+              points: st.pointsOf(!_iAmX),
+              pops: st.popsOf(!_iAmX),
+              mine: false,
+            ),
           ),
         ],
       ),
@@ -401,7 +428,12 @@ class _BalonTableState extends State<BalonTable>
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, 520);
-        final now = DateTime.now();
+        return AnimatedBuilder(
+          animation: Listenable.merge([_frame, _aimNotifier]),
+          builder: (context, _) {
+        // Lè sèvè a pou tout bagay (vag 3): ba tan an ak
+        // countdown lan pa sèvi ak revèy telefòn lan ankò.
+        final now = st.serverNow();
         final balloons = _balloons(st, size, st.serverNow());
         final countdownMs =
             st.startsAt.difference(st.serverNow()).inMilliseconds;
@@ -409,11 +441,11 @@ class _BalonTableState extends State<BalonTable>
         return ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: GestureDetector(
-            onPanStart: (d) => setState(() => _aim = d.localPosition),
-            onPanUpdate: (d) => setState(() => _aim = d.localPosition),
+            onPanStart: (d) => _aimNotifier.value = d.localPosition,
+            onPanUpdate: (d) => _aimNotifier.value = d.localPosition,
             onPanEnd: (_) {
-              final aim = _aim;
-              setState(() => _aim = null);
+              final aim = _aimNotifier.value;
+              _aimNotifier.value = null;
               if (aim != null) _shoot(aim, size);
             },
             onTapDown: (d) => _shoot(d.localPosition, size),
@@ -421,14 +453,16 @@ class _BalonTableState extends State<BalonTable>
               size: size,
               painter: _ScenePainter(
                 balloons: balloons,
-                aim: _aim,
+                aim: _aimNotifier.value,
                 arrow: _arrow,
                 fx: _fx
                     .where(
-                      (f) => now.difference(f.startedAt).inMilliseconds < 650,
+                      (f) =>
+                          DateTime.now().difference(f.startedAt).inMilliseconds <
+                          650,
                     )
                     .toList(),
-                now: now,
+                now: DateTime.now(),
                 streak: _streak,
               ),
               child: SizedBox(
@@ -501,6 +535,8 @@ class _BalonTableState extends State<BalonTable>
               ),
             ),
           ),
+        );
+          },
         );
       },
     );

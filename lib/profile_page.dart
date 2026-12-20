@@ -8,6 +8,7 @@ import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
+import 'update_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'security_page.dart';
@@ -1180,7 +1181,7 @@ class AboutPage extends StatelessWidget with _SubPageMixin {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      '${t('version')} 1.0.1',
+                      '${t('version')} $kCurrentVersion',
                       style: const TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,

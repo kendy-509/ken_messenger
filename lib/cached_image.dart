@@ -226,9 +226,21 @@ class CachedImageCache {
         stats.add((file, (await file.stat()).modified));
       }
       stats.sort((a, b) => a.$2.compareTo(b.$2));
-      for (final (file, _) in stats.take(files.length - maxFiles)) {
+      // Pwoteje avatar aktif yo (lis diskisyon/statut/pwofil):
+      // fichye koni an memwa yo ak kopi estab yo pa janm efase
+      // nan netwayaj la, sinon foto a vin « K » offline.
+      final protected = <String>{
+        for (final f in _known.values) f.path,
+        for (final url in _known.keys)
+          '${dir.path}/${stableFileNameFor(url)}',
+      };
+      var excess = files.length - maxFiles;
+      for (final (file, _) in stats) {
+        if (excess <= 0) break;
+        if (protected.contains(file.path)) continue;
         _known.removeWhere((_, f) => f.path == file.path);
         await file.delete().catchError((_) => file);
+        excess--;
       }
     } catch (_) {}
   }
