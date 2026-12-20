@@ -18,6 +18,7 @@ import 'chat_page.dart';
 import 'contact_display.dart';
 import 'country_picker.dart';
 import 'nav.dart';
+import 'phone_contacts_service.dart';
 
 /// New Chat + New Contact: lis zanmi pwofesyonèl, rechèch, konpoze nimewo.
 /// Tout sou sèvè Supabase la: 0 local, 0 demo.
@@ -755,6 +756,141 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
+/// Kat eksplikasyon anvan pèmisyon kontak telefòn lan:
+/// poukisa, vi prive pwoteje, refize pa kase app la.
+class _PhoneContactsCard extends StatelessWidget {
+  const _PhoneContactsCard({required this.dark, required this.permission});
+  final bool dark;
+  final PhoneContactsPermission permission;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(dark);
+    final denied =
+        permission == PhoneContactsPermission.permanentlyDenied;
+    return Container(
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.contacts_outlined, size: 38, color: p.sub),
+          const SizedBox(height: 10),
+          Text(
+            t('phoneContactsTitle'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: p.fg,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            denied ? t('contactsDeniedText') : t('phoneContactsText'),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, height: 1.4, color: p.sub),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: denied
+                ? () => PhoneContactsService.instance.openSettings()
+                : () => PhoneContactsService.instance.requestPermission(),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.black,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+            ),
+            child: Text(
+              denied ? t('openPhoneSettings') : t('allowContacts'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Yon kontak telefòn ki pa sou Ken Messenger: non + nimewo,
+/// bouton Envite bò li (envitasyon WhatsApp ki deja la a).
+class _InviteTile extends StatelessWidget {
+  const _InviteTile({required this.dark, required this.entry});
+  final bool dark;
+  final PhoneContactEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(dark);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.black.withValues(alpha: 0.045),
+        ),
+      ),
+      child: Row(
+        children: [
+          PersonAvatar(name: entry.name, radius: 27),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  entry.phone,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13.5, color: p.sub),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          FilledButton(
+            onPressed: () => inviteOnWhatsApp(context, entry.phone),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF2F7CF6),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            ),
+            child: Text(
+              t('inviteAction'),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// New Chat: lis zanmi yo, rechèch anndan chan an, konpoze nimewo
 /// epi moun ki nimewo yo kòmanse konsa parèt (vrè nimewo yo).
 class NewChatPage extends StatefulWidget {
@@ -775,6 +911,15 @@ class _NewChatPageState extends State<NewChatPage> {
   late final Stream<List<Map<String, dynamic>>> _contactsStream = AuthService
       .instance
       .contactsStream();
+
+  @override
+  void initState() {
+    super.initState();
+    // Kontak telefòn yo: kach enstantane, pèmisyon verifye san
+    // mande l (eksplikasyon anvan), senkronizasyon background
+    // si pèmisyon an deja akòde.
+    PhoneContactsService.instance.init();
+  }
 
   @override
   void dispose() {
@@ -946,6 +1091,22 @@ class _NewChatPageState extends State<NewChatPage> {
           style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
         ),
         actions: [
+          ValueListenableBuilder<PhoneContactsState>(
+            valueListenable: PhoneContactsService.instance.state,
+            builder: (context, phoneState, _) {
+              if (phoneState.permission !=
+                  PhoneContactsPermission.granted) {
+                return const SizedBox.shrink();
+              }
+              return IconButton(
+                onPressed: phoneState.syncing
+                    ? null
+                    : () => PhoneContactsService.instance.sync(),
+                tooltip: t('refreshContacts'),
+                icon: Icon(Icons.sync_rounded, color: p.fg),
+              );
+            },
+          ),
           IconButton(
             onPressed: () => safePush(
               context,
@@ -1102,6 +1263,79 @@ class _NewChatPageState extends State<NewChatPage> {
                           ),
                         ),
                     ],
+                    // Kontak telefòn yo, jan WhatsApp: sa ki sou
+                    // Ken Messenger anwo (ekri nòmalman, san
+                    // anrejistre anvan), sa ki pa sou li anba
+                    // ak Envite bò chak. Kontak anrejistre yo
+                    // pa double, statut yo pa louvri pou yo.
+                    ValueListenableBuilder<PhoneContactsState>(
+                      valueListenable: PhoneContactsService.instance.state,
+                      builder: (context, phoneState, _) {
+                        if (!phoneState.loaded) {
+                          return const SizedBox.shrink();
+                        }
+                        if (phoneState.permission !=
+                            PhoneContactsPermission.granted) {
+                          return _PhoneContactsCard(
+                            dark: widget.dark,
+                            permission: phoneState.permission,
+                          );
+                        }
+                        final savedPhones = contacts
+                            .map((c) =>
+                                c['contact_phone']?.toString() ?? '')
+                            .where((phone) => phone.isNotEmpty)
+                            .toSet();
+                        final visible = filterPhoneContacts(
+                          phoneState.entries,
+                          _query,
+                        );
+                        final sections =
+                            splitPhoneContacts(visible, savedPhones);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (sections.onKen.isNotEmpty) ...[
+                              _SectionTitle(
+                                dark: widget.dark,
+                                text:
+                                    '${t('onKenMessenger')} (${sections.onKen.length})',
+                              ),
+                              for (final entry in sections.onKen)
+                                PersonTile(
+                                  dark: widget.dark,
+                                  name: entry.name,
+                                  phone: entry.phone,
+                                  photoUrl: entry.photoUrl,
+                                  calleeId: entry.profileId,
+                                  onQuickSave: () => safePush(
+                                    context,
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => NewContactPage(
+                                        dark: widget.dark,
+                                        initialPhone: entry.phone,
+                                        initialName: entry.name,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                            if (sections.invite.isNotEmpty) ...[
+                              _SectionTitle(
+                                dark: widget.dark,
+                                text:
+                                    '${t('inviteOnKenMessenger')} (${sections.invite.length})',
+                              ),
+                              for (final entry in sections.invite)
+                                _InviteTile(
+                                  dark: widget.dark,
+                                  entry: entry,
+                                ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
                   ],
                 );
               },
