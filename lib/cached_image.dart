@@ -21,6 +21,23 @@ class CachedImageCache {
   static const int maxBytesPerImage = 15 * 1024 * 1024;
 
   static final Map<String, File> _known = {};
+  static final Map<String, int> _urlRevision = {};
+
+  /// Revizyon pa URL: widget foto sa a rebati lè foto sa a
+  /// menm ranplase (nouvo ?v= telechaje oswa upload mèt kont lan),
+  /// san lòt foto yo pa re-dekode.
+  static int urlRevisionFor(String url) => _urlRevision[url] ?? 0;
+
+  static void _bump(String url) {
+    _urlRevision[url] = urlRevisionFor(url) + 1;
+    revision.value++;
+  }
+
+  static void _evictDecoded(File file) {
+    try {
+      PaintingBinding.instance.imageCache.evict(FileImage(file));
+    } catch (_) {}
+  }
   static final Map<String, Future<File?>> _inFlight = {};
 
   /// Revizyon kach la: lè yon nouvo foto fin telechaje an
@@ -130,47 +147,8 @@ class CachedImageCache {
           unawaited(_refreshIfStale(url, onDisk));
           return onDisk;
         }
-        final dir = await _directory();
-        final file = File('${dir.path}/${fileNameFor(url)}');
-        final client = HttpClient()
-          ..connectionTimeout = const Duration(seconds: 15);
-        try {
-          final request = await client.getUrl(Uri.parse(url));
-          final response =
-              await request.close().timeout(const Duration(seconds: 30));
-          if (response.statusCode != 200) {
-            await response.drain<void>();
-            return null;
-          }
-          final tmp = File('${file.path}.tmp');
-          final sink = tmp.openWrite();
-          var total = 0;
-          await for (final chunk in response) {
-            total += chunk.length;
-            if (total > maxBytesPerImage) {
-              await sink.close();
-              await tmp.delete().catchError((_) => tmp);
-              return null;
-            }
-            sink.add(chunk);
-          }
-          await sink.flush();
-          await sink.close();
-          if (total == 0) {
-            await tmp.delete().catchError((_) => tmp);
-            return null;
-          }
-          await tmp.rename(file.path);
-        } finally {
-          client.close(force: true);
-        }
-        _known[url] = file;
-        await _saveStableCopy(url, file);
-        revision.value++;
-        if (++_downloadsSincePrune >= 40) {
-          _downloadsSincePrune = 0;
-          unawaited(_prune(dir));
-        }
+        final file = await _downloadExact(url);
+        if (file == null) return null;
         return file;
       } catch (_) {
         return null;
@@ -178,6 +156,79 @@ class CachedImageCache {
         _inFlight.remove(url);
       }
     });
+  }
+
+  /// Telechaje fichye EGZAK URL la dirèkteman, san pase pa
+  /// kopi estab la. Se sa ki kase bouk la: ansyen kòd la te
+  /// rele fileFor() ki te remete kopi estab ansyen an, nouvo
+  /// foto a pa janm te telechaje.
+  static Future<File?> _downloadExact(String url) async {
+    final dir = await _directory();
+    final file = File('${dir.path}/${fileNameFor(url)}');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        await response.drain<void>();
+        return null;
+      }
+      final tmp = File('${file.path}.tmp');
+      final sink = tmp.openWrite();
+      var total = 0;
+      await for (final chunk in response) {
+        total += chunk.length;
+        if (total > maxBytesPerImage) {
+          await sink.close();
+          await tmp.delete().catchError((_) => tmp);
+          return null;
+        }
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+      if (total == 0) {
+        await tmp.delete().catchError((_) => tmp);
+        return null;
+      }
+      _evictDecoded(file);
+      await tmp.rename(file.path);
+    } finally {
+      client.close(force: true);
+    }
+    _known[url] = file;
+    await _saveStableCopy(url, file);
+    _evictDecoded(File('${dir.path}/${stableFileNameFor(url)}'));
+    _bump(url);
+    if (++_downloadsSincePrune >= 40) {
+      _downloadsSincePrune = 0;
+      unawaited(_prune(dir));
+    }
+    return file;
+  }
+
+  /// Ekri bytes yon foto dirèkteman nan kach la (upload mèt
+  /// kont lan): depi sèvè a konfime, nouvo foto a parèt menm
+  /// moman an nan akèy, pwofil, statut, san tann telechajman.
+  static Future<File?> storeBytes(String url, List<int> bytes) async {
+    if (url.isEmpty || bytes.isEmpty) return null;
+    try {
+      final dir = await _directory();
+      final file = File('${dir.path}/${fileNameFor(url)}');
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      _evictDecoded(file);
+      await tmp.rename(file.path);
+      _known[url] = file;
+      await _saveStableCopy(url, file);
+      _evictDecoded(File('${dir.path}/${stableFileNameFor(url)}'));
+      _bump(url);
+      return file;
+    } catch (_) {
+      return null;
+    }
   }
 
   static final Set<String> _refreshing = {};
@@ -192,16 +243,15 @@ class CachedImageCache {
       if (current.path == exact.path) return;
       if (await exact.exists() && await exact.length() > 0) {
         _known[url] = exact;
-        revision.value++;
+        _bump(url);
         return;
       }
       if (!_refreshing.add(url)) return;
       try {
-        // Retire _known tanporèman pou fileFor telechaje vre a;
-        // widget yo kenbe ansyen foto a (gapless) pandan sa.
-        final saved = _known.remove(url);
-        final fresh = await fileFor(url);
-        if (fresh == null && saved != null) _known[url] = saved;
+        // Telechajman fòse fichye egzak la, san pase pa kopi
+        // estab la. Offline li echwe an silans, ansyen foto a
+        // rete parèt (gapless), pa « K ».
+        await _downloadExact(url);
       } finally {
         _refreshing.remove(url);
       }
@@ -248,6 +298,7 @@ class CachedImageCache {
   /// Pou tès yo sèlman.
   static void resetForTest() {
     _known.clear();
+    _urlRevision.clear();
     _inFlight.clear();
     _refreshing.clear();
     _dir = null;
@@ -287,11 +338,13 @@ class CachedNetImage extends StatefulWidget {
 class _CachedNetImageState extends State<CachedNetImage> {
   File? _file;
   bool _failed = false;
+  int _seenRevision = 0;
 
   @override
   void initState() {
     super.initState();
     _file = CachedImageCache.knownFile(widget.url);
+    _seenRevision = CachedImageCache.urlRevisionFor(widget.url);
     CachedImageCache.revision.addListener(_onRevision);
     _load();
   }
@@ -303,9 +356,12 @@ class _CachedNetImageState extends State<CachedNetImage> {
   }
 
   void _onRevision() {
+    final rev = CachedImageCache.urlRevisionFor(widget.url);
+    if (rev == _seenRevision) return;
     final file = CachedImageCache.knownFile(widget.url);
-    if (file != null && mounted && file.path != _file?.path) {
+    if (file != null && mounted) {
       setState(() {
+        _seenRevision = rev;
         _file = file;
         _failed = false;
       });
@@ -318,6 +374,7 @@ class _CachedNetImageState extends State<CachedNetImage> {
     if (oldWidget.url != widget.url) {
       // Gapless: ansyen foto a rete jous nouvo a pare.
       _failed = false;
+      _seenRevision = CachedImageCache.urlRevisionFor(widget.url);
       _load();
     }
   }
@@ -356,6 +413,7 @@ class _CachedNetImageState extends State<CachedNetImage> {
             : (widget.width! * 2.5).round().clamp(48, 1440));
     return Image.file(
       file,
+      key: ValueKey('${file.path}#$_seenRevision'),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,

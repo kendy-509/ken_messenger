@@ -651,12 +651,12 @@ class AuthService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
-    if (_cachedProfileUserId == user.id && _cachedProfile != null) {
-      _cachedProfile = {..._cachedProfile!, 'display_name': name.trim()};
-      _persistProfile(user.id, _cachedProfile!);
-      _profileShared?.push(_cachedProfile);
-      profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
-    }
+    // Pouse pwofil sèvè a san kondisyon, menm si kach la te vid.
+    _cachedProfileUserId = user.id;
+    _cachedProfile = Map<String, dynamic>.from(rows.first);
+    _persistProfile(user.id, _cachedProfile!);
+    _profileShared?.push(_cachedProfile);
+    profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
   }
 
   /// Monte nouvo foto pwofil la sou sèvè a (bucket avatars).
@@ -681,12 +681,14 @@ class AuthService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
-    if (_cachedProfileUserId == user.id && _cachedProfile != null) {
-      _cachedProfile = {..._cachedProfile!, 'photo_url': photoUrl};
-      _persistProfile(user.id, _cachedProfile!);
-      _profileShared?.push(_cachedProfile);
-      profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
-    }
+    // Mèt kont lan wè nouvo foto a menm moman an: bytes yo deja
+    // nan men nou, ekri yo nan kach la san tann telechajman.
+    await CachedImageCache.storeBytes(photoUrl, bytes);
+    _cachedProfileUserId = user.id;
+    _cachedProfile = Map<String, dynamic>.from(rows.first);
+    _persistProfile(user.id, _cachedProfile!);
+    _profileShared?.push(_cachedProfile);
+    profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
   }
 
   /// Chanje modpas la sou sèvè a.
