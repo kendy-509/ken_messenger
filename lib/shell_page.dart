@@ -138,6 +138,8 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // Retounen nan APK a: badj ikon an soti.
+      PushService.instance.clearMessageNotifications();
       CallService.instance.onAppResumed();
       ChatService.instance.onAppResumed();
       StatusService.instance.resync();

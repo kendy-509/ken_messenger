@@ -103,6 +103,8 @@ class PushService {
     try {
       FirebaseMessaging.onBackgroundMessage(kenMessengerBackgroundHandler);
       await _initLocalNotifications();
+      // Antre nan APK a: badj ikon an soti.
+      unawaited(clearMessageNotifications());
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(alert: true, badge: true, sound: true);
       await messaging.setForegroundNotificationPresentationOptions(
@@ -232,6 +234,21 @@ class PushService {
     );
   }
 
+  /// Badj ikon APK a: sou Android/MIUI badj la konte notifikasyon
+  /// aktif yo. Le moun lan antre nan APK a oswa klike sou yon
+  /// notifikasyon mesaj, notifikasyon mesaj yo efase = badj la soti.
+  /// Selman chan mesaj la touche: notifikasyon apel la pa manyen.
+  Future<void> clearMessageNotifications() async {
+    try {
+      final active = await _local.getActiveNotifications();
+      for (final n in active) {
+        if (n.channelId == messagesChannelId && n.id != null) {
+          await _local.cancel(id: n.id!);
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> cancelIncomingCallNotification() async {
     try {
       await _local.cancel(id: incomingCallNotificationId);
@@ -257,6 +274,8 @@ class PushService {
       unawaited(cancelIncomingCallNotification());
       _onOpenCall?.call(data);
     } else if (data['type'] == 'message' || data['type'] == 'game_invite') {
+      // Klike sou notifikasyon an: badj ikon an soti.
+      unawaited(clearMessageNotifications());
       // Rafrechi rezime yo anvan navigasyon an: aperçu a ajou
       // menm si kanal realtime la te mouri an silans.
       onPushReceived?.call(data);
