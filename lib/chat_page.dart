@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -5427,6 +5428,22 @@ class _BlockedBanner extends StatelessWidget {
   }
 }
 
+/// Pwoteksyon screenshot vue unique: FLAG_SECURE Android la
+/// bloke screenshot, anrejistreman ekran ak aperçu Recents
+/// pandan medya a vizib. Aktive anvan viewer a louvri,
+/// dezaktive apre li fèmen — rès app la pa afekte.
+class _SecureScreen {
+  static const _channel = MethodChannel('ken_messenger/secure');
+
+  static Future<void> set(bool secure) async {
+    try {
+      await _channel.invokeMethod<void>('setSecure', {'secure': secure});
+    } catch (_) {
+      // Platfòm san kanal la: vue unique la kontinye mache.
+    }
+  }
+}
+
 /// Pwen 9: kat we-yon-sel-fwa a anvan louvri.
 class _ViewOnceCard extends StatefulWidget {
   const _ViewOnceCard({
@@ -5459,22 +5476,37 @@ class _ViewOnceCardState extends State<_ViewOnceCard> {
       }
       switch (widget.message.kind) {
         case 'photo':
-          await safePush(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => _PhotoViewerPage(url: url),
-            ),
-          );
+          await _SecureScreen.set(true);
+          try {
+            if (mounted) {
+              await safePush(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => _PhotoViewerPage(url: url),
+                ),
+              );
+            }
+          } finally {
+            await _SecureScreen.set(false);
+          }
           unawaited(ChatService.instance.deleteViewOnceMedia(url));
         case 'video':
-          await safePush(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => _ViewOnceVideoPage(url: url),
-            ),
-          );
+          await _SecureScreen.set(true);
+          try {
+            if (mounted) {
+              await safePush(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => _ViewOnceVideoPage(url: url),
+                ),
+              );
+            }
+          } finally {
+            await _SecureScreen.set(false);
+          }
           unawaited(ChatService.instance.deleteViewOnceMedia(url));
         case 'voice':
+          await _SecureScreen.set(true);
           await VoicePlayerService.instance.toggle(
             messageId: widget.message.id,
             url: url,
@@ -5485,7 +5517,10 @@ class _ViewOnceCardState extends State<_ViewOnceCard> {
           unawaited(
             Future<void>.delayed(
               Duration(milliseconds: widget.message.durationMs + 3000),
-              () => ChatService.instance.deleteViewOnceMedia(url),
+              () async {
+                await _SecureScreen.set(false);
+                await ChatService.instance.deleteViewOnceMedia(url);
+              },
             ),
           );
       }

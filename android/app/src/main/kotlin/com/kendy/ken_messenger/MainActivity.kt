@@ -9,6 +9,7 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.net.Uri
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -35,6 +36,29 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "installApk") {
                     result.success(installApk(call.argument<String>("path")))
+                } else {
+                    result.notImplemented()
+                }
+            }
+        // Vue unique: FLAG_SECURE bloke screenshot, anrejistreman
+        // ekran ak aperçu Recents pandan medya a vizib. Dart
+        // aktive l anvan viewer a, dezaktive l apre.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/secure")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setSecure") {
+                    val secure = call.argument<Boolean>("secure") ?: false
+                    runOnUiThread {
+                        if (secure) {
+                            window.addFlags(
+                                WindowManager.LayoutParams.FLAG_SECURE
+                            )
+                        } else {
+                            window.clearFlags(
+                                WindowManager.LayoutParams.FLAG_SECURE
+                            )
+                        }
+                    }
+                    result.success(true)
                 } else {
                     result.notImplemented()
                 }
