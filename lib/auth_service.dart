@@ -997,26 +997,44 @@ class AuthService {
     final user = currentUser;
     if (user == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final normalizedPhone = KmConfig.normalizePhone(phone);
+    // Nimewo ki sove a ka gen yon lòt fòma (san +, 8 chif...):
+    // efase ak tout varyant yo, sinon okenn liy pa efase epi
+    // app la te bay « Suppression refusée par le serveur ».
+    final variants = contactPhoneVariants(phone);
     final rows = await _client
         .from('contacts')
         .delete()
         .eq('owner_id', user.id)
-        .eq('contact_phone', normalizedPhone)
+        .inFilter('contact_phone', variants)
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) {
-      throw StateError(AppSettings.instance.t('deleteRefused'));
+      // Si kontak la deja pa sou sèvè a (kach ansyen), se pa yon
+      // erè: netwaye kach la epi fini. Si l toujou la men
+      // efasman an pa pase, se vrè refi sèvè a.
+      final existing = await _client
+          .from('contacts')
+          .select('contact_phone')
+          .eq('owner_id', user.id)
+          .inFilter('contact_phone', variants)
+          .timeout(const Duration(seconds: 15));
+      if (existing.isNotEmpty) {
+        throw StateError(AppSettings.instance.t('deleteRefused'));
+      }
+    }
+    for (final variant in variants) {
+      _cachedNamesByPhone.remove(variant);
     }
     _cachedNamesByPhone.remove(normalizedPhone);
     for (final c in _cachedContacts ?? const <Map<String, dynamic>>[]) {
-      if (c['contact_phone']?.toString() == normalizedPhone) {
+      if (variants.contains(c['contact_phone']?.toString())) {
         final pid = c['profile_id']?.toString();
         if (pid != null && pid.isNotEmpty) _cachedNamesByProfileId.remove(pid);
       }
     }
     if (_cachedContacts != null) {
       _cachedContacts = _cachedContacts!
-          .where((c) => c['contact_phone']?.toString() != normalizedPhone)
+          .where((c) => !variants.contains(c['contact_phone']?.toString()))
           .toList();
     }
     _publishContactNames();

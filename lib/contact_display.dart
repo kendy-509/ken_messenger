@@ -14,6 +14,24 @@ String resolveContactDisplayName({
   return cleanPhone.isNotEmpty ? cleanPhone : '';
 }
 
+/// Tout fòma yon nimewo kontak ka genyen sou sèvè a: normalize
+/// (+509...), san +, oswa 8 chif lokal yo. Efasman an dwe eseye
+/// yo tout, sinon okenn liy pa efase epi sèvè a sanble refize.
+List<String> contactPhoneVariants(String phone) {
+  final trimmed = phone.trim();
+  final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+  final variants = <String>{
+    if (trimmed.isNotEmpty) trimmed,
+    KmConfig.normalizePhone(phone),
+    if (digits.isNotEmpty) digits,
+    if (digits.isNotEmpty) '+$digits',
+    if (digits.length == 11 && digits.startsWith('509')) digits.substring(3),
+    if (digits.length == 8) '509$digits',
+    if (digits.length == 8) '+509$digits',
+  }..remove('');
+  return variants.toList();
+}
+
 bool isSavedContactName(String? savedContactName) {
   return savedContactName != null && savedContactName.trim().isNotEmpty;
 }

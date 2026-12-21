@@ -788,6 +788,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final p = _Palette(widget.dark);
     await safeShowModalBottomSheet<void>(
       context: context,
+      // Gad apa: menu mesaj la se yon fèy tou, ak menm etikèt
+      // defò a lis la pa t janm louvri (gad la te toujou kenbe
+      // kle a pandan animasyon fèmti menu an).
+      guardKey: 'forward-sheet',
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
