@@ -7,6 +7,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
+import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -24,6 +25,16 @@ class MainActivity : FlutterActivity() {
                     val text = call.argument<String>("text") ?: ""
                     val phone = call.argument<String>("phone") ?: ""
                     result.success(shareImageToWhatsApp(path, text, phone))
+                } else {
+                    result.notImplemented()
+                }
+            }
+        // Enstalasyon mise à jour anndan APK a: Dart telechaje
+        // nouvo APK a, isit la enstalatè Android la louvri sou li.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/install")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "installApk") {
+                    result.success(installApk(call.argument<String>("path")))
                 } else {
                     result.notImplemented()
                 }
@@ -119,6 +130,45 @@ class MainActivity : FlutterActivity() {
             // Pèmisyon refize oswa erè lekti: lis vid.
         }
         return contacts
+    }
+
+    /// Louvri enstalatè Android la sou APK telechaje a.
+    /// "ok" = enstalatè a louvri; "permission" = moun lan dwe
+    /// otorize enstalasyon an anvan (paramèt la louvri pou li);
+    /// "error" = fichye a pa la oswa enstalatè a pa reponn.
+    private fun installApk(path: String?): String {
+        if (path.isNullOrEmpty()) return "error"
+        val file = File(path)
+        if (!file.exists() || file.length() == 0L) return "error"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            return try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+                "permission"
+            } catch (e: ActivityNotFoundException) {
+                "error"
+            }
+        }
+        val uri = FileProvider.getUriForFile(
+            this, "$packageName.fileprovider", file
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            startActivity(intent)
+            "ok"
+        } catch (e: ActivityNotFoundException) {
+            "error"
+        }
     }
 
     /// Pataje foto piblisite a + mesaj la sou WhatsApp, ak

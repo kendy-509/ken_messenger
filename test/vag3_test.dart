@@ -74,9 +74,11 @@ void main() {
       expect(balon, contains('_frame.value++'));
       expect(balon, isNot(contains('if (mounted) setState(() {});')));
       expect(balon, contains('final now = st.serverNow();'));
-      // Mise à jour san fo ba/pousantaj.
+      // Mise à jour: telechajman reyèl anndan APK a, pousantaj
+      // oktè pa oktè (pa fo ba), enstalasyon Android apre.
       expect(update, isNot(contains('2400')));
-      expect(update, contains('canLaunchUrl'));
+      expect(update, contains('Stream<UpdateDownloadEvent> download'));
+      expect(update, contains('ken_messenger/install'));
       expect(update, contains("t('updateError')"));
       // About vèsyon otomatik, òfelen retire, updateError 4 lang.
       expect(profile, contains(r'$kCurrentVersion'));

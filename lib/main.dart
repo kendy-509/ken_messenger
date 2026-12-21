@@ -169,7 +169,10 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
       navigatorKey: CallService.navigatorKey,
       builder: (context, child) => Stack(
         children: [
-          UpdateGate(child: child ?? const SizedBox.shrink()),
+          UpdateGate(
+            navigatorKey: CallService.navigatorKey,
+            child: child ?? const SizedBox.shrink(),
+          ),
           // Pwen 2: ti bul apèl la anlè tout paj yo.
           const CallBubbleOverlay(),
         ],
