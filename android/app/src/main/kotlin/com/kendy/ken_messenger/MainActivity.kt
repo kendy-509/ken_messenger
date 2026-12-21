@@ -13,6 +13,7 @@ import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
@@ -36,10 +37,44 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "installApk") {
                     result.success(installApk(call.argument<String>("path")))
+                } else if (call.method == "startDownload") {
+                    val url = call.argument<String>("url") ?: ""
+                    val path = call.argument<String>("path") ?: ""
+                    result.success(startUpdateDownload(url, path))
+                } else if (call.method == "cancelDownload") {
+                    startService(
+                        Intent(
+                            this,
+                            UpdateDownloadService::class.java
+                        ).setAction(UpdateDownloadService.ACTION_CANCEL)
+                    )
+                    result.success(true)
+                } else if (call.method == "canInstall") {
+                    result.success(
+                        Build.VERSION.SDK_INT <
+                            Build.VERSION_CODES.O ||
+                            packageManager.canRequestPackageInstalls()
+                    )
                 } else {
                     result.notImplemented()
                 }
             }
+        // Pwogrè telechajman background la vè Dart.
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "ken_messenger/update_progress"
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(
+                arguments: Any?,
+                events: EventChannel.EventSink?
+            ) {
+                UpdateDownloadService.eventSink = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                UpdateDownloadService.eventSink = null
+            }
+        })
         // Vue unique: FLAG_SECURE bloke screenshot, anrejistreman
         // ekran ak aperçu Recents pandan medya a vizib. Dart
         // aktive l anvan viewer a, dezaktive l apre.
@@ -156,6 +191,27 @@ class MainActivity : FlutterActivity() {
         return contacts
     }
 
+    /// Lanse sèvis foreground telechajman background la.
+    private fun startUpdateDownload(url: String, path: String): Boolean {
+        if (url.isEmpty() || path.isEmpty()) return false
+        val intent = Intent(this, UpdateDownloadService::class.java)
+            .setAction(UpdateDownloadService.ACTION_START)
+            .putExtra(UpdateDownloadService.EXTRA_URL, url)
+            .putExtra(UpdateDownloadService.EXTRA_PATH, path)
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.O
+            ) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /// Louvri enstalatè Android la sou APK telechaje a.
     /// "ok" = enstalatè a louvri; "permission" = moun lan dwe
     /// otorize enstalasyon an anvan (paramèt la louvri pou li);
@@ -163,7 +219,22 @@ class MainActivity : FlutterActivity() {
     private fun installApk(path: String?): String {
         if (path.isNullOrEmpty()) return "error"
         val file = File(path)
-        if (!file.exists() || file.length() == 0L) return "error"
+        if (!file.exists() || file.length() == 0L || !file.canRead()) {
+            return "error"
+        }
+        // Verifye pakè a parse vre anvan enstalatè a: fichye
+        // koupe/koronpi bay « Un problème est survenu lors de
+        // l'analyse du package » sou ekran moun lan. Isit la
+        // nou retounen "corrupt": Dart efase l epi re-telechaje.
+        val archive = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageArchiveInfo(path, 0)
+        } catch (e: Exception) {
+            null
+        }
+        if (archive == null || archive.packageName != packageName) {
+            return "corrupt"
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !packageManager.canRequestPackageInstalls()
         ) {
@@ -179,18 +250,28 @@ class MainActivity : FlutterActivity() {
                 "error"
             }
         }
-        val uri = FileProvider.getUriForFile(
-            this, "$packageName.fileprovider", file
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        // Tout eksepsyon (FileProvider ki pa rekonèt chemen
+        // an, enstalatè ki pa reponn, sekirite...) retounen
+        // "error" pwòp: Dart montre mesaj enstalasyon an epi
+        // re-telechaje, olye yon erè kanal silansye.
         return try {
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    uri, "application/vnd.android.package-archive"
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Grant la pase nan ClipData tou: kèk OEM
+                // (MIUI) pa transmèt grant la san sa, enstalatè
+                // a pa ka li fichye a epi li echwe.
+                clipData = android.content.ClipData.newRawUri("", uri)
+            }
             startActivity(intent)
             "ok"
-        } catch (e: ActivityNotFoundException) {
+        } catch (e: Exception) {
             "error"
         }
     }

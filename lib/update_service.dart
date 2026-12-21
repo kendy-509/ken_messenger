@@ -16,9 +16,9 @@ import 'ken_log.dart';
 /// APK a (4 lang). Silansye si pa gen mise à jour oswa lyen vid.
 ///
 /// [kCurrentBuild] dwe toujou menm ak nimewo apre + nan
-/// pubspec.yaml la (1.0.3+4 -> 4).
-const int kCurrentBuild = 4;
-const String kCurrentVersion = '1.0.3';
+/// pubspec.yaml la (1.0.4+5 -> 5).
+const int kCurrentBuild = 5;
+const String kCurrentVersion = '1.0.4';
 
 /// Lyen mise à jour valab: http/https ak yon host reyèl sèlman.
 /// Yon lyen move pa janm parèt kòm « Téléchargé » (vag 3).
@@ -92,11 +92,138 @@ class UpdateService {
 
   static const MethodChannel _installChannel =
       MethodChannel('ken_messenger/install');
+  static const EventChannel _progressChannel =
+      EventChannel('ken_messenger/update_progress');
 
-  /// Telechaje nouvo APK a ANNDAN app la, ak pwogrè reyèl oktè
-  /// pa oktè pou animasyon pousantaj la. Anile abònman an =
-  /// telechajman an kanpe, fichye pasyèl la efase.
-  Stream<UpdateDownloadEvent> download(UpdateInfo info) {
+  // Telechajman an viv nan sèvis la, PA nan dialog la: moun
+  // lan ka soti nan dialog la, ale Akèy, minimize app la,
+  // telechajman an kontinye (sèvis foreground Android la).
+  // Dialog la rebranche sou pwogrè a lè li reparèt.
+  final StreamController<UpdateDownloadEvent> _progress =
+      StreamController<UpdateDownloadEvent>.broadcast();
+  StreamSubscription<UpdateDownloadEvent>? _activeSub;
+  UpdateInfo? _downloadingInfo;
+  UpdateDownloadEvent? _lastEvent;
+  String? _readyFilePath;
+  int? _readyBuild;
+
+  Stream<UpdateDownloadEvent> get progress async* {
+    final last = _lastEvent;
+    if (last != null) yield last;
+    yield* _progress.stream;
+  }
+
+  bool get isDownloading => _activeSub != null;
+  String? readyFilePathFor(int build) =>
+      _readyBuild == build ? _readyFilePath : null;
+
+  void _emit(UpdateDownloadEvent event) {
+    _lastEvent = event;
+    if (event.filePath != null) {
+      _readyFilePath = event.filePath;
+      _readyBuild = _downloadingInfo?.latestBuild;
+    }
+    if (!_progress.isClosed) _progress.add(event);
+  }
+
+  void _emitError(Object e) {
+    _lastEvent = null;
+    if (!_progress.isClosed) _progress.addError(e);
+  }
+
+  /// Lanse telechajman an an background. Si li deja ap mache
+  /// pou menm vèsyon an, oswa fichye a deja pare, anyen pa
+  /// relanse: pwogrè a rete disponib sou [progress].
+  void startDownload(
+    UpdateInfo info, {
+    Stream<UpdateDownloadEvent> Function(UpdateInfo info)? override,
+  }) {
+    if (readyFilePathFor(info.latestBuild) != null) {
+      final last = _lastEvent;
+      if (last != null) _emit(last);
+      return;
+    }
+    if (_activeSub != null &&
+        _downloadingInfo?.latestBuild == info.latestBuild) {
+      return;
+    }
+    _activeSub?.cancel();
+    _downloadingInfo = info;
+    _lastEvent = null;
+    final stream = override?.call(info) ?? _downloadNativeOrDart(info);
+    _activeSub = stream.listen(
+      _emit,
+      onError: (Object e) {
+        logError('updateDownload', e);
+        _activeSub = null;
+        _emitError(e);
+      },
+      onDone: () => _activeSub = null,
+    );
+  }
+
+  /// Anile telechajman background la nèt (bouton X la sèlman;
+  /// soti nan dialog la pa anile anyen).
+  Future<void> cancelDownload() async {
+    await _activeSub?.cancel();
+    _activeSub = null;
+    _lastEvent = null;
+    try {
+      await _installChannel.invokeMethod<void>('cancelDownload');
+    } catch (_) {}
+  }
+
+  /// Fichye pare a konsome (enstalasyon pase oswa echwe):
+  /// pwochen fwa a re-telechaje pwòp.
+  void consumeReadyFile() {
+    _readyFilePath = null;
+    _readyBuild = null;
+    _lastEvent = null;
+  }
+
+  void resetDownloadForTest() {
+    _activeSub?.cancel();
+    _activeSub = null;
+    _downloadingInfo = null;
+    consumeReadyFile();
+  }
+
+  /// Telechajman natif foreground service la (background vre,
+  /// notifikasyon pwogrè); si kanal la pa la (tès/desktop),
+  /// tonbe sou telechajman Dart la.
+  Stream<UpdateDownloadEvent> _downloadNativeOrDart(
+      UpdateInfo info) async* {
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory('${support.path}/updates');
+      await dir.create(recursive: true);
+      final path = '${dir.path}/KenMessenger-update.apk';
+      final started = await _installChannel.invokeMethod<bool>(
+        'startDownload',
+        {'url': info.downloadUrl, 'path': path},
+      );
+      if (started != true) throw StateError('sèvis la pa demare');
+      await for (final raw in _progressChannel.receiveBroadcastStream()) {
+        final map = Map<String, dynamic>.from(raw as Map);
+        if (map['error'] != null) {
+          throw HttpException(map['error'].toString());
+        }
+        yield UpdateDownloadEvent(
+          receivedBytes: (map['received'] as num?)?.toInt() ?? 0,
+          totalBytes: (map['total'] as num?)?.toInt() ?? 0,
+          filePath: map['filePath']?.toString(),
+        );
+        if (map['filePath'] != null) break;
+      }
+    } on MissingPluginException {
+      yield* _downloadDart(info);
+    }
+  }
+
+  /// Telechajman Dart rezèv la (san sèvis natif la), pwogrè
+  /// reyèl oktè pa oktè. Anile abònman an = telechajman an
+  /// kanpe, fichye pasyèl la efase.
+  Stream<UpdateDownloadEvent> _downloadDart(UpdateInfo info) {
     late StreamController<UpdateDownloadEvent> controller;
     HttpClient? client;
     IOSink? sink;
@@ -105,7 +232,13 @@ class UpdateService {
     controller = StreamController<UpdateDownloadEvent>(
       onListen: () async {
         try {
-          final dir = await getTemporaryDirectory();
+          // Dosye sipò a (files/), PA kach tanporè a: Android
+          // / MIUI ka efase kach la pandan moun lan nan paramèt
+          // otorizasyon an, enstalatè a jwenn fichye a disparèt
+          // epi li echwe ak mesaj jenerik la. Files/ pa efase.
+          final support = await getApplicationSupportDirectory();
+          final dir = Directory('${support.path}/updates');
+          await dir.create(recursive: true);
           file = File('${dir.path}/KenMessenger-update.apk');
           if (await file!.exists()) await file!.delete();
           client = HttpClient();
@@ -133,6 +266,45 @@ class UpdateService {
           if (cancelled) return;
           if (received == 0 || (total > 0 && received != total)) {
             throw const HttpException('Telechajman enkonplè');
+          }
+          // Entegrite: yon APK se yon ZIP (PK\x03\x04). Si sèvè
+          // a voye yon paj erè HTML, enstalatè a ta echwe san
+          // eksplikasyon: nou detekte l isit la, re-telechajman
+          // an rete posib.
+          final head = await file!
+              .openRead(0, 4)
+              .fold<List<int>>([], (a, b) => a..addAll(b));
+          if (head.length < 4 ||
+              head[0] != 0x50 ||
+              head[1] != 0x4B ||
+              head[2] != 0x03 ||
+              head[3] != 0x04) {
+            await file!.delete();
+            throw const HttpException('Fichye telechaje a pa yon APK');
+          }
+          // Fen ZIP la (EOCD PK\x05\x06) dwe la: san li,
+          // telechajman an koupe epi enstalatè Android la di
+          // « Un problème est survenu lors de l'analyse du
+          // package » (foto Kendy a). Nou detekte l anvan.
+          final raf = await file!.open();
+          final len = await raf.length();
+          final tailLen = len < 65557 ? len : 65557;
+          await raf.setPosition(len - tailLen);
+          final tail = await raf.read(tailLen);
+          await raf.close();
+          var eocd = false;
+          for (var i = 0; i + 3 < tail.length; i++) {
+            if (tail[i] == 0x50 &&
+                tail[i + 1] == 0x4B &&
+                tail[i + 2] == 0x05 &&
+                tail[i + 3] == 0x06) {
+              eocd = true;
+              break;
+            }
+          }
+          if (!eocd) {
+            await file!.delete();
+            throw const HttpException('Telechajman an koupe (pa gen fen APK)');
           }
           controller.add(UpdateDownloadEvent(
             receivedBytes: received,
@@ -174,6 +346,19 @@ class UpdateService {
     return result ?? 'error';
   }
 
+  /// Èske otorizasyon enstalasyon an deja bay? San louvri
+  /// paramèt yo: sèvi lè moun lan retounen depi paramèt yo
+  /// pou enstalasyon an pati pou kont li, san bouk paramèt.
+  Future<bool> canInstall() async {
+    try {
+      return await _installChannel.invokeMethod<bool>('canInstall') ??
+          false;
+    } catch (e) {
+      logError('updateCanInstall', e);
+      return false;
+    }
+  }
+
   /// Li konfigirasyon an sou sèvè a. Erè/rezo = silansye, null.
   Future<UpdateInfo?> check() async {
     try {
@@ -205,6 +390,7 @@ class UpdateGate extends StatefulWidget {
     this.checkOverride,
     this.downloadOverride,
     this.installOverride,
+    this.canInstallOverride,
     this.checkInterval = const Duration(minutes: 5),
     this.enableRealtime = true,
   });
@@ -224,6 +410,7 @@ class UpdateGate extends StatefulWidget {
   /// Tès sèlman: ranplase telechajman/enstalasyon an.
   final Stream<UpdateDownloadEvent> Function(UpdateInfo info)? downloadOverride;
   final Future<String> Function(String path)? installOverride;
+  final Future<bool> Function()? canInstallOverride;
 
   /// Tchek peryodik pandan app la devan: dialog la parèt san
   /// fèmen-relouvri lè konfigirasyon an chanje sou sèvè a.
@@ -239,8 +426,12 @@ class UpdateGate extends StatefulWidget {
 class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
   bool _checking = false;
   bool _shownThisSession = false;
+  bool _dialogOpen = false;
+  UpdateInfo? _lastInfo;
+  bool _lastMandatory = false;
   Timer? _timer;
   RealtimeChannel? _channel;
+  StreamSubscription<UpdateDownloadEvent>? _progressSub;
 
   @override
   void initState() {
@@ -249,6 +440,19 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
     _timer = Timer.periodic(widget.checkInterval, (_) => _check());
     if (widget.enableRealtime) _subscribeRealtime();
+    // Telechajman background la fini pandan moun lan te soti
+    // nan dialog la: dialog la reparèt epi enstalasyon an
+    // pati pou kont li (otorizasyon deja bay) oswa li mande
+    // otorizasyon an, apre li enstale otomatikman.
+    _progressSub = UpdateService.instance.progress.listen(
+      (event) {
+        if (event.filePath == null || _dialogOpen || !mounted) return;
+        final info = _lastInfo;
+        if (info == null) return;
+        _showDialog(info, _lastMandatory);
+      },
+      onError: (_) {},
+    );
   }
 
   /// Realtime sou konfigirasyon an: depi admin lan pibliye nouvo
@@ -276,6 +480,7 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
   @override
   void dispose() {
     _timer?.cancel();
+    _progressSub?.cancel();
     final channel = _channel;
     if (channel != null) {
       Supabase.instance.client.removeChannel(channel);
@@ -298,6 +503,8 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
       if (!mounted || info == null) return;
       final decision = info.decide(DateTime.now().toUtc());
       if (decision == UpdateDecision.none) return;
+      _lastInfo = info;
+      _lastMandatory = decision == UpdateDecision.mandatory;
       // _shownThisSession make SÈLMAN lè dialog la parèt vre
       // (anndan _showDialog): yon echèk pa bloke sesyon an,
       // tchek peryodik/realtime la ap re-eseye.
@@ -318,7 +525,9 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
       logError('updateDialog', StateError('Navigator poko pare'));
       return;
     }
-    await showDialog<void>(
+    _dialogOpen = true;
+    try {
+      await showDialog<void>(
       context: navContext,
       barrierDismissible: !mandatory,
       builder: (dialogContext) {
@@ -448,6 +657,7 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
                   mandatory: mandatory,
                       downloadOverride: widget.downloadOverride,
                       installOverride: widget.installOverride,
+                      canInstallOverride: widget.canInstallOverride,
                   label: t('updateNow'),
                   downloadingLabel: t('updateDownloading'),
                   doneLabel: t('updateDone'),
@@ -490,7 +700,10 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
           ),
         );
       },
-    );
+      );
+    } finally {
+      _dialogOpen = false;
+    }
   }
 
   @override
@@ -554,6 +767,7 @@ class _UpdateDownloadButton extends StatefulWidget {
     required this.onDone,
     this.downloadOverride,
     this.installOverride,
+    this.canInstallOverride,
   });
 
   final UpdateInfo info;
@@ -564,13 +778,14 @@ class _UpdateDownloadButton extends StatefulWidget {
   final VoidCallback onDone;
   final Stream<UpdateDownloadEvent> Function(UpdateInfo info)? downloadOverride;
   final Future<String> Function(String path)? installOverride;
+  final Future<bool> Function()? canInstallOverride;
 
   @override
   State<_UpdateDownloadButton> createState() => _UpdateDownloadButtonState();
 }
 
 class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   StreamSubscription<UpdateDownloadEvent>? _sub;
   double? _fraction;
   int _received = 0;
@@ -580,6 +795,7 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
   bool _installing = false;
   bool _done = false;
   bool _error = false;
+  bool _installError = false;
   bool _needPermission = false;
 
   // Pousantaj ki parèt la glise dousman vè vre pwogrè a
@@ -606,15 +822,86 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Rebranche sou telechajman background la: si li te deja
+    // ap mache (moun lan te soti nan dialog la), pwogrè a
+    // reparèt; si fichye a deja pare, enstalasyon an pati
+    // pou kont li.
+    final ready =
+        UpdateService.instance.readyFilePathFor(widget.info.latestBuild);
+    if (ready != null) {
+      _filePath = ready;
+      _fraction = 1;
+      _displayFraction = 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _install());
+    } else if (UpdateService.instance.isDownloading) {
+      _downloading = true;
+    }
+    _sub = UpdateService.instance.progress.listen(
+      (event) {
+        if (!mounted || _done) return;
+        setState(() {
+          _received = event.receivedBytes;
+          _total = event.totalBytes;
+          _fraction = event.fraction ?? _fraction;
+          if (_fraction != null) _animateTo(_fraction!);
+          if (event.filePath != null) {
+            _filePath = event.filePath;
+            _downloading = false;
+            _fraction = 1;
+          } else {
+            _downloading = true;
+          }
+        });
+        if (event.filePath != null) {
+          _animateTo(1);
+          _install();
+        }
+      },
+      onError: (Object e) {
+        logError('updateButton', e);
+        if (!mounted) return;
+        setState(() {
+          _downloading = false;
+          _error = true;
+          _filePath = null;
+        });
+      },
+    );
+  }
+
+  /// Moun lan retounen depi paramèt otorizasyon an: si li
+  /// otorize, enstalasyon an pati pou kont li (pa bezwen
+  /// peze ankò); si li pa otorize, mesaj la rete, okenn
+  /// bouk paramèt.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !_needPermission) return;
+    () async {
+      final allowed = await (widget.canInstallOverride?.call() ??
+          UpdateService.instance.canInstall());
+      if (!mounted || !allowed) return;
+      setState(() => _needPermission = false);
+      await _install();
+    }();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     _progressAnim.dispose();
     super.dispose();
   }
 
   Future<void> _start() async {
-    if (_downloading || _done) return;
-    if (_filePath != null) {
+    if (_downloading || _installing || _done) return;
+    final ready =
+        UpdateService.instance.readyFilePathFor(widget.info.latestBuild);
+    if (ready != null) {
+      _filePath = ready;
       await _install();
       return;
     }
@@ -625,42 +912,19 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     setState(() {
       _downloading = true;
       _error = false;
+      _installError = false;
       _needPermission = false;
       _fraction = 0;
       _received = 0;
       _total = 0;
     });
-    final stream = widget.downloadOverride?.call(widget.info) ??
-        UpdateService.instance.download(widget.info);
-    _sub = stream.listen(
-      (event) {
-        if (!mounted) return;
-        setState(() {
-          _received = event.receivedBytes;
-          _total = event.totalBytes;
-          _fraction = event.fraction ?? _fraction;
-          if (_fraction != null) _animateTo(_fraction!);
-          if (event.filePath != null) _filePath = event.filePath;
-        });
-        if (event.filePath != null) {
-          setState(() {
-            _downloading = false;
-            _fraction = 1;
-          });
-          _animateTo(1);
-          _install();
-    }
-      },
-      onError: (Object e) {
-        logError('updateButton', e);
-    if (!mounted) return;
-      setState(() {
-          _downloading = false;
-        _error = true;
-      });
-      },
+    // Background: soti nan dialog la / minimize app la pa
+    // kanpe telechajman an; fini = enstalasyon otomatik.
+    UpdateService.instance.startDownload(
+      widget.info,
+      override: widget.downloadOverride,
     );
-    }
+  }
 
   Future<void> _install() async {
     final path = _filePath;
@@ -668,6 +932,7 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     setState(() {
       _installing = true;
       _error = false;
+      _installError = false;
       _needPermission = false;
     });
     var result = 'error';
@@ -680,6 +945,7 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     if (!mounted) return;
     setState(() => _installing = false);
     if (result == 'ok') {
+      UpdateService.instance.consumeReadyFile();
       setState(() => _done = true);
     await Future<void>.delayed(const Duration(milliseconds: 900));
     if (mounted) widget.onDone();
@@ -688,13 +954,26 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
       // retounen, peze bouton an ankò, enstalasyon an pati.
       setState(() => _needPermission = true);
     } else {
-      setState(() => _error = true);
+      // Enstalasyon an echwe (fichye disparèt, enstalatè a
+      // refize...): mesaj la di se enstalasyon an, pa lyen
+      // an, epi _filePath la efase pou pwochen peze a
+      // RE-TELECHAJE olye l re-eseye menm fichye mouri a
+      // pou tout tan (se bouk sa a Kendy te tonbe ladan l).
+      logError('updateInstallResult', result);
+      UpdateService.instance.consumeReadyFile();
+      setState(() {
+        _installError = true;
+        _filePath = null;
+        _fraction = null;
+        _received = 0;
+        _total = 0;
+      });
     }
   }
 
   void _cancel() {
-    _sub?.cancel();
-    _sub = null;
+    // X la sèlman anile background la nèt.
+    UpdateService.instance.cancelDownload();
     setState(() {
       _downloading = false;
       _fraction = null;
@@ -864,10 +1143,10 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
             ),
           ),
         ],
-        if (_error) ...[
+        if (_error || _installError) ...[
           const SizedBox(height: 10),
           Text(
-            t('updateError'),
+            _installError ? t('updateInstallError') : t('updateError'),
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: Color(0xFFFFC94D),

@@ -20,6 +20,7 @@ Widget _app({
   Duration interval = const Duration(minutes: 5),
   Stream<UpdateDownloadEvent> Function(UpdateInfo info)? download,
   Future<String> Function(String path)? install,
+  Future<bool> Function()? canInstall,
 }) {
   return MaterialApp(
     navigatorKey: navKey,
@@ -28,6 +29,7 @@ Widget _app({
       checkOverride: check,
       downloadOverride: download,
       installOverride: install,
+      canInstallOverride: canInstall,
       checkInterval: interval,
       enableRealtime: false,
       child: child ?? const SizedBox.shrink(),
@@ -38,6 +40,7 @@ Widget _app({
 
 void main() {
   setUp(() {
+    UpdateService.instance.resetDownloadForTest();
     final view = TestWidgetsFlutterBinding.ensureInitialized()
         .platformDispatcher
         .views
@@ -140,6 +143,134 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 600));
     expect(installedPath, '/tmp/KenMessenger-update.apk');
+    await controller.close();
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets(
+      'echèk enstalasyon: mesaj enstalasyon an, peze ankò RE-TELECHAJE',
+      (tester) async {
+    final navKey = GlobalKey<NavigatorState>();
+    var downloads = 0;
+    var installs = 0;
+    await tester.pumpWidget(_app(
+      navKey: navKey,
+      check: () async => _info(),
+      download: (_) {
+        downloads++;
+        return Stream.value(const UpdateDownloadEvent(
+          receivedBytes: 40 * 1024 * 1024,
+          totalBytes: 40 * 1024 * 1024,
+          filePath: '/tmp/KenMessenger-update.apk',
+        ));
+      },
+      install: (path) async {
+        installs++;
+        return installs == 1 ? 'error' : 'ok';
+      },
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump(const Duration(milliseconds: 600));
+    // Mesaj la di se enstalasyon an ki echwe, pa lyen an.
+    expect(
+      find.textContaining("L'installation a échoué"),
+      findsOneWidget,
+    );
+    expect(find.textContaining('invalide'), findsNothing);
+    expect(downloads, 1);
+    // Dezyèm peze a re-telechaje (pa re-eseye fichye mouri a),
+    // enstalasyon an pase.
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(downloads, 2);
+    expect(installs, 2);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets(
+      'retou depi paramèt otorizasyon an: enstalasyon an pati pou kont li',
+      (tester) async {
+    final navKey = GlobalKey<NavigatorState>();
+    var installs = 0;
+    await tester.pumpWidget(_app(
+      navKey: navKey,
+      check: () async => _info(),
+      download: (_) => Stream.value(const UpdateDownloadEvent(
+        receivedBytes: 40 * 1024 * 1024,
+        totalBytes: 40 * 1024 * 1024,
+        filePath: '/tmp/KenMessenger-update.apk',
+      )),
+      install: (path) async {
+        installs++;
+        return installs == 1 ? 'permission' : 'ok';
+      },
+      canInstall: () async => true,
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(installs, 1);
+    // Moun lan retounen depi paramèt yo apre otorizasyon an.
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.resumed,
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(installs, 2);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets(
+      'background: soti nan dialog la pa kanpe telechajman an, '
+      'fini = dialog reparèt + enstalasyon otomatik',
+      (tester) async {
+    final navKey = GlobalKey<NavigatorState>();
+    final controller = StreamController<UpdateDownloadEvent>();
+    var installs = 0;
+    await tester.pumpWidget(_app(
+      navKey: navKey,
+      check: () async => _info(),
+      download: (_) => controller.stream,
+      install: (path) async {
+        installs++;
+        return 'ok';
+      },
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.ensureVisible(find.byType(FilledButton));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(FilledButton));
+    await tester.pump();
+    controller.add(const UpdateDownloadEvent(
+      receivedBytes: 10 * 1024 * 1024,
+      totalBytes: 40 * 1024 * 1024,
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    // Moun lan soti nan dialog la pandan telechajman an.
+    await tester.ensureVisible(find.text('Plus tard'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Plus tard'), warnIfMissed: false);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(Dialog), findsNothing);
+    // Telechajman background la fini: dialog la reparèt epi
+    // enstalasyon an pati pou kont li.
+    controller.add(const UpdateDownloadEvent(
+      receivedBytes: 40 * 1024 * 1024,
+      totalBytes: 40 * 1024 * 1024,
+      filePath: '/tmp/KenMessenger-update.apk',
+    ));
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(installs, 1);
     await controller.close();
     await tester.pump(const Duration(seconds: 2));
   });
