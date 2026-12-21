@@ -40,9 +40,12 @@ Color darkDivider(bool dark) => dark
 const _shareChannel = MethodChannel('ken_messenger/share');
 
 /// Envite yon nimewo ki pa sou Ken Messenger sou WhatsApp:
-/// imaj Ken Messenger la + mesaj kout la (non moun ki envite a,
-/// lyen an, bientôt Play Store). Si pataj imaj la pa pase,
-/// nou tonbe sou lyen wa.me a ak menm mesaj la.
+/// foto piblisite a + mesaj la (non moun ki envite a, lyen an)
+/// ak nimewo a kòm destinataire (jid): WhatsApp louvri dirèk
+/// diskisyon moun sa a si diskisyon an deja egziste, san lis
+/// pou chwazi ankò. Si nimewo a pa sou WhatsApp, WhatsApp
+/// menm ap di l. Si pataj foto a pa pase, nou tonbe sou lyen
+/// wa.me a ak menm mesaj la.
 Future<void> inviteOnWhatsApp(BuildContext context, String phone) async {
   final t = AppSettings.instance.t;
   var inviterName = '';
@@ -66,6 +69,7 @@ Future<void> inviteOnWhatsApp(BuildContext context, String phone) async {
     shared = await _shareChannel.invokeMethod<bool>('shareImage', {
           'path': file.path,
           'text': message,
+          'phone': phone,
         }) ??
         false;
   } catch (_) {
@@ -757,9 +761,11 @@ class _SectionTitle extends StatelessWidget {
 }
 
 /// Kat eksplikasyon anvan pèmisyon kontak telefòn lan:
-/// poukisa, vi prive pwoteje, refize pa kase app la.
-class _PhoneContactsCard extends StatelessWidget {
-  const _PhoneContactsCard({required this.dark, required this.permission});
+/// anlè, anba ba rechèch la, gwosè nòmal pwofesyonèl,
+/// fraz la rete egzakteman. Lè moun lan otorize, kat la
+/// disparèt epi lis kontak telefòn yo parèt.
+class PhoneContactsCard extends StatelessWidget {
+  const PhoneContactsCard({super.key, required this.dark, required this.permission});
   final bool dark;
   final PhoneContactsPermission permission;
 
@@ -770,32 +776,69 @@ class _PhoneContactsCard extends StatelessWidget {
     final denied =
         permission == PhoneContactsPermission.permanentlyDenied;
     return Container(
-      margin: const EdgeInsets.only(top: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+      margin: const EdgeInsets.only(top: 10, bottom: 6),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: p.card,
         borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.black.withValues(alpha: 0.045),
+        ),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(Icons.contacts_outlined, size: 38, color: p.sub),
-          const SizedBox(height: 10),
-          Text(
-            t('phoneContactsTitle'),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              color: p.fg,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: dark
+                      ? const Color(0xFF2F7CF6).withValues(alpha: 0.18)
+                      : const Color(0xFFE8F1FE),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.contacts_outlined,
+                  size: 24,
+                  color: Color(0xFF2F7CF6),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t('phoneContactsTitle'),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: p.fg,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      denied
+                          ? t('contactsDeniedText')
+                          : t('phoneContactsText'),
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.35,
+                        color: p.fg.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            denied ? t('contactsDeniedText') : t('phoneContactsText'),
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, height: 1.4, color: p.sub),
-          ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           FilledButton(
             onPressed: denied
                 ? () => PhoneContactsService.instance.openSettings()
@@ -803,12 +846,14 @@ class _PhoneContactsCard extends StatelessWidget {
             style: FilledButton.styleFrom(
               backgroundColor: Colors.black,
               foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(44),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(23),
               ),
             ),
             child: Text(
               denied ? t('openPhoneSettings') : t('allowContacts'),
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
         ],
@@ -1171,8 +1216,31 @@ class _NewChatPageState extends State<NewChatPage> {
                     ? t('myContacts')
                     : '${t('myContacts')} (${filtered.length})';
                 return ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+                  // Padding anba pwoteje dènye eleman an kont
+                  // tab bar flotant lan.
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
                   children: [
+                    // Kat otorizasyon kontak la anlè, anba ba
+                    // rechèch la: moun ki poko otorize wè l
+                    // touswit san defile. Otorize = kat la
+                    // disparèt, lis la parèt anba. Pandan
+                    // rechèch li kache.
+                    if (q.isEmpty)
+                      ValueListenableBuilder<PhoneContactsState>(
+                        valueListenable:
+                            PhoneContactsService.instance.state,
+                        builder: (context, phoneState, _) {
+                          if (!phoneState.loaded ||
+                              phoneState.permission ==
+                                  PhoneContactsPermission.granted) {
+                            return const SizedBox.shrink();
+                          }
+                          return PhoneContactsCard(
+                            dark: widget.dark,
+                            permission: phoneState.permission,
+                          );
+                        },
+                      ),
                     _SectionTitle(dark: widget.dark, text: sectionLabel),
                     if (snapshot.connectionState == ConnectionState.waiting &&
                         contacts.isEmpty)
@@ -1276,10 +1344,8 @@ class _NewChatPageState extends State<NewChatPage> {
                         }
                         if (phoneState.permission !=
                             PhoneContactsPermission.granted) {
-                          return _PhoneContactsCard(
-                            dark: widget.dark,
-                            permission: phoneState.permission,
-                          );
+                          // Kat otorizasyon an anlè, anba rechèch la.
+                          return const SizedBox.shrink();
                         }
                         final savedPhones = contacts
                             .map((c) =>

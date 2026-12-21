@@ -22,7 +22,8 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "shareImage") {
                     val path = call.argument<String>("path")
                     val text = call.argument<String>("text") ?: ""
-                    result.success(shareImageToWhatsApp(path, text))
+                    val phone = call.argument<String>("phone") ?: ""
+                    result.success(shareImageToWhatsApp(path, text, phone))
                 } else {
                     result.notImplemented()
                 }
@@ -120,9 +121,16 @@ class MainActivity : FlutterActivity() {
         return contacts
     }
 
-    /// Pataje imaj envitasyon an + mesaj la sou WhatsApp.
+    /// Pataje foto piblisite a + mesaj la sou WhatsApp, ak
+    /// nimewo a kòm destinataire (jid): diskisyon moun sa a
+    /// louvri dirèk si li deja egziste, san lis pou chwazi.
+    /// Si nimewo a pa sou WhatsApp, WhatsApp menm ap di l.
     /// Retounen false si WhatsApp pa la: app la tonbe sou lyen wa.me a.
-    private fun shareImageToWhatsApp(path: String?, text: String): Boolean {
+    private fun shareImageToWhatsApp(
+        path: String?,
+        text: String,
+        phone: String
+    ): Boolean {
         if (path.isNullOrEmpty()) return false
         val file = File(path)
         if (!file.exists()) return false
@@ -133,6 +141,10 @@ class MainActivity : FlutterActivity() {
             type = "image/jpeg"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TEXT, text)
+            val digits = phone.filter { it.isDigit() }
+            if (digits.isNotEmpty()) {
+                putExtra("jid", digits + "@s.whatsapp.net")
+            }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             setPackage("com.whatsapp")
         }

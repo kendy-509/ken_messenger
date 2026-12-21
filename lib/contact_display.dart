@@ -83,6 +83,15 @@ String inviteMessage(String template, String inviterName) {
       '{name}', name.isEmpty ? 'Ken Messenger' : name);
 }
 
+/// Destinataire WhatsApp yon nimewo (jid): foto piblisite a +
+/// mesaj la ale dirèk nan diskisyon moun sa a si diskisyon an
+/// deja egziste sou WhatsApp li. Nimewo vid = null (pataj nòmal).
+String? whatsAppJid(String phone) {
+  final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.isEmpty) return null;
+  return '$digits@s.whatsapp.net';
+}
+
 /// Lyen envitasyon WhatsApp dirèk sou nimewo a (wa.me), ak tèks envitasyon an.
 Uri whatsAppInviteUri({required String phone, required String message}) {
   final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
