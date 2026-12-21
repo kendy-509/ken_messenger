@@ -144,9 +144,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _deleteSelected({required bool forEveryone}) async {
-    final selected = _lastMessages
-        .where((m) => _selectedIds.contains(m.id))
-        .toList();
+    final selected =
+        _lastMessages.where((m) => _selectedIds.contains(m.id)).toList();
     if (selected.isEmpty) return;
     setState(() => _selectedIds.clear());
     try {
@@ -163,9 +162,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _showDeleteSelectedSheet() {
     final t = AppSettings.instance.t;
     final p = _Palette(widget.dark);
-    final selected = _lastMessages
-        .where((m) => _selectedIds.contains(m.id))
-        .toList();
+    final selected =
+        _lastMessages.where((m) => _selectedIds.contains(m.id)).toList();
     // Pou tout moun: sèlman pwòp mesaj mwen ki poko siprime yo.
     final canEveryone = selected.isNotEmpty &&
         selected.every((m) => m.isMine(_myId) && !m.deletedForEveryone);
@@ -252,8 +250,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _otherPhotoUrl = row['photo_url']?.toString() ?? _otherPhotoUrl;
-      _otherPublicName =
-          row['display_name']?.toString() ?? _otherPublicName;
+      _otherPublicName = row['display_name']?.toString() ?? _otherPublicName;
     });
   }
 
@@ -336,19 +333,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (cachedConvId != null) {
           _conversationId = cachedConvId;
           PushService.pushActiveConversation(cachedConvId);
-          _messagesStream =
-              ChatService.instance.messagesStream(cachedConvId);
+          _messagesStream = ChatService.instance.messagesStream(cachedConvId);
           _wallpaper =
-              ChatService.instance.cachedWallpaper(cachedConvId) ??
-                  'default';
+              ChatService.instance.cachedWallpaper(cachedConvId) ?? 'default';
           _blockedByMe =
-              ChatService.instance.cachedBlocked(widget.otherId) ??
-                  false;
+              ChatService.instance.cachedBlocked(widget.otherId) ?? false;
           _bannerDismissed =
-              ChatService.instance.cachedBannerDismissed(cachedConvId) ??
-                  false;
-          final cachedLock =
-              ChatService.instance.cachedHasLock(cachedConvId);
+              ChatService.instance.cachedBannerDismissed(cachedConvId) ?? false;
+          final cachedLock = ChatService.instance.cachedHasLock(cachedConvId);
           _hasLock = cachedLock ?? false;
           if (cachedLock != true) {
             // Pa gen kadna konnen: mesaj kach yo parèt touswit,
@@ -455,8 +447,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _messagesStream ??=
               ChatService.instance.messagesStream(_conversationId!);
           if (_presence == null) {
-            _presence = ChatPresence(_conversationId!)
-              ..start(_myId);
+            _presence = ChatPresence(_conversationId!)..start(_myId);
             _presenceStream = _presence!.stream;
           }
         } else if (!_lockVerified) {
@@ -714,7 +705,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 startMs: startMs,
                 replyToId: replyTo?.id,
                 viewOnce: viewOnce,
-                  );
+              );
             } catch (e) {
               _showError(e);
             }
@@ -734,7 +725,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _pickContact() async {
     final convId = _conversationId;
     if (convId == null) return;
-    final picked = await safePush<({String name, String phone, String? photoUrl, String? profileId})>(
+    final picked = await safePush<
+        ({String name, String phone, String? photoUrl, String? profileId})>(
       context,
       MaterialPageRoute(
         builder: (_) => _ContactPickerPage(dark: widget.dark),
@@ -853,8 +845,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 profileId == widget.otherId) {
                               continue;
                             }
-                            final phone =
-                                c['contact_phone']?.toString() ?? '';
+                            final phone = c['contact_phone']?.toString() ?? '';
                             byId[profileId] = (
                               name: c['contact_name']?.toString() ?? phone,
                               phone: phone,
@@ -912,16 +903,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                         item.conversationId ??
                                             await ChatService.instance
                                                 .conversationWith(entry.key);
-                                    await ChatService.instance
-                                        .forwardMessage(
+                                    await ChatService.instance.forwardMessage(
                                       message,
                                       conversationId,
                                     );
                                     if (mounted) {
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
-                                        SnackBar(
-                                            content: Text(t('forwarded'))),
+                                        SnackBar(content: Text(t('forwarded'))),
                                       );
                                     }
                                   } catch (e) {
@@ -1025,180 +1014,183 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: p.bar,
-                  borderRadius: BorderRadius.circular(32),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.14),
-                      blurRadius: 30,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    for (final emoji in emojis)
-                      GestureDetector(
-                        onTap: () async {
-                          if (!safePop(sheetContext)) return;
-                          if (!_reactionBusy.add(message.id)) return;
-                          try {
-                            await ChatService.instance.toggleReaction(
-                              message,
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.bar,
+                    borderRadius: BorderRadius.circular(32),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.14),
+                        blurRadius: 30,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (final emoji in emojis)
+                        GestureDetector(
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            if (!_reactionBusy.add(message.id)) return;
+                            try {
+                              await ChatService.instance.toggleReaction(
+                                message,
+                                emoji,
+                              );
+                            } catch (_) {
+                              _showError();
+                            } finally {
+                              _reactionBusy.remove(message.id);
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Text(
                               emoji,
-                            );
-                          } catch (_) {
-                            _showError();
-                          } finally {
-                            _reactionBusy.remove(message.id);
-                          }
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Text(
-                            emoji,
-                            style: const TextStyle(fontSize: 30),
+                              style: const TextStyle(fontSize: 30),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                decoration: BoxDecoration(
-                  color: p.bar,
-                  borderRadius: BorderRadius.circular(26),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.14),
-                      blurRadius: 30,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!message.deletedForEveryone)
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: p.bar,
+                    borderRadius: BorderRadius.circular(26),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.14),
+                        blurRadius: 30,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!message.deletedForEveryone)
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.reply_rounded,
+                          color: _blue,
+                          title: t('reply'),
+                          onTap: () {
+                            if (!safePop(sheetContext)) return;
+                            setState(() => _replyTo = message);
+                          },
+                        ),
+                      if (!message.deletedForEveryone &&
+                          !message.pending &&
+                          !message.viewOnce &&
+                          message.kind != 'missed_call')
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.forward_rounded,
+                          color: _blue,
+                          title: t('forward'),
+                          onTap: () {
+                            if (!safePop(sheetContext)) return;
+                            _forwardMessage(message);
+                          },
+                        ),
+                      if (message.isMine(_myId) &&
+                          !message.deletedForEveryone &&
+                          !message.pending &&
+                          !message.failed &&
+                          (message.kind == 'text' ||
+                              message.kind == 'photo' ||
+                              message.kind == 'video'))
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.edit_outlined,
+                          color: _blue,
+                          title: t('editMessage'),
+                          onTap: () {
+                            if (!safePop(sheetContext)) return;
+                            _showEditMessageDialog(message);
+                          },
+                        ),
                       _SheetOption(
                         dark: widget.dark,
-                        icon: Icons.reply_rounded,
+                        icon: Icons.check_circle_outline_rounded,
                         color: _blue,
-                        title: t('reply'),
+                        title: t('selectMessages'),
                         onTap: () {
                           if (!safePop(sheetContext)) return;
-                          setState(() => _replyTo = message);
+                          setState(() => _selectedIds.add(message.id));
                         },
                       ),
-                    if (!message.deletedForEveryone &&
-                        !message.pending &&
-                        !message.viewOnce &&
-                        message.kind != 'missed_call')
                       _SheetOption(
                         dark: widget.dark,
-                        icon: Icons.forward_rounded,
-                        color: _blue,
-                        title: t('forward'),
-                        onTap: () {
-                          if (!safePop(sheetContext)) return;
-                          _forwardMessage(message);
-                        },
-                      ),
-                    if (message.isMine(_myId) &&
-                        !message.deletedForEveryone &&
-                        !message.pending &&
-                        !message.failed &&
-                        (message.kind == 'text' ||
-                            message.kind == 'photo' ||
-                            message.kind == 'video'))
-                      _SheetOption(
-                        dark: widget.dark,
-                        icon: Icons.edit_outlined,
-                        color: _blue,
-                        title: t('editMessage'),
-                        onTap: () {
-                          if (!safePop(sheetContext)) return;
-                          _showEditMessageDialog(message);
-                        },
-                      ),
-                    _SheetOption(
-                      dark: widget.dark,
-                      icon: Icons.check_circle_outline_rounded,
-                      color: _blue,
-                      title: t('selectMessages'),
-                      onTap: () {
-                        if (!safePop(sheetContext)) return;
-                        setState(() => _selectedIds.add(message.id));
-                      },
-                    ),
-                    _SheetOption(
-                      dark: widget.dark,
-                      icon: Icons.delete_outline_rounded,
-                      color: const Color(0xFFEF4444),
-                      title: t('deleteForMe'),
-                      onTap: () async {
-                        if (!safePop(sheetContext)) return;
-                        try {
-                          await ChatService.instance.deleteForMe(message);
-                        } catch (_) {
-                          _showError();
-                        }
-                      },
-                    ),
-                    if (message.isMine(_myId) &&
-                        !message.deletedForEveryone &&
-                        message.kind != 'missed_call')
-                      _SheetOption(
-                        dark: widget.dark,
-                        icon: Icons.delete_forever_rounded,
+                        icon: Icons.delete_outline_rounded,
                         color: const Color(0xFFEF4444),
-                        title: t('deleteForEveryone'),
+                        title: t('deleteForMe'),
                         onTap: () async {
                           if (!safePop(sheetContext)) return;
-                          final confirmed = await safeShowDialog<bool>(
-                            context: context,
-                            builder: (dialogContext) => AlertDialog(
-                              title: Text(t('deleteForEveryone')),
-                              content: Text(t('deleteMessageConfirm')),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      safePop(dialogContext, false),
-                                  child: Text(t('no')),
-                                ),
-                                TextButton(
-                                  onPressed: () => safePop(dialogContext, true),
-                                  child: Text(t('yes')),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirmed != true) return;
                           try {
-                            await ChatService.instance.deleteForEveryone(
-                              message,
-                            );
+                            await ChatService.instance.deleteForMe(message);
                           } catch (_) {
                             _showError();
                           }
                         },
                       ),
-                  ],
+                      if (message.isMine(_myId) &&
+                          !message.deletedForEveryone &&
+                          message.kind != 'missed_call')
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.delete_forever_rounded,
+                          color: const Color(0xFFEF4444),
+                          title: t('deleteForEveryone'),
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            final confirmed = await safeShowDialog<bool>(
+                              context: context,
+                              builder: (dialogContext) => AlertDialog(
+                                title: Text(t('deleteForEveryone')),
+                                content: Text(t('deleteMessageConfirm')),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        safePop(dialogContext, false),
+                                    child: Text(t('no')),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        safePop(dialogContext, true),
+                                    child: Text(t('yes')),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true) return;
+                            try {
+                              await ChatService.instance.deleteForEveryone(
+                                message,
+                              );
+                            } catch (_) {
+                              _showError();
+                            }
+                          },
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1252,7 +1244,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'voice' => '🎤 ${t('voiceMessage')}',
       'contact' => '👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
       'document' => '📄 ${m.body}',
-      'missed_call' => '📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
+      'missed_call' =>
+        '📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
       _ => m.body,
     };
   }
@@ -2159,141 +2152,141 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       },
       child: Scaffold(
-      backgroundColor: p.bg,
-      resizeToAvoidBottomInset: true,
-      appBar: _buildHeader(context, t, p),
-      body: !_unlocked && _conversationId != null && !_loading && !_failed
-          ? _LockScreen(
-              dark: widget.dark,
-              name: _displayName,
-              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
-              onUnlock: (secret) async {
-                final ok = await ChatService.instance.verifyLock(
-                  _conversationId!,
-                  secret,
-                );
-                if (ok && mounted) {
-                  setState(() {
-                    _unlocked = true;
-                    _lockVerified = true;
-                  });
-                  ChatService.instance.markRead(_conversationId!);
-                }
-                return ok;
-              },
-            )
-          : Column(
-              children: [
-                if (_searching) _searchBar(t, p),
-                _protectedBanner(t, p),
-                if (!widget.support && convId != null)
-                  _gameInviteBanner(convId, t, p),
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (_wallpaper.startsWith('http'))
-                        CachedNetImage(
-                          url: _wallpaper,
-                          fit: BoxFit.cover,
-                          cacheWidth: 1080,
-                        ),
-                      if (_wallpaper.startsWith('http'))
-                        ColoredBox(
-                          color: Colors.white.withValues(
-                            alpha: widget.dark ? 0.08 : 0.22,
+        backgroundColor: p.bg,
+        resizeToAvoidBottomInset: true,
+        appBar: _buildHeader(context, t, p),
+        body: !_unlocked && _conversationId != null && !_loading && !_failed
+            ? _LockScreen(
+                dark: widget.dark,
+                name: _displayName,
+                photoUrl: _otherPhotoUrl ?? widget.photoUrl,
+                onUnlock: (secret) async {
+                  final ok = await ChatService.instance.verifyLock(
+                    _conversationId!,
+                    secret,
+                  );
+                  if (ok && mounted) {
+                    setState(() {
+                      _unlocked = true;
+                      _lockVerified = true;
+                    });
+                    ChatService.instance.markRead(_conversationId!);
+                  }
+                  return ok;
+                },
+              )
+            : Column(
+                children: [
+                  if (_searching) _searchBar(t, p),
+                  _protectedBanner(t, p),
+                  if (!widget.support && convId != null)
+                    _gameInviteBanner(convId, t, p),
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (_wallpaper.startsWith('http'))
+                          CachedNetImage(
+                            url: _wallpaper,
+                            fit: BoxFit.cover,
+                            cacheWidth: 1080,
                           ),
-                        ),
-                      DecoratedBox(
-                        decoration: _wallpaper.startsWith('http')
-                            ? const BoxDecoration()
-                            : wallpaperDecoration(_wallpaper, widget.dark),
-                        child: _loading
-                            // Skeleton bul yo pandan verifikasyon
-                            // kadna a / ouvèti a: pa janm ekran vid,
-                            // pa gen spinner.
-                            ? SkeletonBubbles(dark: widget.dark)
-                            : _failed || convId == null
-                                ? Center(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          t('error'),
-                                          style: TextStyle(
-                                            color: p.sub,
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 14),
-                                        FilledButton(
-                                          onPressed: () {
-                                            setState(() {
-                                              _failed = false;
-                                              _loading = true;
-                                            });
-                                            _open();
-                                          },
-                                          style: FilledButton.styleFrom(
-                                            backgroundColor: _blue,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                16,
-                                              ),
+                        if (_wallpaper.startsWith('http'))
+                          ColoredBox(
+                            color: Colors.white.withValues(
+                              alpha: widget.dark ? 0.08 : 0.22,
+                            ),
+                          ),
+                        DecoratedBox(
+                          decoration: _wallpaper.startsWith('http')
+                              ? const BoxDecoration()
+                              : wallpaperDecoration(_wallpaper, widget.dark),
+                          child: _loading
+                              // Skeleton bul yo pandan verifikasyon
+                              // kadna a / ouvèti a: pa janm ekran vid,
+                              // pa gen spinner.
+                              ? SkeletonBubbles(dark: widget.dark)
+                              : _failed || convId == null
+                                  ? Center(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            t('error'),
+                                            style: TextStyle(
+                                              color: p.sub,
+                                              fontSize: 15,
                                             ),
                                           ),
-                                          child: Text(t('retrySend')),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                : _buildMessages(convId, t, p),
-                      ),
-                    ],
+                                          const SizedBox(height: 14),
+                                          FilledButton(
+                                            onPressed: () {
+                                              setState(() {
+                                                _failed = false;
+                                                _loading = true;
+                                              });
+                                              _open();
+                                            },
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: _blue,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                  16,
+                                                ),
+                                              ),
+                                            ),
+                                            child: Text(t('retrySend')),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : _buildMessages(convId, t, p),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                if (_replyTo != null) _buildReplyBar(t, p),
-                if (_blockedByMe)
-                  _BlockedBanner(
-                    dark: widget.dark,
-                    onUnblock: () async {
-                      try {
-                        await ChatService.instance.unblock(widget.otherId);
-                        if (mounted) setState(() => _blockedByMe = false);
-                      } catch (_) {
-                        _showError();
-                      }
-                    },
-                  )
-                else
-                  _ComposerBar(
-                    dark: widget.dark,
-                    controller: _composer,
-                    hasText: _hasText,
-                    onPlus: _showPlusSheet,
-                    onSend: _sendText,
-                    onRecordingChanged: (recording) =>
-                        _presence?.setRecording(_myId, recording),
-                    onVoiceSend: (bytes, durationMs) async {
-                      if (convId == null) return;
-                      final replyTo = _replyTo;
-                      setState(() => _replyTo = null);
-                      try {
-                        await ChatService.instance.sendVoice(
-                          convId,
-                          bytes: bytes,
-                          durationMs: durationMs,
-                          replyToId: replyTo?.id,
-                        );
-                        _scrollToBottom();
-                      } catch (e) {
-                        _showError(e);
-                      }
-                    },
-                  ),
-              ],
-            ),
+                  if (_replyTo != null) _buildReplyBar(t, p),
+                  if (_blockedByMe)
+                    _BlockedBanner(
+                      dark: widget.dark,
+                      onUnblock: () async {
+                        try {
+                          await ChatService.instance.unblock(widget.otherId);
+                          if (mounted) setState(() => _blockedByMe = false);
+                        } catch (_) {
+                          _showError();
+                        }
+                      },
+                    )
+                  else
+                    _ComposerBar(
+                      dark: widget.dark,
+                      controller: _composer,
+                      hasText: _hasText,
+                      onPlus: _showPlusSheet,
+                      onSend: _sendText,
+                      onRecordingChanged: (recording) =>
+                          _presence?.setRecording(_myId, recording),
+                      onVoiceSend: (bytes, durationMs) async {
+                        if (convId == null) return;
+                        final replyTo = _replyTo;
+                        setState(() => _replyTo = null);
+                        try {
+                          await ChatService.instance.sendVoice(
+                            convId,
+                            bytes: bytes,
+                            durationMs: durationMs,
+                            replyToId: replyTo?.id,
+                          );
+                          _scrollToBottom();
+                        } catch (e) {
+                          _showError(e);
+                        }
+                      },
+                    ),
+                ],
+              ),
       ),
     );
   }
@@ -2370,7 +2363,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 decoration: InputDecoration(
                   hintText: t('searchMessagesHint'),
                   hintStyle: TextStyle(fontSize: 15.5, color: p.sub),
-                  prefixIcon: Icon(Icons.search_rounded, color: p.sub, size: 21),
+                  prefixIcon:
+                      Icon(Icons.search_rounded, color: p.sub, size: 21),
                   border: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 ),
@@ -2755,9 +2749,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         )..sort(compareChatMessages);
         _lastMessages = messages;
         final searching = _searching && _searchQuery.trim().isNotEmpty;
-        final displayed = searching
-            ? searchChatMessages(messages, _searchQuery)
-            : messages;
+        final displayed =
+            searching ? searchChatMessages(messages, _searchQuery) : messages;
         final bottomId = messages.isEmpty ? null : messages.last.id;
         if (!_didInitialScroll || bottomId != _lastBottomMessageId) {
           final isInitial = !_didInitialScroll;
@@ -2931,98 +2924,103 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       return false;
                     },
                     child: ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                    itemCount: displayed.length,
-                    itemBuilder: (context, i) {
-                      final message = displayed[i];
-                      final mine = message.isMine(_myId);
-                      final previous = i > 0 ? displayed[i - 1] : null;
-                      final next =
-                          i + 1 < displayed.length ? displayed[i + 1] : null;
-                      final newDay = previous == null ||
-                          previous.createdAt.day != message.createdAt.day ||
-                          previous.createdAt.month != message.createdAt.month ||
-                          previous.createdAt.year != message.createdAt.year;
-                      final lastOfGroup =
-                          next == null || next.senderId != message.senderId;
-                      return Column(
-                        key: ValueKey(message.id),
-                        children: [
-                          if (newDay)
-                            _DateChip(
-                              dark: widget.dark,
-                              date: message.createdAt,
-                            ),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _selecting
-                                ? () => _toggleSelected(message)
-                                : null,
-                            child: Container(
-                            decoration: BoxDecoration(
-                              color: _selectedIds.contains(message.id)
-                                  ? _blue.withValues(alpha: 0.14)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(18),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (_selecting)
-                                  Padding(
-                                    padding: const EdgeInsets.only(
-                                      left: 2,
-                                      right: 6,
-                                      top: 10,
-                                    ),
-                                    child: Icon(
-                                      _selectedIds.contains(message.id)
-                                          ? Icons.check_circle_rounded
-                                          : Icons.circle_outlined,
-                                      size: 22,
-                                      color: _selectedIds.contains(message.id)
-                                          ? _blue
-                                          : _Palette(widget.dark).sub,
-                                    ),
-                                  ),
-                                Expanded(
-                                  child: AbsorbPointer(
-                                    absorbing: _selecting,
-                                    child: ChatBubble(
-                                    dark: widget.dark,
-                                    message: message,
-                                    mine: mine,
-                                    otherOnline: otherOnline,
-                                    showAvatar: !mine && lastOfGroup,
-                                    otherName: _displayName,
-                                    otherPhotoUrl:
-                                        _otherPhotoUrl ?? widget.photoUrl,
-                                    replyPreview:
-                                        _replyPreview(message, messagesById),
-                                    highlight: searching ? _searchQuery : '',
-                                    otherId: widget.otherId,
-                                    otherPhone: widget.phone,
-                                    onTap: () => _selecting
-                                        ? _toggleSelected(message)
-                                        : message.failed
-                                            ? _showFailedActions(message)
-                                            : _showMessageActions(message),
-                                    onLongPress: () => _selecting
-                                        ? _toggleSelected(message)
-                                        : message.failed
-                                            ? _showFailedActions(message)
-                                            : _showMessageActions(message),
-                                    ),
-                                  ),
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                      itemCount: displayed.length,
+                      itemBuilder: (context, i) {
+                        final message = displayed[i];
+                        final mine = message.isMine(_myId);
+                        final previous = i > 0 ? displayed[i - 1] : null;
+                        final next =
+                            i + 1 < displayed.length ? displayed[i + 1] : null;
+                        final newDay = previous == null ||
+                            previous.createdAt.day != message.createdAt.day ||
+                            previous.createdAt.month !=
+                                message.createdAt.month ||
+                            previous.createdAt.year != message.createdAt.year;
+                        final lastOfGroup =
+                            next == null || next.senderId != message.senderId;
+                        return Column(
+                          key: ValueKey(message.id),
+                          children: [
+                            if (newDay)
+                              _DateChip(
+                                dark: widget.dark,
+                                date: message.createdAt,
+                              ),
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _selecting
+                                  ? () => _toggleSelected(message)
+                                  : null,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: _selectedIds.contains(message.id)
+                                      ? _blue.withValues(alpha: 0.14)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(18),
                                 ),
-                              ],
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (_selecting)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          left: 2,
+                                          right: 6,
+                                          top: 10,
+                                        ),
+                                        child: Icon(
+                                          _selectedIds.contains(message.id)
+                                              ? Icons.check_circle_rounded
+                                              : Icons.circle_outlined,
+                                          size: 22,
+                                          color:
+                                              _selectedIds.contains(message.id)
+                                                  ? _blue
+                                                  : _Palette(widget.dark).sub,
+                                        ),
+                                      ),
+                                    Expanded(
+                                      child: AbsorbPointer(
+                                        absorbing: _selecting,
+                                        child: ChatBubble(
+                                          dark: widget.dark,
+                                          message: message,
+                                          mine: mine,
+                                          otherOnline: otherOnline,
+                                          showAvatar: !mine && lastOfGroup,
+                                          otherName: _displayName,
+                                          otherPhotoUrl:
+                                              _otherPhotoUrl ?? widget.photoUrl,
+                                          replyPreview: _replyPreview(
+                                              message, messagesById),
+                                          highlight:
+                                              searching ? _searchQuery : '',
+                                          otherId: widget.otherId,
+                                          otherPhone: widget.phone,
+                                          onTap: () => _selecting
+                                              ? _toggleSelected(message)
+                                              : message.failed
+                                                  ? _showFailedActions(message)
+                                                  : _showMessageActions(
+                                                      message),
+                                          onLongPress: () => _selecting
+                                              ? _toggleSelected(message)
+                                              : message.failed
+                                                  ? _showFailedActions(message)
+                                                  : _showMessageActions(
+                                                      message),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -3118,9 +3116,8 @@ class ChatBubble extends StatelessWidget {
     final bubbleColor = deleted
         ? const Color(0xFFF1F1F5)
         : (mine ? const Color(0xFF111114) : p.otherBubble);
-    final textColor = deleted
-        ? const Color(0xFF6E6E78)
-        : (mine ? Colors.white : p.otherText);
+    final textColor =
+        deleted ? const Color(0xFF6E6E78) : (mine ? Colors.white : p.otherText);
     final metaColor =
         mine ? Colors.white.withValues(alpha: 0.65) : const Color(0xFF8A8A93);
     final maxWidth = MediaQuery.of(context).size.width * 0.76;
@@ -3347,7 +3344,8 @@ class ChatBubble extends StatelessWidget {
         spans.add(TextSpan(text: body.substring(start)));
         break;
       }
-      if (index > start) spans.add(TextSpan(text: body.substring(start, index)));
+      if (index > start)
+        spans.add(TextSpan(text: body.substring(start, index)));
       spans.add(TextSpan(
         text: body.substring(index, index + needle.length),
         style: const TextStyle(
@@ -4110,8 +4108,7 @@ class _ComposerBarState extends State<_ComposerBar> {
                             style: TextStyle(fontSize: 16, color: p.fg),
                             decoration: InputDecoration(
                               hintText: t('writeMessage'),
-                              hintStyle:
-                                  TextStyle(fontSize: 16, color: p.sub),
+                              hintStyle: TextStyle(fontSize: 16, color: p.sub),
                               border: InputBorder.none,
                               contentPadding: const EdgeInsets.fromLTRB(
                                 18,
@@ -4865,7 +4862,6 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
     );
   }
 }
-
 
 /// Vue unique sou foto/videyo seleksyone a selman (Kendy, 1.0.4 final):
 /// bouton « 1 » aksesib sou medya a + ti banye yon liy le aktive.
