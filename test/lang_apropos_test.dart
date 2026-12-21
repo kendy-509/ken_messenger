@@ -37,7 +37,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: AboutPage(dark: false)));
     await tester.pump(const Duration(milliseconds: 900));
     expect(find.text('Ken Messenger'), findsOneWidget);
-    expect(find.text('Version 1.0.1'), findsOneWidget);
+    expect(find.text('Version 1.0.2'), findsOneWidget);
     expect(find.text('Créé par'), findsOneWidget);
     expect(find.text('Metellus Kendy'), findsOneWidget);
     expect(find.text('Formateur trading'), findsOneWidget);
