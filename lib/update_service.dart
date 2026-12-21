@@ -16,9 +16,9 @@ import 'ken_log.dart';
 /// APK a (4 lang). Silansye si pa gen mise à jour oswa lyen vid.
 ///
 /// [kCurrentBuild] dwe toujou menm ak nimewo apre + nan
-/// pubspec.yaml la (1.0.1+2 -> 2).
-const int kCurrentBuild = 3;
-const String kCurrentVersion = '1.0.2';
+/// pubspec.yaml la (1.0.3+4 -> 4).
+const int kCurrentBuild = 4;
+const String kCurrentVersion = '1.0.3';
 
 /// Lyen mise à jour valab: http/https ak yon host reyèl sèlman.
 /// Yon lyen move pa janm parèt kòm « Téléchargé » (vag 3).
