@@ -198,6 +198,8 @@ class AppSettings {
       'hoursAgo': 'il y a {n} h',
       'online': 'en ligne',
       'typing': 'Écrit...',
+      'protectedMessages':
+          'Vos messages sont protégés, personne n\'a accès à vos informations ni à vos discussions.',
       'recordingVoice': 'Enregistre un vocal...',
       'writeMessage': 'Écrire un message...',
       'today': "Aujourd'hui",
@@ -746,6 +748,8 @@ class AppSettings {
       'hoursAgo': 'sa gen {n} è',
       'online': 'en ligne',
       'typing': 'Ap ekri...',
+      'protectedMessages':
+          'Mesaj ou yo pwoteje, pèsonn pa gen aksè ak enfòmasyon ou ni ak diskisyon ou yo.',
       'recordingVoice': 'Ap anrejistre yon vokal...',
       'writeMessage': 'Ekri yon mesaj...',
       'today': 'Jodi a',
@@ -1290,6 +1294,8 @@ class AppSettings {
       'hoursAgo': '{n} h ago',
       'online': 'online',
       'typing': 'Typing...',
+      'protectedMessages':
+          'Your messages are protected, no one has access to your information or your conversations.',
       'recordingVoice': 'Recording a voice message...',
       'writeMessage': 'Write a message...',
       'today': 'Today',
@@ -1836,6 +1842,8 @@ class AppSettings {
       'hoursAgo': 'hace {n} h',
       'online': 'en línea',
       'typing': 'Escribiendo...',
+      'protectedMessages':
+          'Tus mensajes están protegidos, nadie tiene acceso a tu información ni a tus conversaciones.',
       'recordingVoice': 'Grabando un mensaje de voz...',
       'writeMessage': 'Escribir un mensaje...',
       'today': 'Hoy',

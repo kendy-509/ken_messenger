@@ -1876,6 +1876,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             )
           : Column(
               children: [
+                _protectedBanner(t, p),
                 if (!widget.support && convId != null)
                   _gameInviteBanner(convId, t, p),
                 Expanded(
@@ -1984,6 +1985,55 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
               ],
             ),
+      ),
+    );
+  }
+
+  /// Mesaj pwofesyonèl Kendy: stab anlè diskisyon an, modèn,
+  /// pa deplase ak mesaj yo, pa gwo.
+  Widget _protectedBanner(String Function(String) t, _Palette p) {
+    return Container(
+      key: const ValueKey('protected-messages-banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      decoration: BoxDecoration(
+        color: p.bar,
+        border: Border(
+          bottom: BorderSide(
+            color: p.fg.withValues(alpha: 0.06),
+          ),
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: _blue.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.lock_rounded,
+              size: 14,
+              color: _blue,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              t('protectedMessages'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.sub,
+                fontSize: 12,
+                height: 1.3,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
