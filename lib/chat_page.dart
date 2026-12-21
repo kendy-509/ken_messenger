@@ -4807,7 +4807,7 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
 }
 
 
-/// Vue unique sou foto/videyo seleksyone a selman (Kendy):
+/// Vue unique sou foto/videyo seleksyone a selman (Kendy, 1.0.4 final):
 /// bouton « 1 » aksesib sou medya a + ti banye yon liy le aktive.
 class _ViewOnceOverlay extends StatefulWidget {
   const _ViewOnceOverlay({required this.armed, required this.onToggle});
