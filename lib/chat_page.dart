@@ -123,7 +123,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   // Pwen 9: wè-yon-sèl-fwa aktive pou pwochen medya a.
-  bool _viewOnceArmed = false;
   String? _otherPublicName;
   String? _otherPhotoUrl;
   bool _otherHideOnline = false;
@@ -653,7 +652,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         builder: (_) => _ChatPhotoPage(
           dark: widget.dark,
           files: picked,
-          onSend: (caption) async {
+          onSend: (caption, viewOnce) async {
             // Chak foto = yon mesaj, nan lòd seleksyon an; lejand
             // la sou premye foto a, repons lan tou.
             for (var i = 0; i < picked.length; i++) {
@@ -666,7 +665,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   caption: i == 0 ? caption : '',
                   replyToId: i == 0 ? replyTo?.id : null,
                   localMediaPath: file.path,
-                  viewOnce: _viewOnceArmed,
+                  viewOnce: viewOnce,
                 );
               } catch (e) {
                 _showError(e);
@@ -679,7 +678,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (sent == true && mounted) {
       setState(() {
         _replyTo = null;
-        _viewOnceArmed = false;
       });
       _scrollToBottom();
     }
@@ -706,7 +704,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         builder: (_) => _ChatVideoPage(
           dark: widget.dark,
           file: picked,
-          onSend: (caption, startMs) async {
+          onSend: (caption, startMs, viewOnce) async {
             try {
               await ChatService.instance.sendVideoFile(
                 convId,
@@ -715,7 +713,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 caption: caption,
                 startMs: startMs,
                 replyToId: replyTo?.id,
-                viewOnce: _viewOnceArmed,
+                viewOnce: viewOnce,
                   );
             } catch (e) {
               _showError(e);
@@ -727,7 +725,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (sent == true && mounted) {
       setState(() {
         _replyTo = null;
-        _viewOnceArmed = false;
       });
       _scrollToBottom();
     }
@@ -2201,7 +2198,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-                _viewOnceBanner(t),
                 if (_replyTo != null) _buildReplyBar(t, p),
                 if (_blockedByMe)
                   _BlockedBanner(
@@ -2222,9 +2218,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     hasText: _hasText,
                     onPlus: _showPlusSheet,
                     onSend: _sendText,
-                    viewOnceArmed: _viewOnceArmed,
-                    onToggleViewOnce: () =>
-                        setState(() => _viewOnceArmed = !_viewOnceArmed),
                     onRecordingChanged: (recording) =>
                         _presence?.setRecording(_myId, recording),
                     onVoiceSend: (bytes, durationMs) async {
@@ -2237,11 +2230,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           bytes: bytes,
                           durationMs: durationMs,
                           replyToId: replyTo?.id,
-                          viewOnce: _viewOnceArmed,
                         );
-                        if (mounted) {
-                          setState(() => _viewOnceArmed = false);
-                        }
                         _scrollToBottom();
                       } catch (e) {
                         _showError(e);
@@ -2357,77 +2346,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ),
         ],
       ),
-    );
-  }
-
-  /// Pwen 9: bel banye we-yon-sel-fwa a le li aktive.
-  Widget _viewOnceBanner(String Function(String) t) {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 320),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.35),
-            end: Offset.zero,
-          ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
-          child: child,
-        ),
-      ),
-      child: !_viewOnceArmed
-          ? const SizedBox.shrink(key: ValueKey('view-once-off'))
-          : Container(
-              key: const ValueKey('view-once-banner'),
-              margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-              padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
-                ),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: _blue.withValues(alpha: 0.32),
-                    blurRadius: 18,
-                    offset: const Offset(0, 7),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.22),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.6),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '1',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Text(
-                      t('viewOnceBanner'),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        height: 1.3,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
     );
   }
 
@@ -3874,8 +3792,6 @@ class _ComposerBar extends StatefulWidget {
     required this.onSend,
     required this.onRecordingChanged,
     required this.onVoiceSend,
-    this.viewOnceArmed = false,
-    this.onToggleViewOnce,
   });
 
   final bool dark;
@@ -3885,10 +3801,6 @@ class _ComposerBar extends StatefulWidget {
   final VoidCallback onSend;
   final void Function(bool recording) onRecordingChanged;
   final Future<void> Function(List<int> bytes, int durationMs) onVoiceSend;
-
-  /// Pwen 9: bouton « 1 » aksesib anndan chan mesaj la.
-  final bool viewOnceArmed;
-  final VoidCallback? onToggleViewOnce;
 
   @override
   State<_ComposerBar> createState() => _ComposerBarState();
@@ -4146,55 +4058,6 @@ class _ComposerBarState extends State<_ComposerBar> {
                                 14,
                                 6,
                                 14,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Semantics(
-                          button: true,
-                          label: t('viewOnce'),
-                          child: Tooltip(
-                            message: t('viewOnce'),
-                            child: GestureDetector(
-                              key: const ValueKey('view-once-toggle'),
-                              onTap: widget.onToggleViewOnce,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 280),
-                                curve: Curves.easeOutCubic,
-                                width: 34,
-                                height: 34,
-                                margin: const EdgeInsets.fromLTRB(2, 0, 9, 9),
-                                decoration: BoxDecoration(
-                                  gradient: widget.viewOnceArmed
-                                      ? const LinearGradient(
-                                          colors: [
-                                            Color(0xFF2F7CF6),
-                                            Color(0xFF8B7CF0),
-                                          ],
-                                        )
-                                      : null,
-                                  color: widget.viewOnceArmed
-                                      ? null
-                                      : Colors.transparent,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: widget.viewOnceArmed
-                                        ? Colors.transparent
-                                        : p.sub.withValues(alpha: 0.55),
-                                    width: 1.7,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: Text(
-                                  '1',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w900,
-                                    color: widget.viewOnceArmed
-                                        ? Colors.white
-                                        : p.sub,
-                                  ),
-                                ),
                               ),
                             ),
                           ),
@@ -4793,7 +4656,7 @@ class _ChatPhotoPage extends StatefulWidget {
 
   final bool dark;
   final List<XFile> files;
-  final Future<void> Function(String caption) onSend;
+  final Future<void> Function(String caption, bool viewOnce) onSend;
 
   @override
   State<_ChatPhotoPage> createState() => _ChatPhotoPageState();
@@ -4802,6 +4665,7 @@ class _ChatPhotoPage extends StatefulWidget {
 class _ChatPhotoPageState extends State<_ChatPhotoPage> {
   final _caption = TextEditingController();
   bool _sending = false;
+  bool _viewOnce = false;
   int _index = 0;
 
   @override
@@ -4816,7 +4680,7 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
     try {
       // onSend mete bul optimiste a nan ke a epi retounen: preview
       // a fèmen touswit, upload la kontinye an background.
-      await widget.onSend(_caption.text.trim());
+      await widget.onSend(_caption.text.trim(), _viewOnce);
       if (mounted) safePop(context, true);
     } catch (e) {
       if (mounted) {
@@ -4866,15 +4730,24 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
       body: Column(
         children: [
           Expanded(
-            child: PageView.builder(
-              itemCount: widget.files.length,
-              onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (context, i) => Center(
-                child: Image.file(
-                  File(widget.files[i].path),
-                  fit: BoxFit.contain,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PageView.builder(
+                  itemCount: widget.files.length,
+                  onPageChanged: (i) => setState(() => _index = i),
+                  itemBuilder: (context, i) => Center(
+                    child: Image.file(
+                      File(widget.files[i].path),
+                      fit: BoxFit.contain,
+                    ),
+                  ),
                 ),
-              ),
+                _ViewOnceOverlay(
+                  armed: _viewOnce,
+                  onToggle: () => setState(() => _viewOnce = !_viewOnce),
+                ),
+              ],
             ),
           ),
           Container(
@@ -4933,6 +4806,115 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
   }
 }
 
+
+/// Vue unique sou foto/videyo seleksyone a selman (Kendy):
+/// bouton « 1 » aksesib sou medya a + ti banye yon liy le aktive.
+class _ViewOnceOverlay extends StatelessWidget {
+  const _ViewOnceOverlay({required this.armed, required this.onToggle});
+
+  final bool armed;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    return Stack(
+      children: [
+        Positioned(
+          right: 14,
+          bottom: 14,
+          child: Semantics(
+            button: true,
+            label: t('viewOnce'),
+            child: Tooltip(
+              message: t('viewOnce'),
+              child: GestureDetector(
+                key: const ValueKey('view-once-toggle'),
+                onTap: onToggle,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: armed
+                        ? const LinearGradient(
+                            colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+                          )
+                        : null,
+                    color: armed ? null : Colors.black.withValues(alpha: 0.45),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: armed
+                          ? Colors.transparent
+                          : Colors.white.withValues(alpha: 0.85),
+                      width: 1.8,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Text(
+                    '1',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 14,
+          right: 70,
+          bottom: 18,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 320),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.35),
+                  end: Offset.zero,
+                ).animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                  ),
+                ),
+                child: child,
+              ),
+            ),
+            child: !armed
+                ? const SizedBox.shrink(key: ValueKey('view-once-off'))
+                : Container(
+                    key: const ValueKey('view-once-banner'),
+                    padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      t('viewOnceBanner'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Aperçu videyo ak trim: chwazi pati 15 segond pou voye a.
 class _ChatVideoPage extends StatefulWidget {
   const _ChatVideoPage({
@@ -4943,7 +4925,8 @@ class _ChatVideoPage extends StatefulWidget {
 
   final bool dark;
   final XFile file;
-  final Future<void> Function(String caption, int startMs) onSend;
+  final Future<void> Function(String caption, int startMs, bool viewOnce)
+      onSend;
 
   @override
   State<_ChatVideoPage> createState() => _ChatVideoPageState();
@@ -4955,6 +4938,7 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
   int _startMs = 0;
   int _durationMs = 0;
   bool _sending = false;
+  bool _viewOnce = false;
 
   @override
   void initState() {
@@ -5008,7 +4992,7 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
     if (_sending) return;
     setState(() => _sending = true);
     try {
-      await widget.onSend(_caption.text.trim(), _startMs);
+      await widget.onSend(_caption.text.trim(), _startMs, _viewOnce);
       if (mounted) safePop(context, true);
     } catch (e) {
       if (mounted) {
@@ -5054,13 +5038,22 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
       body: Column(
         children: [
           Expanded(
-            child: Center(
-              child: ready
-                  ? AspectRatio(
-                      aspectRatio: controller.value.aspectRatio,
-                      child: VideoPlayer(controller),
-                    )
-                  : const CircularProgressIndicator(color: _blue),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(
+                  child: ready
+                      ? AspectRatio(
+                          aspectRatio: controller.value.aspectRatio,
+                          child: VideoPlayer(controller),
+                        )
+                      : const CircularProgressIndicator(color: _blue),
+                ),
+                _ViewOnceOverlay(
+                  armed: _viewOnce,
+                  onToggle: () => setState(() => _viewOnce = !_viewOnce),
+                ),
+              ],
             ),
           ),
           if (_durationMs > 15000)
