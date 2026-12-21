@@ -9,11 +9,38 @@ class VoicePlaybackState {
     this.messageId,
     this.playing = false,
     this.progress = 0,
+    this.conversationId,
+    this.label = '',
+    this.photoUrl,
+    this.durationMs = 0,
+    this.url,
+    this.localPath,
   });
 
   final String? messageId;
   final bool playing;
   final double progress;
+
+  /// Pwen 1: bul voice anlè a konnen ki diskisyon, ki moun, foto a.
+  final String? conversationId;
+  final String label;
+  final String? photoUrl;
+  final int durationMs;
+  final String? url;
+  final String? localPath;
+
+  VoicePlaybackState copyWith({bool? playing, double? progress}) =>
+      VoicePlaybackState(
+        messageId: messageId,
+        playing: playing ?? this.playing,
+        progress: progress ?? this.progress,
+        conversationId: conversationId,
+        label: label,
+        photoUrl: photoUrl,
+        durationMs: durationMs,
+        url: url,
+        localPath: localPath,
+      );
 }
 
 /// Pwen 3 Kendy: yon sèl player vokal global. Li viv deyò lis
@@ -28,6 +55,11 @@ class VoicePlayerService {
   final ValueNotifier<VoicePlaybackState> state =
       ValueNotifier<VoicePlaybackState>(const VoicePlaybackState());
 
+  /// Diskisyon ki louvri kounya a: bul anlè a kache ladan l
+  /// (bul mesaj la deja la), li paret depi moun lan soti.
+  final ValueNotifier<String?> openConversationId =
+      ValueNotifier<String?>(null);
+
   AudioPlayer? _player;
   String? _startedId;
   int _durationMs = 0;
@@ -41,9 +73,7 @@ class VoicePlayerService {
     player.onPositionChanged.listen((position) {
       final current = state.value;
       if (current.messageId == null || _durationMs <= 0) return;
-      state.value = VoicePlaybackState(
-        messageId: current.messageId,
-        playing: current.playing,
+      state.value = current.copyWith(
         progress:
             (position.inMilliseconds / _durationMs).clamp(0.0, 1.0).toDouble(),
       );
@@ -62,6 +92,9 @@ class VoicePlayerService {
     required String? url,
     required String? localPath,
     required int durationMs,
+    String? conversationId,
+    String label = '',
+    String? photoUrl,
   }) async {
     if (url == null && localPath == null) return false;
     final current = state.value;
@@ -69,11 +102,7 @@ class VoicePlayerService {
     try {
       if (isThis && current.playing) {
         await _ensurePlayer.pause();
-        state.value = VoicePlaybackState(
-          messageId: messageId,
-          playing: false,
-          progress: current.progress,
-        );
+        state.value = current.copyWith(playing: false);
         return true;
       }
       _durationMs = durationMs;
@@ -96,6 +125,12 @@ class VoicePlayerService {
         messageId: messageId,
         playing: true,
         progress: isThis ? current.progress : (pendingSeek ?? 0),
+        conversationId: conversationId ?? current.conversationId,
+        label: label.isNotEmpty ? label : current.label,
+        photoUrl: photoUrl ?? current.photoUrl,
+        durationMs: durationMs,
+        url: url,
+        localPath: localPath,
       );
       return true;
     } catch (_) {
@@ -104,6 +139,12 @@ class VoicePlayerService {
         messageId: messageId,
         playing: false,
         progress: isThis ? current.progress : 0,
+        conversationId: conversationId ?? current.conversationId,
+        label: label.isNotEmpty ? label : current.label,
+        photoUrl: photoUrl ?? current.photoUrl,
+        durationMs: durationMs,
+        url: url,
+        localPath: localPath,
       );
       return false;
     }
@@ -120,11 +161,14 @@ class VoicePlayerService {
     final f = fraction.clamp(0.0, 1.0).toDouble();
     final current = state.value;
     final isThis = current.messageId == messageId;
-    state.value = VoicePlaybackState(
-      messageId: messageId,
-      playing: isThis && current.playing,
-      progress: f,
-    );
+    state.value = isThis
+        ? current.copyWith(progress: f)
+        : VoicePlaybackState(
+            messageId: messageId,
+            playing: false,
+            progress: f,
+            durationMs: durationMs,
+          );
     if (_startedId == messageId) {
       unawaited(
         _ensurePlayer
@@ -134,5 +178,30 @@ class VoicePlayerService {
     } else {
       _pendingSeek = f;
     }
+  }
+
+  /// Pwen 1: X anba bul la femen voice la net.
+  Future<void> stop() async {
+    _startedId = null;
+    _pendingSeek = null;
+    try {
+      await _player?.stop();
+    } catch (_) {}
+    state.value = const VoicePlaybackState();
+  }
+
+  /// Re-jwe / poz depi bul anlè a.
+  Future<bool> toggleCurrent() async {
+    final current = state.value;
+    if (current.messageId == null) return false;
+    return toggle(
+      messageId: current.messageId!,
+      url: current.url,
+      localPath: current.localPath,
+      durationMs: current.durationMs,
+      conversationId: current.conversationId,
+      label: current.label,
+      photoUrl: current.photoUrl,
+    );
   }
 }

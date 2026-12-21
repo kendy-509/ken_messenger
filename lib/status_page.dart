@@ -419,6 +419,17 @@ void showStatusCreateSheet(BuildContext context, bool dark) {
                               subtitle: t('hideStatusSub'),
                               onTap: () => open(StatusPrivacyPage(dark: dark)),
                             ),
+                            // Pwen 8 presizyon Kendy: vi prive apre
+                            // Masquer mon statut; bouton Annuler a
+                            // rete kote li ye a anba a.
+                            _CreateOption(
+                              dark: dark,
+                              icon: Icons.privacy_tip_outlined,
+                              title: t('privacySettings'),
+                              subtitle: t('realtimePrivacySub'),
+                              onTap: () =>
+                                  open(RealtimePrivacyPage(dark: dark)),
+                            ),
                           ],
                         ),
                       ),
@@ -3225,6 +3236,159 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+/// Pwen 8 presizyon Kendy: vi prive aktivite an tan reyèl la,
+/// depi menu statut la (apre Masquer mon statut). Koche/dekoche:
+/// prezans anliy, mesaj « Écrit… », anrejistreman vokal.
+/// Dekoche = pèsonn pa wè aktivite a an tan reyèl.
+class RealtimePrivacyPage extends StatefulWidget {
+  const RealtimePrivacyPage({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  State<RealtimePrivacyPage> createState() => _RealtimePrivacyPageState();
+}
+
+class _RealtimePrivacyPageState extends State<RealtimePrivacyPage> {
+  bool _busy = false;
+
+  Map<String, dynamic> get _settings => AuthService.instance.settings;
+  bool get _showOnline => _settings['privacy_hide_online'] != true;
+  bool get _showTyping => _settings['privacy_show_typing'] != false;
+  bool get _showRecording => _settings['privacy_show_recording'] != false;
+
+  Future<void> _save(Map<String, dynamic> values) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await AuthService.instance.savePrivacy(values);
+    } catch (_) {
+      if (mounted) {
+        _toast(context, AppSettings.instance.t('error'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final t = AppSettings.instance.t;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    final card = dark ? const Color(0xFF17171B) : Colors.white;
+
+    Widget check({
+      required IconData icon,
+      required String title,
+      required bool value,
+      required ValueChanged<bool> onChanged,
+      required String keyName,
+    }) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: card,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: CheckboxListTile(
+          key: ValueKey(keyName),
+          value: value,
+          onChanged: _busy
+              ? null
+              : (v) {
+                  if (v != null) onChanged(v);
+                },
+          activeColor: _blue,
+          checkboxShape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(7),
+          ),
+          controlAffinity: ListTileControlAffinity.trailing,
+          secondary: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: _violet.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: _violet, size: 21),
+          ),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+          subtitle: Text(
+            t('activityHiddenSub'),
+            style: TextStyle(fontSize: 13, color: sub, height: 1.3),
+          ),
+          contentPadding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0B0B0D) : const Color(0xFFF7F7F9),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: fg,
+        title: Text(
+          t('privacySettings'),
+          style: TextStyle(fontWeight: FontWeight.w800, color: fg),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 40),
+        children: [
+          Text(
+            t('realtimePrivacy'),
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            t('realtimePrivacySub'),
+            style: TextStyle(fontSize: 14, color: sub, height: 1.35),
+          ),
+          const SizedBox(height: 20),
+          check(
+            icon: Icons.circle_rounded,
+            title: t('showOnline'),
+            value: _showOnline,
+            keyName: 'privacy-show-online',
+            onChanged: (v) => _save({'privacy_hide_online': !v}),
+          ),
+          check(
+            icon: Icons.edit_outlined,
+            title: t('showTyping'),
+            value: _showTyping,
+            keyName: 'privacy-show-typing',
+            onChanged: (v) => _save({'privacy_show_typing': v}),
+          ),
+          check(
+            icon: Icons.mic_none_rounded,
+            title: t('showRecording'),
+            value: _showRecording,
+            keyName: 'privacy-show-recording',
+            onChanged: (v) => _save({'privacy_show_recording': v}),
+          ),
+        ],
       ),
     );
   }

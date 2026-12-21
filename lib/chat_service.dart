@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'app_settings.dart';
 import 'dart:io';
 import 'dart:math';
@@ -59,13 +60,16 @@ class ChatMessage {
     this.localMediaPath,
     this.mediaExtension,
     this.editedAt,
+    this.viewOnce = false,
+    this.viewOnceOpenedAt,
+    this.forwarded = false,
   });
 
   final String id;
   final String conversationId;
   final String senderId;
 
-  /// 'text' | 'photo' | 'video' | 'voice'
+  /// 'text' | 'photo' | 'video' | 'voice' | 'contact' | 'document' | 'missed_call'
   final String kind;
   final String body;
   final String? mediaUrl;
@@ -108,6 +112,16 @@ class ChatMessage {
   /// Pwen 8 Kendy: lè mesaj la modifye (null = pa janm modifye).
   final DateTime? editedAt;
 
+  /// Pwen 9: we-yon-sel-fwa (voice/foto/videyo). Apre lot moun lan
+  /// louvri l, kontni an disparèt pou tout tan.
+  final bool viewOnce;
+  final DateTime? viewOnceOpenedAt;
+
+  /// Pwen 5: mesaj transfere bay yon lot moun.
+  final bool forwarded;
+
+  bool get isViewOnceOpened => viewOnce && viewOnceOpenedAt != null;
+
   /// Reyaksyon yo: (userId, emoji).
   final List<({String userId, String emoji})> reactions;
 
@@ -139,6 +153,9 @@ class ChatMessage {
       localMediaPath: localMediaPath,
       mediaExtension: mediaExtension,
       editedAt: editedAt,
+      viewOnce: viewOnce,
+      viewOnceOpenedAt: viewOnceOpenedAt,
+      forwarded: forwarded,
     );
   }
 
@@ -187,6 +204,9 @@ class ChatMessage {
       localMediaPath: localMediaPath,
       mediaExtension: mediaExtension,
       editedAt: editedAt,
+      viewOnce: viewOnce,
+      viewOnceOpenedAt: viewOnceOpenedAt,
+      forwarded: forwarded,
     );
   }
 
@@ -221,6 +241,10 @@ class ChatMessage {
       localMediaPath: row['_local_path']?.toString(),
       mediaExtension: row['_media_ext']?.toString(),
       editedAt: deletedEveryone ? null : parse(row['edited_at']),
+      viewOnce: !deletedEveryone && row['view_once'] == true,
+      viewOnceOpenedAt:
+          deletedEveryone ? null : parse(row['view_once_opened_at']),
+      forwarded: !deletedEveryone && row['forwarded'] == true,
       reactions: deletedEveryone
           ? const []
           : [
@@ -255,6 +279,10 @@ class ChatMessage {
         if (failed) '_failed': true,
         if (editedAt != null && !deletedForEveryone)
           'edited_at': editedAt!.toUtc().toIso8601String(),
+        if (viewOnce && !deletedForEveryone) 'view_once': true,
+        if (viewOnceOpenedAt != null && !deletedForEveryone)
+          'view_once_opened_at': viewOnceOpenedAt!.toUtc().toIso8601String(),
+        if (forwarded && !deletedForEveryone) 'forwarded': true,
         if (localMediaPath != null) '_local_path': localMediaPath,
         if (mediaExtension != null) '_media_ext': mediaExtension,
         '_reactions': deletedForEveryone
@@ -300,6 +328,57 @@ bool isUuid(String? value) {
   return RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
   ).hasMatch(value.trim());
+}
+
+/// Pwen 7: limit dokiman an, 10 Mo.
+const int maxDocumentBytes = 10 * 1024 * 1024;
+bool documentWithinLimit(int bytes) => bytes > 0 && bytes <= maxDocumentBytes;
+
+String documentContentType(String extension) => switch (extension.toLowerCase()) {
+      'pdf' => 'application/pdf',
+      'doc' => 'application/msword',
+      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls' => 'application/vnd.ms-excel',
+      'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt' => 'application/vnd.ms-powerpoint',
+      'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'txt' => 'text/plain',
+      'zip' => 'application/zip',
+      _ => 'application/octet-stream',
+    };
+
+/// Pwen 3: kat kontak la kode nan body a (JSON), foto a nan media_url.
+String encodeContactCard({required String name, required String phone, String? profileId}) =>
+    jsonEncode({'name': name, 'phone': phone, if (profileId != null) 'profile_id': profileId});
+
+({String name, String phone, String? profileId})? decodeContactCard(String body) {
+  try {
+    final m = jsonDecode(body);
+    if (m is! Map) return null;
+    final name = m['name']?.toString() ?? '';
+    final phone = m['phone']?.toString() ?? '';
+    if (phone.isEmpty) return null;
+    return (name: name.isEmpty ? phone : name, phone: phone, profileId: m['profile_id']?.toString());
+  } catch (_) { return null; }
+}
+
+/// Pwen 4: apel manke kode nan body a: 'audio' oswa 'video'.
+String encodeMissedCall(bool video) => video ? 'video' : 'audio';
+bool missedCallIsVideo(String body) => body.trim() == 'video';
+
+/// Pwen 6: rechech anndan mesaj yo (teks + lejand + non kontak),
+/// san sansib a majiskil; mesaj siprime yo pa paret.
+List<ChatMessage> searchChatMessages(List<ChatMessage> messages, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return const [];
+  return [
+    for (final m in messages)
+      if (!m.deletedForEveryone &&
+          (m.body.toLowerCase().contains(q) ||
+              (m.kind == 'contact' &&
+                  (decodeContactCard(m.body)?.name.toLowerCase().contains(q) ?? false))))
+        m,
+  ];
 }
 
 /// Yon diskisyon nan lis Akèy la: lòt moun lan, dènye mesaj la,
@@ -1058,6 +1137,8 @@ class ChatService {
           'status_media_url': message.statusMediaUrl,
         if (message.statusOwnerId != null)
           'status_owner_id': message.statusOwnerId,
+        if (message.viewOnce) 'view_once': true,
+        if (message.forwarded) 'forwarded': true,
       };
 
   /// Voye yon mesaj an atant sou sèvè a. Retounen liy sèvè a, oswa
@@ -1065,12 +1146,13 @@ class ChatService {
   Future<Map<String, dynamic>?> _trySendPending(ChatMessage message) async {
     try {
       String? mediaUrl = message.mediaUrl;
-      if (message.kind != 'text' && mediaUrl == null) {
+      if ((message.kind == 'photo' || message.kind == 'video' || message.kind == 'voice' || message.kind == 'document') && mediaUrl == null) {
         // Medya an atant: monte fichye a anvan, chemen ak UUID
         // mesaj la (upsert: re-esè a pa kreye 2yèm fichye).
         final contentType = switch (message.kind) {
           'photo' => 'image/jpeg',
           'video' => 'video/mp4',
+          'document' => documentContentType(message.mediaExtension ?? ''),
           _ => 'audio/mp4',
         };
         final localPath = message.localMediaPath;
@@ -1493,7 +1575,9 @@ class ChatService {
       _presenceChannelDead = false;
       {
         try {
+          if (AuthService.instance.settings['privacy_hide_online'] != true) {
           await channel.track({'user_id': uid});
+        }
         } catch (_) {}
         if (firstSubscribe) {
           firstSubscribe = false;
@@ -1555,7 +1639,9 @@ class ChatService {
       startGlobal();
     } else {
       try {
-        await ch.track({'user_id': uid});
+        if (AuthService.instance.settings['privacy_hide_online'] != true) {
+          await ch.track({'user_id': uid});
+        }
       } catch (_) {}
     }
     _notifySummaryWatchers();
@@ -2718,6 +2804,7 @@ class ChatService {
     String? statusMediaUrl,
     String? statusOwnerId,
     String? messageId,
+    bool forwarded = false,
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
@@ -2747,6 +2834,7 @@ class ChatService {
       readAt: null,
       createdAt: DateTime.now(),
       pending: true,
+      forwarded: forwarded,
     );
     _queuePending(message);
     unawaited(flushPending());
@@ -2783,6 +2871,9 @@ class ChatService {
     required int durationMs,
     String? replyToId,
     String? localMediaPath,
+    bool viewOnce = false,
+    bool forwarded = false,
+    String? mediaUrl,
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
@@ -2791,15 +2882,16 @@ class ChatService {
     final id = _newMessageId();
     // Kopi prive a se sous la (fichye picker a ka disparèt); si
     // kopi a echwe, chemen picker a rete kòm rezèv afichaj.
-    final localPath =
-        await _savePendingMediaFile(id, extension, bytes) ?? localMediaPath;
+    final localPath = bytes.isEmpty
+        ? localMediaPath
+        : await _savePendingMediaFile(id, extension, bytes) ?? localMediaPath;
     final message = ChatMessage(
       id: id,
       conversationId: conversationId,
       senderId: uid,
       kind: kind,
       body: body.trim(),
-      mediaUrl: null,
+      mediaUrl: mediaUrl,
       mediaStartMs: mediaStartMs,
       durationMs: durationMs,
       replyToId: replyToId,
@@ -2809,6 +2901,8 @@ class ChatService {
       pending: true,
       localMediaPath: localPath,
       mediaExtension: extension,
+      viewOnce: viewOnce,
+      forwarded: forwarded,
     );
     _queuePending(message);
     unawaited(flushPending());
@@ -2843,6 +2937,7 @@ class ChatService {
     required String caption,
     String? replyToId,
     String? localMediaPath,
+    bool viewOnce = false,
   }) async {
     if (bytes.length > maxPhotoBytes) {
       throw const FormatException('photoTooLarge');
@@ -2857,6 +2952,7 @@ class ChatService {
       durationMs: 0,
       replyToId: replyToId,
       localMediaPath: localMediaPath,
+      viewOnce: viewOnce,
     );
   }
 
@@ -2868,6 +2964,7 @@ class ChatService {
     required int startMs,
     String? replyToId,
     String? localMediaPath,
+    bool viewOnce = false,
   }) async {
     if (bytes.length > maxVideoBytes) {
       throw const FormatException('videoTooLarge');
@@ -2882,6 +2979,7 @@ class ChatService {
       durationMs: 15000,
       replyToId: replyToId,
       localMediaPath: localMediaPath,
+      viewOnce: viewOnce,
     );
   }
 
@@ -2895,6 +2993,7 @@ class ChatService {
     required String caption,
     required int startMs,
     String? replyToId,
+    bool viewOnce = false,
   }) async {
     final source = File(filePath);
     final length = await source.length();
@@ -2933,6 +3032,7 @@ class ChatService {
       pending: true,
       localMediaPath: localPath,
       mediaExtension: extension,
+      viewOnce: viewOnce,
     );
     _queuePending(message);
     unawaited(flushPending());
@@ -2963,6 +3063,7 @@ class ChatService {
     required List<int> bytes,
     required int durationMs,
     String? replyToId,
+    bool viewOnce = false,
   }) =>
       _sendMedia(
         conversationId,
@@ -2973,7 +3074,166 @@ class ChatService {
         mediaStartMs: 0,
         durationMs: durationMs,
         replyToId: replyToId,
+        viewOnce: viewOnce,
       );
+
+  /// Pwen 3: voye yon kat kontak (non + nimewo + foto pwofil).
+  Future<void> sendContact(
+    String conversationId, {
+    required String name,
+    required String phone,
+    String? photoUrl,
+    String? profileId,
+  }) async {
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final message = ChatMessage(
+      id: _newMessageId(),
+      conversationId: conversationId,
+      senderId: uid,
+      kind: 'contact',
+      body: encodeContactCard(name: name, phone: phone, profileId: profileId),
+      mediaUrl: photoUrl,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: null,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+    );
+    _queuePending(message);
+    unawaited(flushPending());
+  }
+
+  /// Pwen 7: voye yon dokiman, limit 10 Mo (body = non fichye a).
+  Future<void> sendDocument(
+    String conversationId, {
+    required List<int> bytes,
+    required String fileName,
+    required String extension,
+    String? localMediaPath,
+  }) async {
+    if (!documentWithinLimit(bytes.length)) {
+      throw const FormatException('documentTooLarge');
+    }
+    await _sendMedia(
+      conversationId,
+      kind: 'document',
+      bytes: bytes,
+      extension: extension.toLowerCase(),
+      body: fileName,
+      mediaStartMs: 0,
+      durationMs: bytes.length,
+      localMediaPath: localMediaPath,
+    );
+  }
+
+  /// Pwen 5: transfere yon mesaj bay yon lot diskisyon. Medya a
+  /// rete menm URL sèvè a (pa gen re-upload, pa gen doublon fichye).
+  /// We-yon-sel-fwa pa transfere: kontni an dwe disparèt.
+  Future<void> forwardMessage(ChatMessage message, String conversationId) async {
+    if (message.deletedForEveryone || message.viewOnce || message.pending) {
+      throw StateError(AppSettings.instance.t('error'));
+    }
+    switch (message.kind) {
+      case 'text':
+        await sendText(conversationId, message.body, forwarded: true);
+      case 'contact':
+        final card = decodeContactCard(message.body);
+        if (card == null) throw StateError(AppSettings.instance.t('error'));
+        await sendContact(conversationId,
+            name: card.name, phone: card.phone,
+            photoUrl: message.mediaUrl, profileId: card.profileId);
+      case 'photo':
+      case 'video':
+      case 'voice':
+      case 'document':
+        await _sendMedia(
+          conversationId,
+          kind: message.kind,
+          bytes: const [],
+          extension: message.mediaExtension ??
+              (message.kind == 'photo'
+                  ? 'jpg'
+                  : message.kind == 'video'
+                      ? 'mp4'
+                      : message.kind == 'voice'
+                          ? 'm4a'
+                          : 'bin'),
+          body: message.body,
+          mediaStartMs: message.mediaStartMs,
+          durationMs: message.durationMs,
+          forwarded: true,
+          mediaUrl: message.mediaUrl,
+        );
+      default:
+        throw StateError(AppSettings.instance.t('error'));
+    }
+  }
+
+  /// Efase fichye we-yon-sel-fwa a apre lekti a (pa gen orfelen).
+  Future<void> deleteViewOnceMedia(String url) async {
+    if (!url.contains('/chat-media/')) return;
+    try {
+      final path = url.split('/chat-media/').last.split('?').first;
+      await _client.storage.from('chat-media').remove([path]);
+    } catch (e) {
+      logError('viewOnceDeleteMedia', e);
+    }
+  }
+
+  /// Pwen 4: mesaj apel manke nan diskisyon an. Id a se id apel
+  /// la menm: yon sel mesaj, zewo doublon menm si de chemen rele l.
+  Future<void> sendMissedCall({
+    required String otherId,
+    required bool video,
+    String? callId,
+  }) async {
+    final uid = myId;
+    if (uid == null) return;
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final id = isUuid(callId) ? callId! : _newMessageId();
+    if (_pendingMessages.any((m) => m.id == id)) return;
+    final conversationId = await conversationWith(otherId);
+    final cached = _cachedMessagesByConv[conversationId] ?? const [];
+    if (cached.any((m) => m.id == id)) return;
+    final message = ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: uid,
+      kind: 'missed_call',
+      body: encodeMissedCall(video),
+      mediaUrl: null,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: null,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+    );
+    _queuePending(message);
+    unawaited(flushPending());
+  }
+
+  /// Pwen 9: louvri yon we-yon-sel-fwa. RPC sèvè a make l louvri
+  /// epi retounen URL la yon sèl fwa; apre sa kontni an disparèt
+  /// (sèvè a efase medya a). Retounen URL la oswa null si deja louvri.
+  Future<String?> openViewOnce(ChatMessage message) async {
+    if (!message.viewOnce || message.isViewOnceOpened) return null;
+    final result = await _client.rpc(
+      'open_view_once',
+      params: {'p_message_id': message.id},
+    ).timeout(const Duration(seconds: 15));
+    final url = result?.toString();
+    _chatResyncCallbacks[message.conversationId]?.call();
+    if (url == null || url.isEmpty || url == 'null') return null;
+    return url;
+  }
 
   // --------------------------------------------------------------------------
   // Tik, reyaksyon, efase
@@ -3005,6 +3265,10 @@ class ChatService {
   /// Badj non-li a disparèt lokalman touswit, san refresh lis la;
   /// sou echèk sèvè, refresh la remete verite a.
   Future<void> markRead(String conversationId, {String? upToMessageId}) async {
+    // Pwen 8: konfimasyon lekti koupe = okenn tik ble voye.
+    if (AuthService.instance.settings['privacy_read_receipts'] == false) {
+      return;
+    }
     if (upToMessageId != null &&
         _markReadDoneFor[conversationId] == upToMessageId) {
       return;
@@ -3880,10 +4144,13 @@ class ChatPresence {
     final channel = _channel;
     if (channel == null) return;
     try {
+      // Pwen 8 presizyon: dekoche = aktivite a pa voye an tan reyèl.
+      final settings = AuthService.instance.settings;
       await channel.track({
         'user_id': myId,
-        'typing': _typing,
-        'recording': _recording,
+        'typing': _typing && settings['privacy_show_typing'] != false,
+        'recording':
+            _recording && settings['privacy_show_recording'] != false,
         'ts': DateTime.now().millisecondsSinceEpoch,
       });
     } catch (_) {

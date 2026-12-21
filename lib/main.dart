@@ -19,6 +19,7 @@ import 'push_service.dart';
 import 'security_service.dart';
 import 'status_service.dart';
 import 'update_service.dart';
+import 'voice_bubble_overlay.dart';
 import 'welcome_page.dart';
 
 /// Locale sistèm lan pou MaterialApp la. Flutter pa sipòte kreyòl
@@ -175,6 +176,8 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
           ),
           // Pwen 2: ti bul apèl la anlè tout paj yo.
           const CallBubbleOverlay(),
+          // Pwen 1: ti bul voice anlè a, X anba.
+          const VoiceBubbleOverlay(),
         ],
       ),
       debugShowCheckedModeBanner: false,

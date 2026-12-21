@@ -2095,6 +2095,9 @@ String _supportPreview(ConversationSummary summary) {
     'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
     'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
     'voice' => '$prefix🎤 ${t('voiceMessage')}',
+    'contact' => '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
+    'document' => '$prefix📄 ${m.body}',
+    'missed_call' => '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix${m.body}',
   };
 }

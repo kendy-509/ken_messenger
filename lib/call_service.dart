@@ -10,6 +10,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_page.dart';
 import 'call_tone_player.dart';
+import 'chat_service.dart';
 import 'nav.dart';
 import 'push_service.dart';
 
@@ -564,6 +565,17 @@ class CallService {
             currentPhase == CallPhase.calling ||
             currentPhase == CallPhase.ringingOutgoing);
 
+    if (wasOutgoingUnanswered && user != null) {
+      // Pwen 4: mesaj apel manke nan diskisyon an (yon sel, id apel la).
+      final peer = state.value.peer;
+      if (peer != null) {
+        unawaited(ChatService.instance.sendMissedCall(
+          otherId: peer.id,
+          video: state.value.callType == CallType.video,
+          callId: callId,
+        ).catchError((_) {}));
+      }
+    }
     if (callId != null && user != null) {
       final status = wasOutgoingUnanswered ? 'missed' : 'ended';
       unawaited(_broadcastSignal('call-end', {
@@ -1286,6 +1298,14 @@ class CallService {
           'status': 'missed',
         }));
         unawaited(_updateCallStatus(callId, 'missed', endedBy: myId));
+        final peer = state.value.peer;
+        if (peer != null) {
+          unawaited(ChatService.instance.sendMissedCall(
+            otherId: peer.id,
+            video: state.value.callType == CallType.video,
+            callId: callId,
+          ).catchError((_) {}));
+        }
         unawaited(
           _finishLocally(
             seq,

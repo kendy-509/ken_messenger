@@ -237,6 +237,13 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                       _Row(
                         dark: dark,
+                        icon: Icons.privacy_tip_outlined,
+                        label: t('privacySettings'),
+                        onTap: () =>
+                            _push(context, PrivacySettingsPage(dark: dark)),
+                      ),
+                      _Row(
+                        dark: dark,
                         icon: Icons.delete_forever_rounded,
                         label: t('deleteAccount'),
                         danger: true,
@@ -1814,4 +1821,210 @@ class _FlagPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FlagPainter oldDelegate) => oldDelegate.code != code;
+}
+
+
+/// Pwen 8 Kendy: vi prive nan Paramètres > Confidentialité.
+/// Kache en ligne / dènye koneksyon, tik ble, foto pwofil.
+/// Tout sove sou sèvè a, chanjman an parèt touswit.
+class PrivacySettingsPage extends StatefulWidget {
+  const PrivacySettingsPage({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  State<PrivacySettingsPage> createState() => _PrivacySettingsPageState();
+}
+
+class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
+  bool _busy = false;
+
+  Map<String, dynamic> get _settings => AuthService.instance.settings;
+  bool get _hideOnline => _settings['privacy_hide_online'] == true;
+  bool get _hideLastSeen => _settings['privacy_hide_last_seen'] == true;
+  bool get _readReceipts => _settings['privacy_read_receipts'] != false;
+  String get _photo => _settings['privacy_photo']?.toString() ?? 'everyone';
+
+  Future<void> _save(Map<String, dynamic> values) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await AuthService.instance.savePrivacy(values);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final t = AppSettings.instance.t;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    final card = dark ? const Color(0xFF17171B) : Colors.white;
+    const blue = Color(0xFF2F7CF6);
+
+    Widget toggle({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required bool value,
+      required ValueChanged<bool> onChanged,
+    }) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+        decoration: BoxDecoration(
+          color: card,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: blue.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: blue, size: 21),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style: TextStyle(fontSize: 13, color: sub, height: 1.3)),
+                ],
+              ),
+            ),
+            Switch(
+              value: value,
+              activeThumbColor: Colors.white,
+              activeTrackColor: blue,
+              onChanged: _busy ? null : onChanged,
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget photoOption(String value, String label, IconData icon) {
+      final selected = _photo == value;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          child: GestureDetector(
+            onTap: _busy ? null : () => _save({'privacy_photo': value}),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              decoration: BoxDecoration(
+                gradient: selected
+                    ? const LinearGradient(
+                        colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+                      )
+                    : null,
+                color: selected ? null : card,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                children: [
+                  Icon(icon,
+                      size: 21, color: selected ? Colors.white : sub),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : fg,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: dark ? const Color(0xFF0B0B0D) : const Color(0xFFF7F7F9),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: fg,
+        title: Text(
+          t('privacySettings'),
+          style: TextStyle(fontWeight: FontWeight.w800, color: fg),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 40),
+        children: [
+          toggle(
+            icon: Icons.visibility_off_outlined,
+            title: t('hideOnline'),
+            subtitle: t('hideOnlineSub'),
+            value: _hideOnline,
+            onChanged: (v) => _save({'privacy_hide_online': v}),
+          ),
+          toggle(
+            icon: Icons.schedule_outlined,
+            title: t('hideLastSeen'),
+            subtitle: t('hideLastSeenSub'),
+            value: _hideLastSeen,
+            onChanged: (v) => _save({'privacy_hide_last_seen': v}),
+          ),
+          toggle(
+            icon: Icons.done_all_rounded,
+            title: t('readReceipts'),
+            subtitle: t('readReceiptsSub'),
+            value: _readReceipts,
+            onChanged: (v) => _save({'privacy_read_receipts': v}),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            t('photoVisibility'),
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              photoOption('everyone', t('photoEveryone'), Icons.public_rounded),
+              const SizedBox(width: 10),
+              photoOption(
+                  'contacts', t('photoContacts'), Icons.contacts_outlined),
+              const SizedBox(width: 10),
+              photoOption('nobody', t('photoNobody'), Icons.lock_outline_rounded),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -720,6 +720,23 @@ class AuthService {
     return run;
   }
 
+  /// Pwen 8: vi prive a sove sou sèvè a (metadata kont lan +
+  /// kolòn profiles yo pa RPC a, pou lòt moun yo wè règ la).
+  Future<void> savePrivacy(Map<String, dynamic> values) async {
+    await saveSettings(values);
+    try {
+      await _client.rpc('set_privacy_settings', params: {
+        'p_hide_online': settings['privacy_hide_online'] == true,
+        'p_hide_last_seen': settings['privacy_hide_last_seen'] == true,
+        'p_read_receipts': settings['privacy_read_receipts'] != false,
+        'p_photo_visibility':
+            settings['privacy_photo']?.toString() ?? 'everyone',
+      }).timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // SQL poko kouri: metadata a rete sous la pou kliyan an.
+    }
+  }
+
   /// Chèche yon kont Ken Messenger pa nimewo, sou sèvè a.
   /// Kach kout (5 minit) pa nimewo: ouvèti chat/dialer repete yo
   /// pa re-requête menm pwofil la; foto/non an rafrechi apre delè a.

@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
@@ -27,6 +29,7 @@ import 'contact_display.dart';
 import 'status_page.dart' show StatusViewerPage;
 import 'status_service.dart';
 import 'voice_player_service.dart';
+import 'phone_contacts_service.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -114,8 +117,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   late final Stream<Set<String>> _onlineStream =
       ChatService.instance.onlineStream;
   bool _pickingMedia = false;
+  // Pwen 6: rechèch anndan mesaj yo.
+  bool _searching = false;
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
+  // Pwen 9: wè-yon-sèl-fwa aktive pou pwochen medya a.
+  bool _viewOnceArmed = false;
   String? _otherPublicName;
   String? _otherPhotoUrl;
+  bool _otherHideOnline = false;
   Stream<({bool typing, bool recording})>? _presenceStream;
   bool _loadingOlder = false;
   bool _lockVerified = false;
@@ -409,7 +419,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _bannerDismissed = widget.support ? true : settings.bannerDismissed;
         }
         _otherPublicName = otherProfile?['display_name']?.toString();
-        _otherPhotoUrl = otherProfile?['photo_url']?.toString();
+        // Pwen 8: foto pwofil la swiv règ vi prive lòt moun lan.
+        final photoRule =
+            otherProfile?['privacy_photo']?.toString() ?? 'everyone';
+        final savedName = AuthService.instance.savedContactNameFor(
+          phone: widget.phone,
+          profileId: widget.otherId,
+        );
+        final photoVisible = photoRule == 'everyone' ||
+            (photoRule == 'contacts' &&
+                savedName != null &&
+                savedName.trim().isNotEmpty);
+        _otherPhotoUrl =
+            photoVisible ? (otherProfile?['photo_url']?.toString()) : null;
+        _otherHideOnline = otherProfile?['privacy_hide_online'] == true;
       });
     } catch (e) {
       // Tras la rete: kòz reyèl la (RPC kadna, timeout, sèvè)
@@ -458,6 +481,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _presence?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _composer.dispose();
+    _searchController.dispose();
+    if (VoicePlayerService.instance.openConversationId.value ==
+        _conversationId) {
+      VoicePlayerService.instance.openConversationId.value = null;
+    }
     _scroll.dispose();
     super.dispose();
   }
@@ -637,6 +665,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   caption: i == 0 ? caption : '',
                   replyToId: i == 0 ? replyTo?.id : null,
                   localMediaPath: file.path,
+                  viewOnce: _viewOnceArmed,
                 );
               } catch (e) {
                 _showError(e);
@@ -647,7 +676,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       ),
     );
     if (sent == true && mounted) {
-      setState(() => _replyTo = null);
+      setState(() {
+        _replyTo = null;
+        _viewOnceArmed = false;
+      });
       _scrollToBottom();
     }
   }
@@ -682,6 +714,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 caption: caption,
                 startMs: startMs,
                 replyToId: replyTo?.id,
+                viewOnce: _viewOnceArmed,
                   );
             } catch (e) {
               _showError(e);
@@ -691,9 +724,171 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       ),
     );
     if (sent == true && mounted) {
-      setState(() => _replyTo = null);
+      setState(() {
+        _replyTo = null;
+        _viewOnceArmed = false;
+      });
       _scrollToBottom();
     }
+  }
+
+  /// Pwen 3: chwazi yon kontak (anrejistre + telefòn) epi voye kat la.
+  Future<void> _pickContact() async {
+    final convId = _conversationId;
+    if (convId == null) return;
+    final picked = await safePush<({String name, String phone, String? photoUrl, String? profileId})>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _ContactPickerPage(dark: widget.dark),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await ChatService.instance.sendContact(
+        convId,
+        name: picked.name,
+        phone: picked.phone,
+        photoUrl: picked.photoUrl,
+        profileId: picked.profileId,
+      );
+      _scrollToBottom();
+    } catch (e) {
+      _showError(e);
+    }
+  }
+
+  /// Pwen 7: dokiman 10 Mo maksimòm.
+  Future<void> _pickDocument() async {
+    final convId = _conversationId;
+    if (convId == null || _pickingMedia) return;
+    _pickingMedia = true;
+    try {
+      final result = await FilePicker.platform.pickFiles(withData: true);
+      final file = result?.files.singleOrNull;
+      if (file == null || !mounted) return;
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null) return;
+      if (!documentWithinLimit(bytes.length)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppSettings.instance.t('documentTooLarge')),
+          ),
+        );
+        return;
+      }
+      await ChatService.instance.sendDocument(
+        convId,
+        bytes: bytes,
+        fileName: file.name,
+        extension: file.extension ?? 'bin',
+        localMediaPath: file.path,
+      );
+      _scrollToBottom();
+    } catch (e) {
+      _showError(e);
+    } finally {
+      _pickingMedia = false;
+    }
+  }
+
+  /// Pwen 5: transfere mesaj la bay yon lòt diskisyon.
+  Future<void> _forwardMessage(ChatMessage message) async {
+    final t = AppSettings.instance.t;
+    final p = _Palette(widget.dark);
+    await safeShowModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+          child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.62,
+            ),
+            decoration: BoxDecoration(
+              color: p.bar,
+              borderRadius: BorderRadius.circular(26),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.forward_rounded, color: _blue),
+                      const SizedBox(width: 10),
+                      Text(
+                        t('forwardTo'),
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: StreamBuilder<List<ConversationSummary>>(
+                    stream: ChatService.instance.summariesStream(),
+                    builder: (context, snapshot) {
+                      final items = (snapshot.data ?? const [])
+                          .where((s) => s.conversationId != _conversationId)
+                          .toList();
+                      if (items.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(t('noResults'),
+                              style: TextStyle(color: p.sub)),
+                        );
+                      }
+                      return ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: items.length,
+                        itemBuilder: (context, i) {
+                          final item = items[i];
+                          return ListTile(
+                            leading: PersonAvatar(
+                              name: item.otherName,
+                              radius: 22,
+                              photoUrl: item.otherPhotoUrl,
+                            ),
+                            title: Text(item.otherName,
+                                style: TextStyle(
+                                    color: p.fg,
+                                    fontWeight: FontWeight.w700)),
+                            subtitle: Text(item.otherPhone,
+                                style: TextStyle(color: p.sub)),
+                            onTap: () async {
+                              if (!safePop(sheetContext)) return;
+                              try {
+                                await ChatService.instance.forwardMessage(
+                                  message,
+                                  item.conversationId,
+                                );
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(t('forwarded'))),
+                                  );
+                                }
+                              } catch (e) {
+                                _showError(e);
+                              }
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showPlusSheet() {
@@ -738,6 +933,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   onTap: () {
                     if (!safePop(sheetContext)) return;
                     _pickVideo();
+                  },
+                ),
+                _SheetOption(
+                  dark: widget.dark,
+                  icon: Icons.contact_page_outlined,
+                  color: const Color(0xFF22C55E),
+                  title: t('sendContact'),
+                  onTap: () {
+                    if (!safePop(sheetContext)) return;
+                    _pickContact();
+                  },
+                ),
+                _SheetOption(
+                  dark: widget.dark,
+                  icon: Icons.description_outlined,
+                  color: const Color(0xFFF59E0B),
+                  title: t('sendDocument'),
+                  onTap: () {
+                    if (!safePop(sheetContext)) return;
+                    _pickDocument();
                   },
                 ),
               ],
@@ -834,11 +1049,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           setState(() => _replyTo = message);
                         },
                       ),
+                    if (!message.deletedForEveryone &&
+                        !message.pending &&
+                        !message.viewOnce &&
+                        message.kind != 'missed_call')
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.forward_rounded,
+                        color: _blue,
+                        title: t('forward'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          _forwardMessage(message);
+                        },
+                      ),
                     if (message.isMine(_myId) &&
                         !message.deletedForEveryone &&
                         !message.pending &&
                         !message.failed &&
-                        message.kind != 'voice')
+                        (message.kind == 'text' ||
+                            message.kind == 'photo' ||
+                            message.kind == 'video'))
                       _SheetOption(
                         dark: widget.dark,
                         icon: Icons.edit_outlined,
@@ -874,7 +1105,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       },
                     ),
                     if (message.isMine(_myId) &&
-                        !message.deletedForEveryone)
+                        !message.deletedForEveryone &&
+                        message.kind != 'missed_call')
                       _SheetOption(
                         dark: widget.dark,
                         icon: Icons.delete_forever_rounded,
@@ -965,6 +1197,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'photo' => m.body.isEmpty ? '📷 ${t('photo')}' : m.body,
       'video' => m.body.isEmpty ? '🎥 ${t('video')}' : m.body,
       'voice' => '🎤 ${t('voiceMessage')}',
+      'contact' => '👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
+      'document' => '📄 ${m.body}',
+      'missed_call' => '📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
       _ => m.body,
     };
   }
@@ -976,6 +1211,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'photo' => message.body.isEmpty ? '📷 ${t('photo')}' : message.body,
       'video' => message.body.isEmpty ? '🎥 ${t('video')}' : message.body,
       'voice' => '🎤 ${t('voiceMessage')}',
+      'contact' =>
+        '👤 ${decodeContactCard(message.body)?.name ?? t('contacts')}',
+      'document' => '📄 ${message.body}',
+      'missed_call' =>
+        '📞 ${t(missedCallIsVideo(message.body) ? 'missedVideoCall' : 'missedCall')}',
       _ => message.body,
     };
   }
@@ -1005,6 +1245,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _SheetOption(
+                  dark: widget.dark,
+                  icon: Icons.search_rounded,
+                  color: _blue,
+                  title: t('searchInChat'),
+                  onTap: () {
+                    if (!safePop(sheetContext)) return;
+                    setState(() => _searching = true);
+                  },
+                ),
                 _SheetOption(
                   dark: widget.dark,
                   icon: Icons.wallpaper_rounded,
@@ -1843,6 +2093,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final t = AppSettings.instance.t;
     final p = _Palette(widget.dark);
     final convId = _conversationId;
+    if (VoicePlayerService.instance.openConversationId.value != convId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        VoicePlayerService.instance.openConversationId.value = convId;
+      });
+    }
     return PopScope(
       canPop: !_selecting,
       onPopInvokedWithResult: (didPop, _) {
@@ -1876,6 +2131,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             )
           : Column(
               children: [
+                if (_searching) _searchBar(t, p),
                 _protectedBanner(t, p),
                 if (!widget.support && convId != null)
                   _gameInviteBanner(convId, t, p),
@@ -1944,6 +2200,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+                _viewOnceBanner(t),
                 if (_replyTo != null) _buildReplyBar(t, p),
                 if (_blockedByMe)
                   _BlockedBanner(
@@ -1964,6 +2221,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     hasText: _hasText,
                     onPlus: _showPlusSheet,
                     onSend: _sendText,
+                    viewOnceArmed: _viewOnceArmed,
+                    onToggleViewOnce: () =>
+                        setState(() => _viewOnceArmed = !_viewOnceArmed),
                     onRecordingChanged: (recording) =>
                         _presence?.setRecording(_myId, recording),
                     onVoiceSend: (bytes, durationMs) async {
@@ -1976,7 +2236,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           bytes: bytes,
                           durationMs: durationMs,
                           replyToId: replyTo?.id,
+                          viewOnce: _viewOnceArmed,
                         );
+                        if (mounted) {
+                          setState(() => _viewOnceArmed = false);
+                        }
                         _scrollToBottom();
                       } catch (e) {
                         _showError(e);
@@ -1999,42 +2263,170 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         color: p.bar,
         border: Border(
-          bottom: BorderSide(
-            color: p.fg.withValues(alpha: 0.06),
-          ),
+          bottom: BorderSide(color: p.fg.withValues(alpha: 0.06)),
         ),
       ),
+      // Pwen 2: kadna a anndan mesaj la menm, kole ak pawol yo,
+      // pa nan fen ekran an.
+      child: Text.rich(
+        TextSpan(
+          children: [
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Container(
+                width: 22,
+                height: 22,
+                margin: const EdgeInsets.only(right: 7),
+                decoration: BoxDecoration(
+                  color: _blue.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.lock_rounded, size: 12, color: _blue),
+              ),
+            ),
+            TextSpan(text: t('protectedMessages')),
+          ],
+        ),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: p.sub,
+          fontSize: 12,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  /// Pwen 6: ba rechech la nan tet diskisyon an, X pou soti.
+  Widget _searchBar(String Function(String) t, _Palette p) {
+    final count = _searchQuery.trim().isEmpty
+        ? null
+        : searchChatMessages(_lastMessages, _searchQuery).length;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      color: p.bar,
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: _blue.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.lock_rounded,
-              size: 14,
-              color: _blue,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              t('protectedMessages'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: p.sub,
-                fontSize: 12,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: p.field,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: TextField(
+                key: const ValueKey('chat-search-field'),
+                controller: _searchController,
+                autofocus: true,
+                onChanged: (value) => setState(() => _searchQuery = value),
+                style: TextStyle(fontSize: 15.5, color: p.fg),
+                decoration: InputDecoration(
+                  hintText: t('searchMessagesHint'),
+                  hintStyle: TextStyle(fontSize: 15.5, color: p.sub),
+                  prefixIcon: Icon(Icons.search_rounded, color: p.sub, size: 21),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                ),
               ),
             ),
           ),
+          if (count != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: _blue,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          IconButton(
+            key: const ValueKey('chat-search-close'),
+            tooltip: t('cancel'),
+            onPressed: () => setState(() {
+              _searching = false;
+              _searchQuery = '';
+              _searchController.clear();
+            }),
+            icon: Icon(Icons.close_rounded, color: p.fg),
+          ),
         ],
       ),
+    );
+  }
+
+  /// Pwen 9: bel banye we-yon-sel-fwa a le li aktive.
+  Widget _viewOnceBanner(String Function(String) t) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 320),
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.35),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
+          child: child,
+        ),
+      ),
+      child: !_viewOnceArmed
+          ? const SizedBox.shrink(key: ValueKey('view-once-off'))
+          : Container(
+              key: const ValueKey('view-once-banner'),
+              margin: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+                ),
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: _blue.withValues(alpha: 0.32),
+                    blurRadius: 18,
+                    offset: const Offset(0, 7),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.6),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '1',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Text(
+                      t('viewOnceBanner'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
     );
   }
 
@@ -2126,8 +2518,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       return StreamBuilder<Set<String>>(
                         stream: _onlineStream,
                         builder: (context, onlineSnap) {
-                          final online = (onlineSnap.data ?? const <String>{})
-                              .contains(widget.otherId);
+                          final online = !_otherHideOnline &&
+                              (onlineSnap.data ?? const <String>{})
+                                  .contains(widget.otherId);
                           final String status;
                           final Color statusColor;
                           if (presence?.recording == true) {
@@ -2387,6 +2780,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           snapshot.data ?? const <ChatMessage>[],
         )..sort(compareChatMessages);
         _lastMessages = messages;
+        final searching = _searching && _searchQuery.trim().isNotEmpty;
+        final displayed = searching
+            ? searchChatMessages(messages, _searchQuery)
+            : messages;
         final bottomId = messages.isEmpty ? null : messages.last.id;
         if (!_didInitialScroll || bottomId != _lastBottomMessageId) {
           final isInitial = !_didInitialScroll;
@@ -2435,6 +2832,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   .whenComplete(() => _markingRead = false),
             );
           });
+        }
+        if (searching && displayed.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.search_off_rounded, size: 44, color: p.sub),
+                  const SizedBox(height: 14),
+                  Text(
+                    t('noSearchResults'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: p.fg,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
         }
         if (messages.isEmpty) {
           return Center(
@@ -2539,13 +2959,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     child: ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                    itemCount: messages.length,
+                    itemCount: displayed.length,
                     itemBuilder: (context, i) {
-                      final message = messages[i];
+                      final message = displayed[i];
                       final mine = message.isMine(_myId);
-                      final previous = i > 0 ? messages[i - 1] : null;
+                      final previous = i > 0 ? displayed[i - 1] : null;
                       final next =
-                          i + 1 < messages.length ? messages[i + 1] : null;
+                          i + 1 < displayed.length ? displayed[i + 1] : null;
                       final newDay = previous == null ||
                           previous.createdAt.day != message.createdAt.day ||
                           previous.createdAt.month != message.createdAt.month ||
@@ -2606,6 +3026,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                         _otherPhotoUrl ?? widget.photoUrl,
                                     replyPreview:
                                         _replyPreview(message, messagesById),
+                                    highlight: searching ? _searchQuery : '',
+                                    otherId: widget.otherId,
+                                    otherPhone: widget.phone,
                                     onTap: () => _selecting
                                         ? _toggleSelected(message)
                                         : message.failed
@@ -2691,6 +3114,9 @@ class ChatBubble extends StatelessWidget {
     required this.replyPreview,
     required this.onTap,
     required this.onLongPress,
+    this.highlight = '',
+    this.otherId = '',
+    this.otherPhone = '',
   });
 
   final bool dark;
@@ -2703,6 +3129,13 @@ class ChatBubble extends StatelessWidget {
   final String replyPreview;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+
+  /// Pwen 6: pawol rechech la make an jòn nan bul la.
+  final String highlight;
+
+  /// Pwen 4: rele anko depi mesaj apel manke a.
+  final String otherId;
+  final String otherPhone;
 
   @override
   Widget build(BuildContext context) {
@@ -2815,6 +3248,29 @@ class ChatBubble extends StatelessWidget {
                             otherName: otherName,
                             otherPhotoUrl: otherPhotoUrl,
                           ),
+                        if (message.forwarded)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.forward_rounded,
+                                  size: 14,
+                                  color: textColor.withValues(alpha: 0.55),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  AppSettings.instance.t('forwarded'),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontStyle: FontStyle.italic,
+                                    color: textColor.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         _bubbleContent(context, textColor),
                         Padding(
                           padding: EdgeInsets.only(
@@ -2903,6 +3359,34 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
+  Widget _highlightedText(String body, Color textColor) {
+    final style = TextStyle(fontSize: 16, height: 1.25, color: textColor);
+    final q = highlight.trim();
+    if (q.isEmpty) return Text(body, style: style);
+    final lower = body.toLowerCase();
+    final needle = q.toLowerCase();
+    final spans = <TextSpan>[];
+    var start = 0;
+    while (true) {
+      final index = lower.indexOf(needle, start);
+      if (index < 0) {
+        spans.add(TextSpan(text: body.substring(start)));
+        break;
+      }
+      if (index > start) spans.add(TextSpan(text: body.substring(start, index)));
+      spans.add(TextSpan(
+        text: body.substring(index, index + needle.length),
+        style: const TextStyle(
+          backgroundColor: Color(0xFFFFE082),
+          color: Color(0xFF111114),
+          fontWeight: FontWeight.w800,
+        ),
+      ));
+      start = index + needle.length;
+    }
+    return Text.rich(TextSpan(children: spans), style: style);
+  }
+
   Widget _bubbleContent(BuildContext context, Color textColor) {
     if (message.deletedForEveryone) {
       final t = AppSettings.instance.t;
@@ -2953,7 +3437,29 @@ class ChatBubble extends StatelessWidget {
         ),
       );
     }
+    // Pwen 9: we-yon-sel-fwa lot moun lan poko louvri = kat
+    // « 1 » a; apre louvri, kontni an disparèt pou tout tan.
+    if (message.viewOnce && !mine) {
+      if (message.isViewOnceOpened) {
+        return _ViewOnceOpenedLabel(textColor: textColor);
+      }
+      return _ViewOnceCard(message: message, mine: mine, dark: dark);
+    }
     switch (message.kind) {
+      case 'contact':
+        return _ContactCard(message: message, mine: mine, dark: dark);
+      case 'document':
+        return _DocumentCard(message: message, mine: mine, dark: dark);
+      case 'missed_call':
+        return _MissedCallCard(
+          message: message,
+          mine: mine,
+          dark: dark,
+          otherId: otherId,
+          otherName: otherName,
+          otherPhone: otherPhone,
+          otherPhotoUrl: otherPhotoUrl,
+        );
       case 'photo':
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3042,12 +3548,15 @@ class ChatBubble extends StatelessWidget {
           ],
         );
       case 'voice':
-        return _VoiceBubble(message: message, mine: mine, dark: dark);
-      default:
-        return Text(
-          message.body,
-          style: TextStyle(fontSize: 16, height: 1.25, color: textColor),
+        return _VoiceBubble(
+          message: message,
+          mine: mine,
+          dark: dark,
+          label: mine ? AppSettings.instance.t('you') : otherName,
+          photoUrl: mine ? null : otherPhotoUrl,
         );
+      default:
+        return _highlightedText(message.body, textColor);
     }
   }
 }
@@ -3364,6 +3873,8 @@ class _ComposerBar extends StatefulWidget {
     required this.onSend,
     required this.onRecordingChanged,
     required this.onVoiceSend,
+    this.viewOnceArmed = false,
+    this.onToggleViewOnce,
   });
 
   final bool dark;
@@ -3373,6 +3884,10 @@ class _ComposerBar extends StatefulWidget {
   final VoidCallback onSend;
   final void Function(bool recording) onRecordingChanged;
   final Future<void> Function(List<int> bytes, int durationMs) onVoiceSend;
+
+  /// Pwen 9: bouton « 1 » aksesib anndan chan mesaj la.
+  final bool viewOnceArmed;
+  final VoidCallback? onToggleViewOnce;
 
   @override
   State<_ComposerBar> createState() => _ComposerBarState();
@@ -3608,25 +4123,82 @@ class _ComposerBarState extends State<_ComposerBar> {
                       color: p.field,
                       borderRadius: BorderRadius.circular(26),
                     ),
-                    child: TextField(
-                      controller: widget.controller,
-                      focusNode: _composerFocus,
-                      minLines: 1,
-                      maxLines: 4,
-                      keyboardType: TextInputType.multiline,
-                      textCapitalization: TextCapitalization.sentences,
-                      style: TextStyle(fontSize: 16, color: p.fg),
-                      decoration: InputDecoration(
-                        hintText: t('writeMessage'),
-                        hintStyle: TextStyle(fontSize: 16, color: p.sub),
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.fromLTRB(
-                          18,
-                          14,
-                          18,
-                          14,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: widget.controller,
+                            focusNode: _composerFocus,
+                            minLines: 1,
+                            maxLines: 4,
+                            keyboardType: TextInputType.multiline,
+                            textCapitalization: TextCapitalization.sentences,
+                            style: TextStyle(fontSize: 16, color: p.fg),
+                            decoration: InputDecoration(
+                              hintText: t('writeMessage'),
+                              hintStyle:
+                                  TextStyle(fontSize: 16, color: p.sub),
+                              border: InputBorder.none,
+                              contentPadding: const EdgeInsets.fromLTRB(
+                                18,
+                                14,
+                                6,
+                                14,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        Semantics(
+                          button: true,
+                          label: t('viewOnce'),
+                          child: Tooltip(
+                            message: t('viewOnce'),
+                            child: GestureDetector(
+                              key: const ValueKey('view-once-toggle'),
+                              onTap: widget.onToggleViewOnce,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 280),
+                                curve: Curves.easeOutCubic,
+                                width: 34,
+                                height: 34,
+                                margin: const EdgeInsets.fromLTRB(2, 0, 9, 9),
+                                decoration: BoxDecoration(
+                                  gradient: widget.viewOnceArmed
+                                      ? const LinearGradient(
+                                          colors: [
+                                            Color(0xFF2F7CF6),
+                                            Color(0xFF8B7CF0),
+                                          ],
+                                        )
+                                      : null,
+                                  color: widget.viewOnceArmed
+                                      ? null
+                                      : Colors.transparent,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: widget.viewOnceArmed
+                                        ? Colors.transparent
+                                        : p.sub.withValues(alpha: 0.55),
+                                    width: 1.7,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  '1',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w900,
+                                    color: widget.viewOnceArmed
+                                        ? Colors.white
+                                        : p.sub,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -3724,11 +4296,15 @@ class _VoiceBubble extends StatefulWidget {
     required this.message,
     required this.mine,
     required this.dark,
+    this.label = '',
+    this.photoUrl,
   });
 
   final ChatMessage message;
   final bool mine;
   final bool dark;
+  final String label;
+  final String? photoUrl;
 
   @override
   State<_VoiceBubble> createState() => _VoiceBubbleState();
@@ -3745,6 +4321,9 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
       url: widget.message.mediaUrl,
       localPath: widget.message.localMediaPath,
       durationMs: widget.message.durationMs,
+      conversationId: widget.message.conversationId,
+      label: widget.label,
+      photoUrl: widget.photoUrl,
     );
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -4841,6 +5420,727 @@ class _BlockedBanner extends StatelessWidget {
               ),
             ),
             child: Text(t('unblock')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pwen 9: kat we-yon-sel-fwa a anvan louvri.
+class _ViewOnceCard extends StatefulWidget {
+  const _ViewOnceCard({
+    required this.message,
+    required this.mine,
+    required this.dark,
+  });
+  final ChatMessage message;
+  final bool mine;
+  final bool dark;
+
+  @override
+  State<_ViewOnceCard> createState() => _ViewOnceCardState();
+}
+
+class _ViewOnceCardState extends State<_ViewOnceCard> {
+  bool _opening = false;
+
+  Future<void> _open() async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    final t = AppSettings.instance.t;
+    try {
+      final url = await ChatService.instance.openViewOnce(widget.message);
+      if (!mounted) return;
+      if (url == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('viewOnceOpened'))));
+        return;
+      }
+      switch (widget.message.kind) {
+        case 'photo':
+          await safePush(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => _PhotoViewerPage(url: url),
+            ),
+          );
+          unawaited(ChatService.instance.deleteViewOnceMedia(url));
+        case 'video':
+          await safePush(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => _ViewOnceVideoPage(url: url),
+            ),
+          );
+          unawaited(ChatService.instance.deleteViewOnceMedia(url));
+        case 'voice':
+          await VoicePlayerService.instance.toggle(
+            messageId: widget.message.id,
+            url: url,
+            localPath: null,
+            durationMs: widget.message.durationMs,
+            conversationId: widget.message.conversationId,
+          );
+          unawaited(
+            Future<void>.delayed(
+              Duration(milliseconds: widget.message.durationMs + 3000),
+              () => ChatService.instance.deleteViewOnceMedia(url),
+            ),
+          );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('error'))));
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final icon = switch (widget.message.kind) {
+      'photo' => Icons.image_outlined,
+      'video' => Icons.videocam_outlined,
+      _ => Icons.mic_none_rounded,
+    };
+    return Semantics(
+      button: true,
+      label: t('viewOnceTap'),
+      child: GestureDetector(
+        key: const ValueKey('view-once-card'),
+        onTap: _open,
+        child: Container(
+          width: 232,
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+            ),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.8),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '1',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Icon(icon, color: Colors.white, size: 24),
+                  const Spacer(),
+                  if (_opening)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: Colors.white,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                t('viewOnce'),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                t('viewOnceTap'),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.88),
+                  fontSize: 13,
+                  height: 1.3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ViewOnceOpenedLabel extends StatelessWidget {
+  const _ViewOnceOpenedLabel({required this.textColor});
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: textColor.withValues(alpha: 0.45),
+              width: 1.6,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            '1',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w900,
+              color: textColor.withValues(alpha: 0.65),
+            ),
+          ),
+        ),
+        const SizedBox(width: 9),
+        Flexible(
+          child: Text(
+            t('viewOnceOpened'),
+            style: TextStyle(
+              fontSize: 14.5,
+              fontStyle: FontStyle.italic,
+              color: textColor.withValues(alpha: 0.75),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ViewOnceVideoPage extends StatefulWidget {
+  const _ViewOnceVideoPage({required this.url});
+  final String url;
+
+  @override
+  State<_ViewOnceVideoPage> createState() => _ViewOnceVideoPageState();
+}
+
+class _ViewOnceVideoPageState extends State<_ViewOnceVideoPage> {
+  VideoPlayerController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _controller = controller;
+    controller.initialize().then((_) {
+      if (!mounted) return;
+      setState(() {});
+      controller.play();
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar:
+          AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
+      body: Center(
+        child: controller != null && controller.value.isInitialized
+            ? AspectRatio(
+                aspectRatio: controller.value.aspectRatio,
+                child: VideoPlayer(controller),
+              )
+            : const CircularProgressIndicator(color: Colors.white),
+      ),
+    );
+  }
+}
+
+/// Pwen 3: kat kontak la — non, foto pwofil, nimewo, anrejistre / ekri.
+class _ContactCard extends StatelessWidget {
+  const _ContactCard({
+    required this.message,
+    required this.mine,
+    required this.dark,
+  });
+  final ChatMessage message;
+  final bool mine;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final card = decodeContactCard(message.body);
+    final fg = mine ? Colors.white : _Palette(dark).otherText;
+    if (card == null) {
+      return Text(message.body, style: TextStyle(fontSize: 16, color: fg));
+    }
+    return SizedBox(
+      width: 248,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              PersonAvatar(
+                name: card.name,
+                radius: 24,
+                photoUrl: message.mediaUrl,
+                openOnTap: true,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      card.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      card.phone,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: fg.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  key: const ValueKey('contact-card-save'),
+                  onPressed: () async {
+                    try {
+                      await AuthService.instance
+                          .saveContact(name: card.name, phone: card.phone);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(t('contactSaved'))),
+                        );
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(t('error'))),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                  label: Text(t('save')),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _blue,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const ValueKey('contact-card-message'),
+                  onPressed: () async {
+                    final profile = await AuthService.instance
+                        .findProfileByPhone(card.phone)
+                        .catchError((_) => null);
+                    if (!context.mounted) return;
+                    if (profile == null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(t('notFound'))),
+                      );
+                      return;
+                    }
+                    await safePush(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChatPage(
+                          dark: dark,
+                          otherId: profile['id'].toString(),
+                          name: card.name,
+                          phone: card.phone,
+                          photoUrl: profile['photo_url']?.toString() ??
+                              message.mediaUrl,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 17),
+                  label: Text(t('messageContact')),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: fg,
+                    side: BorderSide(color: fg.withValues(alpha: 0.3)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pwen 7: kat dokiman an — non fichye, gwosè, peze louvri.
+class _DocumentCard extends StatelessWidget {
+  const _DocumentCard({
+    required this.message,
+    required this.mine,
+    required this.dark,
+  });
+  final ChatMessage message;
+  final bool mine;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = mine ? Colors.white : _Palette(dark).otherText;
+    final mb = message.durationMs / (1024 * 1024);
+    final size = message.durationMs <= 0
+        ? ''
+        : mb >= 1
+            ? '${mb.toStringAsFixed(1)} Mo'
+            : '${(message.durationMs / 1024).round()} Ko';
+    return Semantics(
+      button: true,
+      label: message.body,
+      child: GestureDetector(
+        key: const ValueKey('document-card'),
+        onTap: () async {
+          final url = message.mediaUrl;
+          if (url == null || url.isEmpty) return;
+          await launchUrl(
+            Uri.parse(url),
+            mode: LaunchMode.externalApplication,
+          );
+        },
+        child: SizedBox(
+          width: 248,
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.description_rounded,
+                  color: Color(0xFFF59E0B),
+                  size: 25,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      message.body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: fg,
+                      ),
+                    ),
+                    if (size.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        size,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: fg.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.download_rounded,
+                size: 20,
+                color: fg.withValues(alpha: 0.55),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pwen 4: mesaj apel manke a — ti ikon moden, rele anko, siprime
+/// pa menu mesaj la (pou mwen, toude moun yo).
+class _MissedCallCard extends StatelessWidget {
+  const _MissedCallCard({
+    required this.message,
+    required this.mine,
+    required this.dark,
+    required this.otherId,
+    required this.otherName,
+    required this.otherPhone,
+    required this.otherPhotoUrl,
+  });
+  final ChatMessage message;
+  final bool mine;
+  final bool dark;
+  final String otherId;
+  final String otherName;
+  final String otherPhone;
+  final String? otherPhotoUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final video = missedCallIsVideo(message.body);
+    final fg = mine ? Colors.white : _Palette(dark).otherText;
+    return SizedBox(
+      width: 232,
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              video ? Icons.videocam_off_rounded : Icons.phone_missed_rounded,
+              color: const Color(0xFFEF4444),
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t(video ? 'missedVideoCall' : 'missedCall'),
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  formatChatTime(message.createdAt),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: fg.withValues(alpha: 0.65),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: t('callBack'),
+            child: IconButton(
+              key: const ValueKey('missed-call-back'),
+              tooltip: t('callBack'),
+              onPressed: otherId.isEmpty
+                  ? null
+                  : () => CallService.instance.startCall(
+                        context: context,
+                        callType: video ? CallType.video : CallType.audio,
+                        phone: otherPhone,
+                        calleeId: otherId,
+                        displayName: otherName,
+                        photoUrl: otherPhotoUrl,
+                      ),
+              icon: Icon(
+                video ? Icons.videocam_rounded : Icons.call_rounded,
+                color: _blue,
+                size: 23,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pwen 3: selekte kontak la — anrejistre yo + kontak telefon yo.
+class _ContactPickerPage extends StatefulWidget {
+  const _ContactPickerPage({required this.dark});
+  final bool dark;
+
+  @override
+  State<_ContactPickerPage> createState() => _ContactPickerPageState();
+}
+
+class _ContactPickerPageState extends State<_ContactPickerPage> {
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    PhoneContactsService.instance.init();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(widget.dark);
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        backgroundColor: p.bar,
+        foregroundColor: p.fg,
+        elevation: 0,
+        title: Text(
+          t('sendContact'),
+          style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
+        ),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Container(
+              decoration: BoxDecoration(
+                color: p.field,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: TextField(
+                onChanged: (value) => setState(() => _query = value),
+                style: TextStyle(color: p.fg, fontSize: 15.5),
+                decoration: InputDecoration(
+                  hintText: t('searchHint'),
+                  hintStyle: TextStyle(color: p.sub, fontSize: 15.5),
+                  prefixIcon: Icon(Icons.search_rounded, color: p.sub),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<Map<String, dynamic>>>(
+              stream: AuthService.instance.contactsStream(),
+              builder: (context, snapshot) {
+                return ValueListenableBuilder<PhoneContactsState>(
+                  valueListenable: PhoneContactsService.instance.state,
+                  builder: (context, phoneState, _) {
+                    final byPhone = <String,
+                        ({
+                      String name,
+                      String phone,
+                      String? photoUrl,
+                      String? profileId
+                    })>{};
+                    for (final c in snapshot.data ?? const []) {
+                      final phone = c['contact_phone']?.toString() ?? '';
+                      if (phone.isEmpty) continue;
+                      byPhone[phone] = (
+                        name: c['contact_name']?.toString() ?? phone,
+                        phone: phone,
+                        photoUrl: c['photo_url']?.toString(),
+                        profileId: c['profile_id']?.toString(),
+                      );
+                    }
+                    for (final e in phoneState.entries) {
+                      byPhone.putIfAbsent(
+                        e.phone,
+                        () => (
+                          name: e.name,
+                          phone: e.phone,
+                          photoUrl: e.photoUrl,
+                          profileId: e.profileId,
+                        ),
+                      );
+                    }
+                    final q = _query.trim().toLowerCase();
+                    final items = byPhone.values
+                        .where((e) =>
+                            q.isEmpty ||
+                            e.name.toLowerCase().contains(q) ||
+                            e.phone.contains(q))
+                        .toList()
+                      ..sort((a, b) =>
+                          a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+                    if (items.isEmpty) {
+                      return Center(
+                        child: Text(t('noContacts'),
+                            style: TextStyle(color: p.sub, fontSize: 15)),
+                      );
+                    }
+                    return ListView.builder(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: items.length,
+                      itemBuilder: (context, i) {
+                        final item = items[i];
+                        return ListTile(
+                          leading: PersonAvatar(
+                            name: item.name,
+                            radius: 23,
+                            photoUrl: item.photoUrl,
+                          ),
+                          title: Text(
+                            item.name,
+                            style: TextStyle(
+                              color: p.fg,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle:
+                              Text(item.phone, style: TextStyle(color: p.sub)),
+                          onTap: () => safePop(context, item),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ],
       ),
