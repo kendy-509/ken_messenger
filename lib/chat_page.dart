@@ -98,6 +98,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Timer? _typingTimer;
   ChatMessage? _replyTo;
   bool _hasText = false;
+  // Brouillon: tèks kòmanse ekri a rete nan chan an lè moun lan
+  // soti nan diskisyon an / ale Akèy / kite APK a epi li retounen.
+  bool _draftRestored = false;
   bool _loading = true;
   bool _failed = false;
   String _wallpaper = 'default';
@@ -238,6 +241,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   String get _myId => ChatService.instance.myId ?? '';
 
+  /// Kle brouillon an: diskisyon nòmal la pa lòt moun lan (stab
+  /// menm anvan conversationId a konnen), chan admin lan apa.
+  String get _draftKey => widget.support
+      ? 'support:${widget.conversationId ?? widget.otherId}'
+      : 'other:${widget.otherId}';
+
+  /// Remete brouillon sove a nan chan an, yon sèl fwa, sèlman si
+  /// moun lan poko kòmanse ekri anyen (pa janm ekraze tèks li).
+  void _restoreDraft() {
+    if (_draftRestored) return;
+    final draft = ChatService.instance.draftFor(_draftKey);
+    if (draft == null) return;
+    _draftRestored = true;
+    if (_composer.text.isNotEmpty) return;
+    _composer.text = draft;
+    _hasText = draft.trim().isNotEmpty;
+    _composer.selection = TextSelection.fromPosition(
+      TextPosition(offset: _composer.text.length),
+    );
+  }
+
   void _onContactsChanged() {
     if (mounted) setState(() {});
   }
@@ -275,6 +299,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     AuthService.instance.contactNamesNotifier.addListener(_onContactsChanged);
     AuthService.instance.profileUpdateNotifier.addListener(_onProfileUpdated);
     unawaited(AuthService.instance.loadContactNamesByPhone());
+    // Brouillon an parèt touswit si kach la deja chaje (demaraj
+    // app la pre-chaje l); sinon _open() remete l apre chajman an.
+    _restoreDraft();
     _composer.addListener(_onComposerChanged);
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
@@ -327,6 +354,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // san ekran erè (jan WhatsApp). Sèvè a verifye apre.
       await ChatService.instance.ensureCacheLoaded();
       if (!mounted) return;
+      _restoreDraft();
       if (_conversationId == null && !widget.support) {
         final cachedConvId =
             ChatService.instance.cachedConversationId(widget.otherId);
@@ -459,6 +487,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    // Dènye eta brouillon an sove touswit anvan paj la fèmen:
+    // retounen nan diskisyon an remete tèks la nan chan an.
+    ChatService.instance.saveDraft(_draftKey, _composer.text);
+    ChatService.instance.flushDrafts();
     PushService.removeActiveConversation(_conversationId);
     AuthService.instance.contactNamesNotifier.removeListener(
       _onContactsChanged,
@@ -517,6 +549,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _onComposerChanged() {
+    // Chak chanjman sove brouillon an (voye mesaj la vide chan an,
+    // brouillon an efase pou kont li; echèk voye remete tèks la,
+    // brouillon an retounen tou).
+    ChatService.instance.saveDraft(_draftKey, _composer.text);
     final hasText = _composer.text.trim().isNotEmpty;
     if (hasText != _hasText) setState(() => _hasText = hasText);
     // Chan an grandi (jous 4 liy): mesaj yo monte anlè, dènye
@@ -2183,6 +2219,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 children: [
                   if (_searching) _searchBar(t, p),
                   _protectedBanner(t, p),
+                  if (widget.support) _supportWelcomeBanner(t, p),
                   if (!widget.support && convId != null)
                     _gameInviteBanner(convId, t, p),
                   Expanded(
@@ -2327,6 +2364,53 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
             ),
             TextSpan(text: t('protectedMessages')),
+          ],
+        ),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: p.sub,
+          fontSize: 12,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  /// Mesaj byenvini pwofesyonel Support la: stab anle mesaj yo
+  /// nan diskisyon Support la selman, moden, pa gwo.
+  Widget _supportWelcomeBanner(String Function(String) t, _Palette p) {
+    return Container(
+      key: const ValueKey('support-welcome-banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      decoration: BoxDecoration(
+        color: _blue.withValues(alpha: 0.08),
+        border: Border(
+          bottom: BorderSide(color: p.fg.withValues(alpha: 0.06)),
+        ),
+      ),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Container(
+                width: 22,
+                height: 22,
+                margin: const EdgeInsets.only(right: 7),
+                decoration: BoxDecoration(
+                  color: _blue.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.support_agent_rounded,
+                  size: 13,
+                  color: _blue,
+                ),
+              ),
+            ),
+            TextSpan(text: t('supportWelcome')),
           ],
         ),
         textAlign: TextAlign.center,

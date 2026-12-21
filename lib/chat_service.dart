@@ -747,6 +747,59 @@ class ChatService {
   final Map<String, bool> _cachedLockByConv = {};
   final Map<String, bool> _cachedBlockedByOther = {};
 
+  /// Brouillon yo (mesaj kòmanse ekri, poko voye), pa diskisyon:
+  /// moun lan soti nan diskisyon an, ale Akèy oswa kite APK a,
+  /// lè l retounen tèks la toujou nan chan an pou l fini l.
+  /// Sove sou telefòn lan sèlman (kach kont lan), pa janm sou
+  /// sèvè a; dekoneksyon efase yo ak rès kach la.
+  final Map<String, String> _drafts = {};
+  Timer? _draftPersistTimer;
+
+  /// Brouillon sove pou kle diskisyon sa a, oswa null.
+  String? draftFor(String draftKey) {
+    final uid = myId;
+    if (uid == null) return null;
+    _ensureCacheOwner(uid);
+    final draft = _drafts[draftKey];
+    return (draft == null || draft.isEmpty) ? null : draft;
+  }
+
+  /// Sove brouillon an (chak frape klavye): memwa touswit, fichye
+  /// a apre yon ti delè kout pou pa re-ekri kach la chak lèt.
+  /// Tèks vid = brouillon an efase (mesaj voye oswa efase alamen).
+  void saveDraft(String draftKey, String text) {
+    final uid = myId;
+    if (uid == null) return;
+    _ensureCacheOwner(uid);
+    if (text.isEmpty) {
+      if (_drafts.remove(draftKey) == null) return;
+    } else {
+      if (_drafts[draftKey] == text) return;
+      _drafts[draftKey] = text;
+    }
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = Timer(const Duration(milliseconds: 500), () {
+      if (_cacheOwnerId != uid) return;
+      // Kle 'drafts' la nan fichye core la (ti fichye): ekriti a
+      // pa re-ekri tout mesaj yo.
+      unawaited(OfflineCache.instance.saveMerged(uid, {
+        'drafts': Map<String, String>.from(_drafts),
+      }));
+    });
+  }
+
+  /// Ekri brouillon yo touswit (soti nan diskisyon an): sèlman ti
+  /// fichye core la manyen, pa tout kach mesaj yo.
+  void flushDrafts() {
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = null;
+    final uid = _cacheOwnerId;
+    if (uid == null) return;
+    unawaited(OfflineCache.instance.saveMerged(uid, {
+      'drafts': Map<String, String>.from(_drafts),
+    }));
+  }
+
   /// Mesaj mwen efase pou mwen yo (sèvè + kach pèsistan): kach la
   /// filtre avè l anvan premye afichaj la, mesaj efase pa flache.
   final Set<String> _deletedForMeIds = {};
@@ -819,6 +872,9 @@ class ChatService {
     _cachedWallpaperByConv.clear();
     _cachedLockByConv.clear();
     _cachedBlockedByOther.clear();
+    _drafts.clear();
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = null;
     _cachedBannerByConv.clear();
     _hasMoreOlderByConv.clear();
     _deletedForMeIds.clear();
@@ -981,6 +1037,15 @@ class ChatService {
                 e.key.toString(), () => e.value == true);
           }
         }
+        final drafts = data['drafts'];
+        if (drafts is Map) {
+          for (final e in drafts.entries) {
+            final text = e.value.toString();
+            if (text.isNotEmpty) {
+              _drafts.putIfAbsent(e.key.toString(), () => text);
+            }
+          }
+        }
         final pending = data['pending'];
         if (pending is List && _pendingMessages.isEmpty) {
           _pendingMessages.addAll([
@@ -1030,6 +1095,7 @@ class ChatService {
       'locks': Map<String, bool>.from(_cachedLockByConv),
       'blocked': Map<String, bool>.from(_cachedBlockedByOther),
       'banners': Map<String, bool>.from(_cachedBannerByConv),
+      'drafts': Map<String, String>.from(_drafts),
     };
   }
 
@@ -1049,6 +1115,8 @@ class ChatService {
   void persistNow() {
     _persistDebounce?.cancel();
     _persistDebounce = null;
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = null;
     final uid = _cacheOwnerId;
     if (uid == null) return;
     unawaited(OfflineCache.instance.saveMerged(uid, _cacheSnapshot()));
@@ -1085,6 +1153,8 @@ class ChatService {
     }
     final uid = _cacheOwnerId ?? myId;
     _persistDebounce?.cancel();
+    _draftPersistTimer?.cancel();
+    _draftPersistTimer = null;
     _pendingRetryTimer?.cancel();
     _pendingRetryTimer = null;
     final skeleton = <Map<String, dynamic>>[

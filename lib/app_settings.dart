@@ -200,6 +200,8 @@ class AppSettings {
       'typing': 'Écrit...',
       'protectedMessages':
           'Vos messages sont protégés, personne n\'a accès à vos informations ni à vos discussions.',
+      'supportWelcome':
+          'Bienvenue au Support Ken Messenger. Écrivez-nous, nous vous répondons au plus vite.',
       'closeVoice': 'Fermer le vocal',
       'sendContact': 'Envoyer un contact',
       'sendDocument': 'Envoyer un document (10 Mo max)',
@@ -790,6 +792,8 @@ class AppSettings {
       'typing': 'Ap ekri...',
       'protectedMessages':
           'Mesaj ou yo pwoteje, pèsonn pa gen aksè ak enfòmasyon ou ni ak diskisyon ou yo.',
+      'supportWelcome':
+          'Byenveni nan Support Ken Messenger. Ekri nou, n ap reponn ou pi vit posib.',
       'closeVoice': 'Fèmen voice la',
       'sendContact': 'Voye yon kontak',
       'sendDocument': 'Voye yon dokiman (10 Mo maks)',
@@ -1376,6 +1380,8 @@ class AppSettings {
       'typing': 'Typing...',
       'protectedMessages':
           'Your messages are protected, no one has access to your information or your conversations.',
+      'supportWelcome':
+          'Welcome to Ken Messenger Support. Write to us, we will reply as soon as possible.',
       'closeVoice': 'Close voice message',
       'sendContact': 'Send a contact',
       'sendDocument': 'Send a document (10 MB max)',
@@ -1964,6 +1970,8 @@ class AppSettings {
       'typing': 'Escribiendo...',
       'protectedMessages':
           'Tus mensajes están protegidos, nadie tiene acceso a tu información ni a tus conversaciones.',
+      'supportWelcome':
+          'Bienvenido al Soporte de Ken Messenger. Escríbenos, te respondemos lo antes posible.',
       'closeVoice': 'Cerrar el vocal',
       'sendContact': 'Enviar un contacto',
       'sendDocument': 'Enviar un documento (10 MB máx)',
