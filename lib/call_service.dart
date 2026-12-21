@@ -28,6 +28,22 @@ class CallService {
       ValueNotifier<CallStateSnapshot>(const CallStateSnapshot.idle());
   final ValueNotifier<int> mediaVersion = ValueNotifier<int>(0);
 
+  /// Pwen 2 Kendy: apèl la minimize an ti bul anndan app la;
+  /// soti nan paj apèl la pa koupe apèl la ankò.
+  final ValueNotifier<bool> callMinimized = ValueNotifier<bool>(false);
+
+  void minimizeCall() {
+    if (state.value.isActive &&
+        state.value.phase != CallPhase.ringingIncoming) {
+      callMinimized.value = true;
+    }
+  }
+
+  void restoreCall() {
+    callMinimized.value = false;
+    if (state.value.isActive) _openCallPage();
+  }
+
   final CallTonePlayer _tones = CallTonePlayer.instance;
 
   SupabaseClient get _client => Supabase.instance.client;
@@ -1445,6 +1461,7 @@ class CallService {
   }
 
   void _openCallPage() {
+    callMinimized.value = false;
     if (_callPageOpen) return;
     final nav = navigatorKey.currentState;
     if (nav == null) return;
@@ -1465,6 +1482,7 @@ class CallService {
   }
 
   void _closeCallPage() {
+    callMinimized.value = false;
     final route = _callRoute;
     _callRoute = null;
     _callPageOpen = false;

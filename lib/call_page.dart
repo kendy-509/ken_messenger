@@ -6,6 +6,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 import 'app_settings.dart';
 import 'call_models.dart';
 import 'call_service.dart';
+import 'cached_image.dart';
 import 'contacts_page.dart';
 
 /// Écran unique pour appel entrant, appel sortant et appel vocal/vidéo actif.
@@ -20,28 +21,225 @@ class CallPage extends StatelessWidget {
     return ValueListenableBuilder<CallStateSnapshot>(
       valueListenable: service.state,
       builder: (context, snap, _) {
-        final canPop =
-            snap.phase == CallPhase.idle || snap.phase == CallPhase.ended;
-        return PopScope(
-          canPop: canPop,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            if (snap.phase == CallPhase.ringingIncoming) {
-              service.declineCall();
-            } else {
-              service.hangup();
-            }
+        return ValueListenableBuilder<bool>(
+          valueListenable: service.callMinimized,
+          builder: (context, minimized, _) {
+            final canPop = minimized ||
+                snap.phase == CallPhase.idle ||
+                snap.phase == CallPhase.ended;
+            return PopScope(
+              canPop: canPop,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) return;
+                if (snap.phase == CallPhase.ringingIncoming) {
+                  service.declineCall();
+                } else {
+                  // Pwen 2: soti = minimize an ti bul, pa koupe.
+                  service.minimizeCall();
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (context.mounted) Navigator.of(context).pop();
+                  });
+                }
+              },
+              child: ValueListenableBuilder<int>(
+                valueListenable: service.mediaVersion,
+                builder: (context, _, __) => _CallScaffold(
+                  dark: dark,
+                  snap: snap,
+                  service: service,
+                ),
+              ),
+            );
           },
-          child: ValueListenableBuilder<int>(
-            valueListenable: service.mediaVersion,
-            builder: (context, _, __) => _CallScaffold(
-              dark: dark,
-              snap: snap,
-              service: service,
-            ),
-          ),
         );
       },
+    );
+  }
+}
+
+/// Pwen 2 Kendy: ti bul apèl sispann anndan app la. Deplase ak
+/// dwèt, kole bò ekran an lè lage, mute + rakroche, klike foto a
+/// relouvri paj apèl plen an. Nwayo LiveKit la pa manyen: bul la
+/// li menm eta CallService la epi li rele menm metòd yo.
+class CallBubbleOverlay extends StatefulWidget {
+  const CallBubbleOverlay({super.key});
+
+  @override
+  State<CallBubbleOverlay> createState() => _CallBubbleOverlayState();
+}
+
+class _CallBubbleOverlayState extends State<CallBubbleOverlay> {
+  Offset? _offset;
+  static const double _width = 76;
+  static const double _height = 118;
+
+  @override
+  Widget build(BuildContext context) {
+    final service = CallService.instance;
+    return ValueListenableBuilder<bool>(
+      valueListenable: service.callMinimized,
+      builder: (context, minimized, _) {
+        if (!minimized) return const SizedBox.shrink();
+        return ValueListenableBuilder<CallStateSnapshot>(
+          valueListenable: service.state,
+          builder: (context, snap, _) {
+            if (!snap.isActive) return const SizedBox.shrink();
+            final size = MediaQuery.of(context).size;
+            final padding = MediaQuery.of(context).padding;
+            final offset = _offset ??
+                Offset(size.width - _width - 14,
+                    size.height - _height - padding.bottom - 110);
+            final peerName = snap.peer?.name ?? '';
+            final peerPhoto = snap.peer?.photoUrl;
+            return Positioned(
+              left: offset.dx.clamp(8, size.width - _width - 8),
+              top: offset.dy.clamp(padding.top + 8,
+                  size.height - _height - padding.bottom - 8),
+              child: GestureDetector(
+                onPanUpdate: (details) {
+                  setState(() {
+                    _offset = Offset(
+                      (offset.dx + details.delta.dx)
+                          .clamp(8, size.width - _width - 8),
+                      (offset.dy + details.delta.dy).clamp(
+                          padding.top + 8,
+                          size.height - _height - padding.bottom - 8),
+                    );
+                  });
+                },
+                onPanEnd: (_) {
+                  // Kole bò ekran ki pi pre a.
+                  final current = _offset ?? offset;
+                  setState(() {
+                    _offset = Offset(
+                      current.dx + _width / 2 < size.width / 2
+                          ? 8
+                          : size.width - _width - 8,
+                      current.dy,
+                    );
+                  });
+                },
+                child: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    width: _width,
+                    height: _height,
+                    padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF141417),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          blurRadius: 18,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        GestureDetector(
+                          onTap: service.restoreCall,
+                          child: ClipOval(
+                            child: SizedBox(
+                              width: 46,
+                              height: 46,
+                              child: peerPhoto != null && peerPhoto.isNotEmpty
+                                  ? CachedNetImage(
+                                      url: peerPhoto,
+                                      width: 46,
+                                      height: 46,
+                                    )
+                                  : Container(
+                                      color: const Color(0xFF2F7CF6),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        peerName.isEmpty
+                                            ? '?'
+                                            : peerName.characters.first
+                                                .toUpperCase(),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          snap.phase == CallPhase.connected
+                              ? CallLogic.formatDuration(snap.duration)
+                              : '…',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const Spacer(),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            _BubbleButton(
+                              icon: snap.micMuted
+                                  ? Icons.mic_off_rounded
+                                  : Icons.mic_rounded,
+                              color: snap.micMuted
+                                  ? const Color(0xFFEF4444)
+                                  : Colors.white,
+                              onTap: service.toggleMic,
+                            ),
+                            _BubbleButton(
+                              icon: Icons.call_end_rounded,
+                              color: const Color(0xFFEF4444),
+                              onTap: service.hangup,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _BubbleButton extends StatelessWidget {
+  const _BubbleButton({
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.12),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, size: 16, color: color),
+      ),
     );
   }
 }

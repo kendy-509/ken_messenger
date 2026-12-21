@@ -222,14 +222,35 @@ bool isNetworkError(Object error) {
       raw.contains('connection refused') ||
       raw.contains('connection reset') ||
       raw.contains('connection closed') ||
+      raw.contains('connection terminated') ||
       raw.contains('connection timed out') ||
       raw.contains('network is unreachable') ||
       raw.contains('no address associated') ||
       raw.contains('handshakeexception') ||
       raw.contains('clientexception') ||
       raw.contains('timeoutexception') ||
-      raw.contains('timed out');
+      raw.contains('timed out') ||
+      raw.contains('502') ||
+      raw.contains('503') ||
+      raw.contains('504');
 }
+
+/// Refi sèvè pwouve: blokaj/RLS/validasyon. Sèlman erè sa yo rete
+/// « pa voye » (! wouj). Tout lòt erè (siyal fèb, 502/503/504,
+/// koneksyon koupe...) re-eseye otomatikman jous koneksyon an
+/// retounen, san moun lan peze anyen (pwen 4 Kendy).
+bool isServerRefusal(Object error) {
+  final raw = error.toString().toLowerCase();
+  return raw.contains('42501') ||
+      raw.contains('row-level security') ||
+      raw.contains('violates row-level') ||
+      raw.contains('23514') ||
+      raw.contains('check constraint') ||
+      raw.contains('22p02') ||
+      raw.contains('invalid input syntax');
+}
+
+bool isRetryableSendError(Object error) => !isServerRefusal(error);
 
 Object? _decodeJson(String raw) => jsonDecode(raw);
 String _encodeJson(Map<String, dynamic> data) => jsonEncode(data);

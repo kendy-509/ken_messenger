@@ -58,6 +58,7 @@ class ChatMessage {
     this.deletedForEveryone = false,
     this.localMediaPath,
     this.mediaExtension,
+    this.editedAt,
   });
 
   final String id;
@@ -104,6 +105,9 @@ class ChatMessage {
   final String? localMediaPath;
   final String? mediaExtension;
 
+  /// Pwen 8 Kendy: lè mesaj la modifye (null = pa janm modifye).
+  final DateTime? editedAt;
+
   /// Reyaksyon yo: (userId, emoji).
   final List<({String userId, String emoji})> reactions;
 
@@ -134,6 +138,7 @@ class ChatMessage {
       deletedForEveryone: deletedForEveryone,
       localMediaPath: localMediaPath,
       mediaExtension: mediaExtension,
+      editedAt: editedAt,
     );
   }
 
@@ -181,6 +186,7 @@ class ChatMessage {
       deletedForEveryone: deletedForEveryone,
       localMediaPath: localMediaPath,
       mediaExtension: mediaExtension,
+      editedAt: editedAt,
     );
   }
 
@@ -214,6 +220,7 @@ class ChatMessage {
       deletedForEveryone: deletedEveryone,
       localMediaPath: row['_local_path']?.toString(),
       mediaExtension: row['_media_ext']?.toString(),
+      editedAt: deletedEveryone ? null : parse(row['edited_at']),
       reactions: deletedEveryone
           ? const []
           : [
@@ -246,6 +253,8 @@ class ChatMessage {
         'created_at': createdAt.toUtc().toIso8601String(),
         if (pending) '_pending': true,
         if (failed) '_failed': true,
+        if (editedAt != null && !deletedForEveryone)
+          'edited_at': editedAt!.toUtc().toIso8601String(),
         if (localMediaPath != null) '_local_path': localMediaPath,
         if (mediaExtension != null) '_media_ext': mediaExtension,
         '_reactions': deletedForEveryone
@@ -755,6 +764,7 @@ class ChatService {
   Timer? _persistDebounce;
   Timer? _pendingRetryTimer;
   bool _flushingPending = false;
+  int _pendingRetryDelaySeconds = 15;
 
   List<ChatMessage> pendingFor(String conversationId) => _pendingMessages
       .where((m) => m.conversationId == conversationId)
@@ -1115,7 +1125,9 @@ class ChatService {
         } catch (_) {}
         return null;
       }
-      if (isNetworkError(error)) return null;
+      // Pwen 4: siyal fèb pa janm vin failed; sèlman refi sèvè
+      // pwouve (blokaj/RLS) ki remonte kòm erè.
+      if (isRetryableSendError(error)) return null;
       rethrow;
     }
   }
@@ -1142,6 +1154,7 @@ class ChatService {
         if (row == null) break; // Toujou san net: n ap re-eseye.
         _pendingMessages.removeWhere((m) => m.id == message.id);
         _pendingMediaBytes.remove(message.id);
+        _pendingRetryDelaySeconds = 15;
         final localPath = message.localMediaPath;
         if (localPath != null) {
           unawaited(
@@ -1226,8 +1239,16 @@ class ChatService {
   void _schedulePendingRetry() {
     _pendingRetryTimer?.cancel();
     _pendingRetryTimer = null;
-    if (!_pendingMessages.any((m) => !m.failed)) return;
-    _pendingRetryTimer = Timer(const Duration(seconds: 15), () {
+    if (!_pendingMessages.any((m) => !m.failed)) {
+      _pendingRetryDelaySeconds = 15;
+      return;
+    }
+    // Backoff dous 15 -> 30 -> 60 s maksimòm; flush touswit lè
+    // koneksyon an retounen (realtime/push/relouvri deja la).
+    final delay = _pendingRetryDelaySeconds;
+    _pendingRetryDelaySeconds =
+        delay >= 60 ? 60 : (delay * 2 > 60 ? 60 : delay * 2);
+    _pendingRetryTimer = Timer(Duration(seconds: delay), () {
       unawaited(flushPending());
     });
   }
@@ -3210,6 +3231,72 @@ class ChatService {
     }
     _deletedForMeIds.add(message.id);
     _removeMessageLocally(message);
+  }
+
+  /// Pwen 8 Kendy: modifye pwòp mesaj mwen si erè. Sèvè a (RPC
+  /// edit_message) verifye se mèt mesaj la, mesaj la poko siprime,
+  /// epi li mete body + edited_at ajou; realtime UPDATE la voye
+  /// chanjman an enstantanman bay lòt moun lan (diskisyon + aperçu).
+  Future<void> editMessage(ChatMessage message, String newBody) async {
+    final body = newBody.trim();
+    if (body.isEmpty || body == message.body.trim()) return;
+    if (message.pending || message.failed || message.deletedForEveryone) {
+      throw StateError(AppSettings.instance.t('error'));
+    }
+    final result = await _client.rpc(
+      'edit_message',
+      params: {'p_message_id': message.id, 'p_body': body},
+    ).timeout(const Duration(seconds: 15));
+    // RPC a retounen liy mesaj la; nou aplike l lokalman touswit,
+    // san tann eko realtime la.
+    Map<String, dynamic>? row;
+    if (result is Map) {
+      row = Map<String, dynamic>.from(result);
+    } else if (result is List && result.isNotEmpty && result.first is Map) {
+      row = Map<String, dynamic>.from(result.first as Map);
+    }
+    row ??= message.toRow()
+      ..['body'] = body
+      ..['edited_at'] = DateTime.now().toUtc().toIso8601String();
+    final parsed = ChatMessage.fromRow(row);
+    final cached = _cachedMessagesByConv[message.conversationId];
+    if (cached != null) {
+      _cachedMessagesByConv[message.conversationId] = [
+        for (final m in cached)
+          m.id == message.id ? parsed.withReactions(m.reactions) : m,
+      ];
+    }
+    _deliverLocalMessageRow(message.conversationId, row);
+    persistNow();
+    _notifySummaryWatchers();
+  }
+
+  /// Pwen 7 Kendy: siprime plizyè mesaj seleksyone pou mwen.
+  /// Chak mesaj pase menm chemen sèvè a; yon erè pa kanpe rès yo,
+  /// li remonte apre pou entèfas la di l.
+  Future<void> deleteManyForMe(List<ChatMessage> messages) async {
+    Object? firstError;
+    for (final message in messages) {
+      try {
+        await deleteForMe(message);
+      } catch (e) {
+        firstError ??= e;
+      }
+    }
+    if (firstError != null) throw firstError;
+  }
+
+  /// Pwen 7: siprime plizyè pwòp mesaj pou tout moun.
+  Future<void> deleteManyForEveryone(List<ChatMessage> messages) async {
+    Object? firstError;
+    for (final message in messages) {
+      try {
+        await deleteForEveryone(message);
+      } catch (e) {
+        firstError ??= e;
+      }
+    }
+    if (firstError != null) throw firstError;
   }
 
   /// Efase tout diskisyon an yon sèl kou, sou sèvè a tou: tout

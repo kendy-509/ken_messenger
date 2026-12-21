@@ -12,6 +12,7 @@ import 'app_settings.dart';
 import 'auth_gate.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
+import 'call_page.dart';
 import 'call_service.dart';
 import 'config.dart';
 import 'push_service.dart';
@@ -166,8 +167,13 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       navigatorKey: CallService.navigatorKey,
-      builder: (context, child) =>
+      builder: (context, child) => Stack(
+        children: [
           UpdateGate(child: child ?? const SizedBox.shrink()),
+          // Pwen 2: ti bul apèl la anlè tout paj yo.
+          const CallBubbleOverlay(),
+        ],
+      ),
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
