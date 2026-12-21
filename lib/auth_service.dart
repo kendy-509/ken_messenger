@@ -118,6 +118,20 @@ class AuthService {
     _publishContactNames();
   }
 
+  /// Pouse lis kontak aktyèl la bay tout ekran yo + kach offline
+  /// lan touswit, san tann realtime la. San sa, siprime/sove yon
+  /// kontak te chanje kach memwa a sèlman: lis la pa t rafrechi
+  /// si evènman realtime la pa rive, epi kontak siprime a te ka
+  /// reparèt apati kach offline lan apre redemaraj.
+  void _emitCachedContacts(String uid) {
+    final contacts = _cachedContacts;
+    if (contacts == null) return;
+    unawaited(OfflineCache.instance.saveMerged(uid, {'contacts': contacts}));
+    if (!_contactsController.isClosed) {
+      _contactsController.add(List<Map<String, dynamic>>.from(contacts));
+    }
+  }
+
   String? savedContactNameFor({required String phone, String? profileId}) {
     final uid = _tryUserId();
     if (uid == null || _cachedContactsUserId != uid) return null;
@@ -987,8 +1001,17 @@ class AuthService {
             .compareTo(((b['contact_name'] as String?) ?? '').toLowerCase()),
       );
       _cachedContacts = updated;
+    } else {
+      _cachedContacts = [
+        {
+          'owner_id': user.id,
+          'contact_name': cleanName,
+          'contact_phone': normalizedPhone,
+        },
+      ];
     }
     _publishContactNames();
+    _emitCachedContacts(user.id);
   }
 
   /// Siprime yon kontak anrejistre sou sèvè a (lis kontak yo / pwofil la).
@@ -1032,12 +1055,13 @@ class AuthService {
         if (pid != null && pid.isNotEmpty) _cachedNamesByProfileId.remove(pid);
       }
     }
-    if (_cachedContacts != null) {
-      _cachedContacts = _cachedContacts!
-          .where((c) => !variants.contains(c['contact_phone']?.toString()))
-          .toList();
-    }
+    _cachedContacts = (_cachedContacts ?? const <Map<String, dynamic>>[])
+        .where((c) => !variants.contains(c['contact_phone']?.toString()))
+        .toList();
     _publishContactNames();
+    // Lis la dwe disparèt touswit sou ekran an, san tann
+    // realtime la, epi kach offline lan pa dwe resisite l.
+    _emitCachedContacts(user.id);
   }
 
   /// Chèche moun ki nimewo yo kòmanse ak sa moun lan konpoze a,

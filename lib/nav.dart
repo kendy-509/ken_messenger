@@ -70,14 +70,28 @@ Future<T?> safePushNavigator<T>(
 Future<T?> _guarded<T>(
   BuildContext context,
   Object label,
-  Future<T?> Function() open,
-) {
-  if (!context.mounted) return Future<T?>.value(null);
+  Future<T?> Function() open, {
+  bool isRetry = false,
+}) async {
+  if (!context.mounted) return null;
   final key = (Navigator.of(context), ModalRoute.of(context), label);
-  if (!_openNavigations.add(key)) return Future<T?>.value(null);
-  return open().whenComplete(() {
+  if (!_openNavigations.add(key)) {
+    // Bouton mò: yon aksyon ki fèmen yon fèy/dialog epi louvri
+    // yon lòt menm etikèt la touswit (Transférer, Supprimer...)
+    // te vale an silans, paske gad la rete kenbe jous animasyon
+    // fèmti a fini. Nou re-eseye yon sèl fwa apre animasyon an:
+    // si premye a toujou louvri (doub peze), dezyèm lan rete
+    // inyore; si l te ap fèmen, nouvo a louvri nòmalman.
+    if (isRetry) return null;
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (!context.mounted) return null;
+    return _guarded<T>(context, label, open, isRetry: true);
+  }
+  try {
+    return await open();
+  } finally {
     _openNavigations.remove(key);
-  });
+  }
 }
 
 /// showDialog pwoteje: doub peze pa anpile 2 dialog menm jan an.

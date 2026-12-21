@@ -43,14 +43,15 @@ void main() {
     );
   }
 
-  testWidgets('san guardKey apa, lis transfere a pa janm parèt (bug la)',
+  testWidgets('san guardKey apa, lis la parèt apre re-esè gad la',
       (tester) async {
     await tester.pumpWidget(app(forwardGuardKey: null));
     await tester.tap(find.text('Menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Transférer'));
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
-    expect(find.text('Transférer à…'), findsNothing);
+    expect(find.text('Transférer à…'), findsOneWidget);
   });
 
   testWidgets('ak guardKey apa, lis transfere a parèt touswit',

@@ -480,11 +480,49 @@ class StatusService {
       emitCurrent();
     }
 
+    /// Revalide aksè statut yo sou sèvè a (RLS can_see_statuses):
+    /// si pwopriyetè a siprime moun lan nan kontak li, statut la
+    /// dwe disparèt sou telefòn moun lan san tann ekspire a, epi
+    /// li reparèt sèlman si yo re-anrejistre l. Stream lan pa
+    /// voye evènman lè se kontak la ki chanje, kidonk nou
+    /// re-mande lis la chak minit + sou resync. Offline: kach la
+    /// rete, okenn lis vid fo.
+    Future<void> refreshStatuses() async {
+      try {
+        final rows = await _client
+            .from('statuses')
+            .select()
+            .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+            .order('created_at', ascending: false)
+            .limit(300)
+            .timeout(const Duration(seconds: 15));
+        if (closed) return;
+        final next = rows
+            .map((r) => StatusItem.fromRow(Map<String, dynamic>.from(r)))
+            .where((i) => !i.isExpired)
+            .toList();
+        final currentIds = (_cachedItems ?? const <StatusItem>[])
+            .map((i) => i.id)
+            .toSet();
+        final nextIds = next.map((i) => i.id).toSet();
+        if (currentIds.length != nextIds.length ||
+            !currentIds.containsAll(nextIds)) {
+          _cachedItems = next;
+          _persistSoon();
+          unawaited(refreshProfiles());
+          emitCurrent();
+        }
+      } catch (_) {
+        // Offline: kach la rete sous afichaj la.
+      }
+    }
+
     void resync() {
       // Stream statuses la resinkronize pou kont li sou rekoneksyon;
       // views yo + non yo rafrechi isit la.
       unawaited(refreshSeen());
       unawaited(refreshProfiles());
+      unawaited(refreshStatuses());
       emitCurrent();
     }
 
@@ -502,6 +540,8 @@ class StatusService {
             _persistSoon();
             emitCurrent();
           }
+          // Aksè revoke (kontak siprime) disparèt nan 1 minit.
+          unawaited(refreshStatuses());
         });
         _resyncCallback = resync;
         if (_cachedItems != null) {
