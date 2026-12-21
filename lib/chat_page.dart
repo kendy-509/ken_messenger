@@ -4809,14 +4809,44 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
 
 /// Vue unique sou foto/videyo seleksyone a selman (Kendy):
 /// bouton « 1 » aksesib sou medya a + ti banye yon liy le aktive.
-class _ViewOnceOverlay extends StatelessWidget {
+class _ViewOnceOverlay extends StatefulWidget {
   const _ViewOnceOverlay({required this.armed, required this.onToggle});
 
   final bool armed;
   final VoidCallback onToggle;
 
   @override
+  State<_ViewOnceOverlay> createState() => _ViewOnceOverlayState();
+}
+
+class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
+  Timer? _bannerTimer;
+  bool _showBanner = false;
+
+  @override
+  void dispose() {
+    _bannerTimer?.cancel();
+    super.dispose();
+  }
+
+  void _tap() {
+    final turningOn = !widget.armed;
+    widget.onToggle();
+    _bannerTimer?.cancel();
+    if (turningOn) {
+      // Mesaj la paret 3 segond selman apre li soti (Kendy).
+      setState(() => _showBanner = true);
+      _bannerTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _showBanner = false);
+      });
+    } else {
+      setState(() => _showBanner = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final armed = widget.armed;
     final t = AppSettings.instance.t;
     return Stack(
       children: [
@@ -4830,7 +4860,7 @@ class _ViewOnceOverlay extends StatelessWidget {
               message: t('viewOnce'),
               child: GestureDetector(
                 key: const ValueKey('view-once-toggle'),
-                onTap: onToggle,
+                onTap: _tap,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
@@ -4886,7 +4916,7 @@ class _ViewOnceOverlay extends StatelessWidget {
                 child: child,
               ),
             ),
-            child: !armed
+            child: !_showBanner
                 ? const SizedBox.shrink(key: ValueKey('view-once-off'))
                 : Container(
                     key: const ValueKey('view-once-banner'),
