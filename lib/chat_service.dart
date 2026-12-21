@@ -17,6 +17,7 @@ import 'contact_display.dart';
 import 'offline_cache.dart';
 import 'push_service.dart';
 import 'shared_stream.dart';
+import 'video_compress_service.dart';
 
 /// Diskisyon Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 demo. Sèlman 2 patisipan yo ka li mesaj yo (RLS).
@@ -1199,7 +1200,9 @@ class ChatService {
     return '${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}';
   }
 
-  Map<String, dynamic> _messageRow(ChatMessage message, {String? mediaUrl}) => {
+  Map<String, dynamic> _messageRow(ChatMessage message,
+          {String? mediaUrl, int? mediaStartMs}) =>
+      {
         'id': message.id,
         'conversation_id': message.conversationId,
         'sender_id': message.senderId,
@@ -1207,7 +1210,8 @@ class ChatService {
         'body': message.body,
         if (mediaUrl != null || message.mediaUrl != null)
           'media_url': mediaUrl ?? message.mediaUrl,
-        if (message.kind == 'video') 'media_start_ms': message.mediaStartMs,
+        if (message.kind == 'video')
+          'media_start_ms': mediaStartMs ?? message.mediaStartMs,
         if (message.kind == 'video' || message.kind == 'voice')
           'duration_ms': message.durationMs,
         'reply_to': message.replyToId,
@@ -1227,6 +1231,7 @@ class ChatService {
   Future<Map<String, dynamic>?> _trySendPending(ChatMessage message) async {
     try {
       String? mediaUrl = message.mediaUrl;
+      int? effectiveStartMs;
       if ((message.kind == 'photo' || message.kind == 'video' || message.kind == 'voice' || message.kind == 'document') && mediaUrl == null) {
         // Medya an atant: monte fichye a anvan, chemen ak UUID
         // mesaj la (upsert: re-esè a pa kreye 2yèm fichye).
@@ -1237,7 +1242,34 @@ class ChatService {
           _ => 'audio/mp4',
         };
         final localPath = message.localMediaPath;
-        final localFile = localPath == null ? null : File(localPath);
+        var localFile = localPath == null ? null : File(localPath);
+        if (message.kind == 'video' &&
+            localFile != null &&
+            await localFile.exists()) {
+          // Konpresyon + trim 15 s vrèman sou telefòn lan
+          // anvan upload (pwoteje sèvè a): bul la deja parèt
+          // ak ti revèy la, moun lan pa bloke. Fichye
+          // konprese a rete bò kote orijinal la: yon re-esè
+          // pa re-konprese. Echèk konpresyon = orijinal la
+          // ale ak trim metadone a, mesaj la pa pèdi.
+          final cmpPath = '${localFile.path}.cmp.mp4';
+          if (await File(cmpPath).exists()) {
+            localFile = File(cmpPath);
+            effectiveStartMs = 0;
+          } else {
+            final compressed = await KenVideoCompressor.compressTrim(
+              sourcePath: localFile.path,
+              outputPath: cmpPath,
+              startMs: message.mediaStartMs,
+              segmentMs: 15000,
+            );
+            localFile = File(compressed.path);
+            effectiveStartMs = compressed.startMs;
+          }
+          if (await localFile.length() > maxVideoBytes) {
+            throw const FormatException('videoTooLarge');
+          }
+        }
         if (localFile != null && await localFile.exists()) {
           // Vag 2: upload apati fichye a dirèkteman, videyo a pa
           // janm chaje an RAM (25 Mo an memwa anvan = crash sou
@@ -1263,7 +1295,8 @@ class ChatService {
       }
       final inserted = await _client
           .from('messages')
-          .insert(_messageRow(message, mediaUrl: mediaUrl))
+          .insert(_messageRow(message,
+              mediaUrl: mediaUrl, mediaStartMs: effectiveStartMs))
           .select()
           .single()
           .timeout(const Duration(seconds: 20));
@@ -1323,6 +1356,8 @@ class ChatService {
           unawaited(
             File(localPath).delete().catchError((_) => File(localPath)),
           );
+          final cmp = File('$localPath.cmp.mp4');
+          unawaited(cmp.delete().catchError((_) => cmp));
         }
         // persistNow: si app la mouri touswit apre konfimasyon
         // sèvè a, pending la pa reparèt ak ti revèy la.
@@ -3078,7 +3113,10 @@ class ChatService {
   }) async {
     final source = File(filePath);
     final length = await source.length();
-    if (length > maxVideoBytes) {
+    // Sous la ka gwo: li konprese sou telefòn lan anvan
+    // upload (anviwon 2-3 MB sou sèvè a). Limit sous la
+    // pwoteje depo telefòn lan sèlman.
+    if (length > KenVideoCompressor.maxSourceBytes) {
       throw const FormatException('videoTooLarge');
     }
     final uid = myId;

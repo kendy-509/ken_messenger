@@ -147,85 +147,149 @@ class _OwnCircleState extends State<_OwnCircle> {
       builder: (context, snapshot) {
         final profile = snapshot.data ?? AuthService.instance.cachedMyProfile;
         final name = (profile?['display_name'] as String?) ?? '';
-        return Column(
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
+        // Piblikasyon an background VIZIB: bag pwogrè a vire
+        // otou foto a, « En cours… » anba sèk la. Klike sou
+        // sèk la = ekran « en cours » la anlè. Pa yon
+        // background kache moun pa wè.
+        return ValueListenableBuilder<List<PendingStatus>>(
+          valueListenable: StatusService.instance.pendingNotifier,
+          builder: (context, pending, _) {
+            final active = pending.where((j) => !j.isFailed).toList();
+            final failed = pending.where((j) => j.isFailed).toList();
+            final publishing = active.isNotEmpty;
+            final compressing = active.any(
+              (j) => j.phase == PendingStatusPhase.compressing,
+            );
+            final progress = compressing
+                ? active
+                    .where(
+                      (j) => j.phase == PendingStatusPhase.compressing,
+                    )
+                    .first
+                    .progress
+                : null;
+            return Column(
               children: [
-                GestureDetector(
-                  onTap: () {
-                    if (group == null) {
-                      showStatusCreateSheet(context, dark);
-                    } else {
-                      safePush(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => StatusViewerPage(
-                            groups: groups,
-                            initialGroup: groups.indexOf(group),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        if (pending.isNotEmpty) {
+                          safePush(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => PendingStatusPage(
+                                dark: dark,
+                                group: group,
+                                groups: groups,
+                              ),
+                            ),
+                          );
+                        } else if (group == null) {
+                          showStatusCreateSheet(context, dark);
+                        } else {
+                          safePush(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => StatusViewerPage(
+                                groups: groups,
+                                initialGroup: groups.indexOf(group),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: failed.isNotEmpty && !publishing
+                                    ? const Color(0xFFE5484D)
+                                    : group == null && !publishing
+                                        ? (dark
+                                            ? const Color(0xFF3A3A42)
+                                            : const Color(0xFFD8D8DE))
+                                        : (AdminService.instance.iAmAdmin
+                                            ? adminGold
+                                            : _blue),
+                                width: 2.6,
+                              ),
+                            ),
+                            child: PersonAvatar(
+                              name: name,
+                              radius: 29,
+                              photoUrl: profile?['photo_url'] as String?,
+                            ),
+                          ),
+                          if (publishing)
+                            SizedBox(
+                              width: 68,
+                              height: 68,
+                              child: CircularProgressIndicator(
+                                value: progress,
+                                strokeWidth: 3,
+                                color: _blue,
+                                backgroundColor: _blue.withValues(alpha: 0.18),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      right: -3,
+                      bottom: -3,
+                      child: GestureDetector(
+                        onTap: () => showStatusCreateSheet(context, dark),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: failed.isNotEmpty && !publishing
+                                ? const Color(0xFFE5484D)
+                                : _blue,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color:
+                                  dark ? const Color(0xFF0B0B0D) : Colors.white,
+                              width: 2,
+                            ),
+                          ),
+                          child: Icon(
+                            failed.isNotEmpty && !publishing
+                                ? Icons.priority_high_rounded
+                                : Icons.add_rounded,
+                            size: 19,
+                            color: Colors.white,
                           ),
                         ),
-                      );
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: group == null
-                            ? (dark
-                                ? const Color(0xFF3A3A42)
-                                : const Color(0xFFD8D8DE))
-                            : (AdminService.instance.iAmAdmin
-                                ? adminGold
-                                : _blue),
-                        width: 2.6,
                       ),
                     ),
-                    child: PersonAvatar(
-                      name: name,
-                      radius: 29,
-                      photoUrl: profile?['photo_url'] as String?,
-                    ),
-                  ),
+                  ],
                 ),
-                Positioned(
-                  right: -3,
-                  bottom: -3,
-                  child: GestureDetector(
-                    onTap: () => showStatusCreateSheet(context, dark),
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        color: _blue,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: dark ? const Color(0xFF0B0B0D) : Colors.white,
-                          width: 2,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.add_rounded,
-                        size: 19,
-                        color: Colors.white,
-                      ),
-                    ),
+                const SizedBox(height: 6),
+                Text(
+                  publishing
+                      ? t('statusPublishingShort')
+                      : failed.isNotEmpty
+                          ? t('statusPublishFailed')
+                          : t('you'),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: publishing || failed.isNotEmpty ? 11 : 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: failed.isNotEmpty && !publishing
+                        ? const Color(0xFFE5484D)
+                        : fg,
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              t('you'),
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
-            ),
-          ],
+            );
+          },
         );
       },
     );
@@ -964,6 +1028,296 @@ class _StatusVoiceWaveformState extends State<StatusVoiceWaveform>
 }
 
 /// Statut tèks: 6 background Kendy yo, koulè tèks, pibliye.
+/// Ekran « en cours » la: lè moun lan klike sou sèk pa l la
+/// pandan yon statut ap pibliye an background, li wè anlè
+/// ekran an « Publication en cours… » ak ba pwogrè a, aperçu
+/// statut la, epi li ka soti, statut la kontinye ale nòmal.
+/// Si piblikasyon an echwe: erè a vizib, bouton Réessayer +
+/// Supprimer. Pa yon background kache.
+class PendingStatusPage extends StatelessWidget {
+  const PendingStatusPage({
+    super.key,
+    required this.dark,
+    required this.group,
+    required this.groups,
+  });
+
+  final bool dark;
+  final StatusGroup? group;
+  final List<StatusGroup> groups;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final bg = dark ? const Color(0xFF0B0B0D) : Colors.white;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    return Scaffold(
+      backgroundColor: bg,
+      body: SafeArea(
+        child: ValueListenableBuilder<List<PendingStatus>>(
+          valueListenable: StatusService.instance.pendingNotifier,
+          builder: (context, pending, _) {
+            return Column(
+              children: [
+                Row(
+                  children: [
+                    _CloseButton(light: dark, enabled: true),
+                    const Spacer(),
+                  ],
+                ),
+                Expanded(
+                  child: pending.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                color: Color(0xFF0E9F6E),
+                                size: 52,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                t('statusPublished'),
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: fg,
+                                ),
+                              ),
+                              if (group != null) ...[
+                                const SizedBox(height: 18),
+                                FilledButton(
+                                  onPressed: () {
+                                    safePop(context);
+                                    safePush(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => StatusViewerPage(
+                                          groups: groups,
+                                          initialGroup: groups.indexOf(group!),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: _blue,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: Text(t('status')),
+                                ),
+                              ],
+                            ],
+                          ),
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+                          children: [
+                            for (final job in pending)
+                              _PendingStatusCard(
+                                key: ValueKey(job.id),
+                                job: job,
+                                dark: dark,
+                              ),
+                          ],
+                        ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _PendingStatusCard extends StatelessWidget {
+  const _PendingStatusCard({super.key, required this.job, required this.dark});
+
+  final PendingStatus job;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final failed = job.isFailed;
+    final compressing = job.phase == PendingStatusPhase.compressing;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF1C1C20) : const Color(0xFFF4F4F7),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Banyè « en cours » la ANLÈ kat la, jan Kendy mande l.
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 13, 16, 11),
+            color: failed
+                ? const Color(0xFFE5484D).withValues(alpha: 0.12)
+                : _blue.withValues(alpha: 0.10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      failed
+                          ? Icons.error_outline_rounded
+                          : Icons.cloud_upload_outlined,
+                      size: 20,
+                      color: failed ? const Color(0xFFE5484D) : _blue,
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        failed
+                            ? t('statusPublishFailed')
+                            : t('statusPublishing'),
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: failed ? const Color(0xFFE5484D) : fg,
+                        ),
+                      ),
+                    ),
+                    if (!failed && compressing)
+                      Text(
+                        '${(job.progress * 100).round()} %',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: failed
+                        ? 0
+                        : compressing
+                            ? job.progress
+                            : null,
+                    minHeight: 6,
+                    color: failed ? const Color(0xFFE5484D) : _blue,
+                    backgroundColor: (failed ? const Color(0xFFE5484D) : _blue)
+                        .withValues(alpha: 0.18),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _preview(context),
+          if (job.caption.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                job.caption,
+                style: TextStyle(fontSize: 15, color: fg),
+              ),
+            ),
+          if (failed)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () =>
+                          StatusService.instance.retryPending(job.id),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _blue,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 48),
+                      ),
+                      child: Text(t('retry')),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          StatusService.instance.discardPending(job.id),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFE5484D),
+                        minimumSize: const Size(0, 48),
+                      ),
+                      child: Text(t('deleteStatus')),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            const SizedBox(height: 14),
+        ],
+      ),
+    );
+  }
+
+  Widget _preview(BuildContext context) {
+    switch (job.kind) {
+      case 'photo':
+        final path = job.localPath;
+        if (path == null) return const SizedBox(height: 40);
+        return Image.file(
+          File(path),
+          height: 320,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox(height: 40),
+        );
+      case 'video':
+        return Container(
+          height: 220,
+          color: Colors.black,
+          child: const Center(
+            child: Icon(
+              Icons.play_circle_fill_rounded,
+              color: Colors.white,
+              size: 64,
+            ),
+          ),
+        );
+      case 'voice':
+        return const SizedBox(
+          height: 110,
+          child: Center(
+            child: Icon(Icons.mic_rounded, color: _blue, size: 44),
+          ),
+        );
+      default:
+        return Container(
+          height: 220,
+          decoration: BoxDecoration(
+            image: DecorationImage(
+              image: AssetImage(
+                statusBackgrounds[job.bgIndex.clamp(0, 5)],
+              ),
+              fit: BoxFit.cover,
+            ),
+          ),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            job.caption,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Color(job.textColor),
+            ),
+          ),
+        );
+    }
+  }
+}
+
 class StatusTextPage extends StatefulWidget {
   const StatusTextPage({super.key, required this.dark});
 
@@ -999,13 +1353,15 @@ class _StatusTextPageState extends State<StatusTextPage> {
     if (text.isEmpty || _busy) return;
     setState(() => _busy = true);
     try {
-      await StatusService.instance.publishText(
+      // Background vizib: anfile, soti touswit, pwogrè a sou
+      // sèk pa w la anlè Akèy la.
+      await StatusService.instance.enqueueText(
         text: text,
         textColor: _color,
         bgIndex: _bg,
       );
       if (!mounted) return;
-      _toast(context, AppSettings.instance.t('statusPublished'));
+      _toast(context, AppSettings.instance.t('statusPublishing'));
       safePop(context);
     } catch (_) {
       if (!mounted) return;
@@ -1156,13 +1512,13 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
     try {
       final bytes = await widget.file.readAsBytes();
       final ext = widget.file.name.split('.').last.toLowerCase();
-      await StatusService.instance.publishPhoto(
+      await StatusService.instance.enqueuePhoto(
         bytes: bytes,
         extension: ext.isEmpty ? 'jpg' : ext,
         caption: _caption.text,
       );
       if (!mounted) return;
-      _toast(context, AppSettings.instance.t('statusPublished'));
+      _toast(context, AppSettings.instance.t('statusPublishing'));
       safePop(context);
     } catch (_) {
       if (!mounted) return;
@@ -1284,14 +1640,15 @@ class _StatusVideoPageState extends State<StatusVideoPage> {
     setState(() => _busy = true);
     try {
       final ext = widget.file.name.split('.').last.toLowerCase();
-      await StatusService.instance.publishVideoFile(
+      await StatusService.instance.enqueueVideo(
         filePath: widget.file.path,
         extension: ext.isEmpty ? 'mp4' : ext,
         caption: _caption.text,
         startMs: (_startSec * 1000).round(),
+        sourceDurationMs: _controller?.value.duration.inMilliseconds ?? 0,
       );
       if (!mounted) return;
-      _toast(context, AppSettings.instance.t('statusPublished'));
+      _toast(context, AppSettings.instance.t('statusPublishing'));
       safePop(context);
     } catch (_) {
       if (!mounted) return;
@@ -1532,12 +1889,12 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
     setState(() => _busy = true);
     try {
       final bytes = await File(path).readAsBytes();
-      await StatusService.instance.publishVoice(
+      await StatusService.instance.enqueueVoice(
         bytes: bytes,
         durationMs: (_seconds.clamp(1, 30)) * 1000,
       );
       if (!mounted) return;
-      _toast(context, AppSettings.instance.t('statusPublished'));
+      _toast(context, AppSettings.instance.t('statusPublishing'));
       safePop(context);
     } catch (_) {
       if (!mounted) return;

@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'app_settings.dart';
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
@@ -13,6 +14,7 @@ import 'config.dart';
 import 'contact_display.dart';
 import 'offline_cache.dart';
 import 'shared_stream.dart';
+import 'video_compress_service.dart';
 
 /// Statut Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 local, 0 demo. Yon statut dire 24 èdtan, apre sa li disparèt.
@@ -267,6 +269,83 @@ List<StatusViewer> buildLikers(
   return likers;
 }
 
+/// Etap yon piblikasyon statut an background.
+enum PendingStatusPhase { queued, compressing, uploading, failed }
+
+/// Yon statut k ap pibliye an background (lòd Kendy 2026-12-21):
+/// moun lan peze Pibliye, li ka soti touswit, statut la ale
+/// nòmalman. Pwogrè a VIZIB sou sèk pa l la anlè Akèy la, epi
+/// lè li klike sou li, li wè « en cours » anlè ekran an.
+/// Travay la sove sou telefòn lan: si app la fèmen, li
+/// reprann lè li relouvri. Se pa yon background kache.
+class PendingStatus {
+  PendingStatus({
+    required this.id,
+    required this.ownerId,
+    required this.kind,
+    required this.caption,
+    this.textColor = 0xFF111114,
+    this.bgIndex = 0,
+    this.localPath,
+    this.extension = '',
+    this.startMs = 0,
+    this.durationMs = 5000,
+    this.sourceDurationMs = 0,
+    this.phase = PendingStatusPhase.queued,
+    this.progress = 0,
+  });
+
+  final String id;
+  final String ownerId;
+
+  /// 'text' | 'photo' | 'video' | 'voice'
+  final String kind;
+  final String caption;
+  final int textColor;
+  final int bgIndex;
+  final String? localPath;
+  final String extension;
+  final int startMs;
+  final int durationMs;
+  final int sourceDurationMs;
+  PendingStatusPhase phase;
+
+  /// 0..1 pandan konpresyon an; upload la pa bay pousantaj.
+  double progress;
+
+  bool get isFailed => phase == PendingStatusPhase.failed;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'owner_id': ownerId,
+        'kind': kind,
+        'caption': caption,
+        'text_color': textColor,
+        'bg_index': bgIndex,
+        'local_path': localPath,
+        'extension': extension,
+        'start_ms': startMs,
+        'duration_ms': durationMs,
+        'source_duration_ms': sourceDurationMs,
+      };
+
+  factory PendingStatus.fromJson(Map<String, dynamic> json) {
+    return PendingStatus(
+      id: json['id'].toString(),
+      ownerId: json['owner_id'].toString(),
+      kind: json['kind'].toString(),
+      caption: (json['caption'] as String?) ?? '',
+      textColor: (json['text_color'] as num?)?.toInt() ?? 0xFF111114,
+      bgIndex: (json['bg_index'] as num?)?.toInt() ?? 0,
+      localPath: json['local_path'] as String?,
+      extension: (json['extension'] as String?) ?? '',
+      startMs: (json['start_ms'] as num?)?.toInt() ?? 0,
+      durationMs: (json['duration_ms'] as num?)?.toInt() ?? 5000,
+      sourceDurationMs: (json['source_duration_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class StatusService {
   StatusService._();
   static final StatusService instance = StatusService._();
@@ -295,6 +374,12 @@ class StatusService {
   final Set<String> _likeInFlight = {};
   final Map<String, ({String statusId, String messageId})> _replyAttempts = {};
 
+  /// Piblikasyon statut an background, vizib sou sèk pa moun lan.
+  final ValueNotifier<List<PendingStatus>> pendingNotifier =
+      ValueNotifier<List<PendingStatus>>(const []);
+  bool _processingPending = false;
+  bool _pendingLoaded = false;
+
   void _ensureCacheOwner(String? uid) {
     if (_cacheOwnerId == uid) return;
     _cacheOwnerId = uid;
@@ -304,6 +389,13 @@ class StatusService {
     _cachedProfilesById = const {};
     _replyAttempts.clear();
     _likeInFlight.clear();
+    _pendingLoaded = false;
+    if (pendingNotifier.value.any((j) => j.ownerId != uid)) {
+      pendingNotifier.value = [
+        for (final j in pendingNotifier.value)
+          if (j.ownerId == uid) j,
+      ];
+    }
     _groupsShared?.reset();
     _groupsShared = null;
     for (final shared in List.of(_viewersShared.values)) {
@@ -322,10 +414,14 @@ class StatusService {
     if (uid == null) return;
     _ensureCacheOwner(uid);
     await _loadPersisted(uid);
+    await _loadPending(uid);
   }
 
   /// Resinkronize statut yo (rekoneksyon / retou devan app la).
-  void resync() => _resyncCallback?.call();
+  void resync() {
+    _resyncCallback?.call();
+    unawaited(_processPending());
+  }
 
   /// Kach pèsistan ranje statut la (kopi senkronize, sèvè a rete
   /// verite a): ranje a parèt enstantane apre relouvri, san flash.
@@ -382,6 +478,7 @@ class StatusService {
     final uid = myId;
     if (uid == null) return Stream.value(const []);
     _ensureCacheOwner(uid);
+    unawaited(_loadPending(uid));
     return (_groupsShared ??= SharedStream<List<StatusGroup>>(
       () => _groupsSource(uid),
       onTeardown: () => _groupsShared = null,
@@ -685,6 +782,333 @@ class StatusService {
         .select()
         .timeout(const Duration(seconds: 15));
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('publicationRefused'));
+  }
+
+  // ---------------------------------------------------------------
+  // Piblikasyon an background VIZIB (2026-12-21)
+  // ---------------------------------------------------------------
+
+  void _notifyPending() {
+    pendingNotifier.value = List<PendingStatus>.of(pendingNotifier.value);
+  }
+
+  Future<void> _persistPending() async {
+    final uid = _cacheOwnerId ?? myId;
+    if (uid == null) return;
+    try {
+      await OfflineCache.instance.saveMerged(uid, {
+        'status_pending': [
+          for (final j in pendingNotifier.value)
+            if (j.ownerId == uid) j.toJson(),
+        ],
+      });
+    } catch (_) {}
+  }
+
+  /// Reprann travay ki te sove yo (app la te fèmen pandan
+  /// piblikasyon an): yo reparèt sou sèk la epi yo kontinye.
+  Future<void> _loadPending(String uid) async {
+    if (_pendingLoaded) return;
+    _pendingLoaded = true;
+    try {
+      final data = await OfflineCache.instance.load(uid);
+      final raw = data?['status_pending'];
+      if (raw is List && raw.isNotEmpty) {
+        final jobs = [
+          for (final r in raw)
+            if (r is Map) PendingStatus.fromJson(Map<String, dynamic>.from(r)),
+        ].where((j) => j.ownerId == uid).toList();
+        // Medya ki disparèt sou disk la: travay la pa ka ale,
+        // li make echwe (vizib), li pa disparèt an silans.
+        for (final job in jobs) {
+          final path = job.localPath;
+          if (job.kind != 'text' &&
+              (path == null || !await File(path).exists())) {
+            job.phase = PendingStatusPhase.failed;
+          }
+        }
+        final known = pendingNotifier.value.map((j) => j.id).toSet();
+        pendingNotifier.value = [
+          ...pendingNotifier.value,
+          for (final j in jobs)
+            if (!known.contains(j.id)) j,
+        ];
+        unawaited(_processPending());
+      }
+    } catch (_) {}
+  }
+
+  Future<Directory> _pendingDir() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final pending = Directory('${dir.path}/pending_status');
+    await pending.create(recursive: true);
+    return pending;
+  }
+
+  String _newJobId() =>
+      '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+
+  Future<PendingStatus> _enqueue(PendingStatus job) async {
+    pendingNotifier.value = [...pendingNotifier.value, job];
+    await _persistPending();
+    unawaited(_processPending());
+    return job;
+  }
+
+  /// Anfile yon statut tèks: paj la ka fèmen touswit apre.
+  Future<PendingStatus> enqueueText({
+    required String text,
+    required int textColor,
+    required int bgIndex,
+  }) async {
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    return _enqueue(PendingStatus(
+      id: _newJobId(),
+      ownerId: uid,
+      kind: 'text',
+      caption: text.trim(),
+      textColor: textColor,
+      bgIndex: bgIndex,
+      durationMs: 5000,
+    ));
+  }
+
+  /// Anfile yon statut foto: bytes yo sove sou telefòn lan
+  /// anvan paj la fèmen, upload la fèt an background.
+  Future<PendingStatus> enqueuePhoto({
+    required List<int> bytes,
+    required String extension,
+    required String caption,
+  }) async {
+    if (bytes.length > ChatService.maxPhotoBytes) {
+      throw const FormatException('photoTooLarge');
+    }
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    final id = _newJobId();
+    final ext = extension.isEmpty ? 'jpg' : extension;
+    final file = File('${(await _pendingDir()).path}/$id.$ext');
+    await file.writeAsBytes(bytes, flush: true);
+    return _enqueue(PendingStatus(
+      id: id,
+      ownerId: uid,
+      kind: 'photo',
+      caption: caption.trim(),
+      localPath: file.path,
+      extension: ext,
+      durationMs: 5000,
+    ));
+  }
+
+  /// Anfile yon statut videyo: fichye a kopye sou telefòn lan,
+  /// konpresyon + trim 14 s + upload fèt an background vizib.
+  Future<PendingStatus> enqueueVideo({
+    required String filePath,
+    required String extension,
+    required String caption,
+    required int startMs,
+    int sourceDurationMs = 0,
+  }) async {
+    final source = File(filePath);
+    if (await source.length() > KenVideoCompressor.maxSourceBytes) {
+      throw const FormatException('videoTooLarge');
+    }
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    final id = _newJobId();
+    final ext = extension.isEmpty ? 'mp4' : extension;
+    final copy = File('${(await _pendingDir()).path}/$id.$ext');
+    await source.copy(copy.path);
+    return _enqueue(PendingStatus(
+      id: id,
+      ownerId: uid,
+      kind: 'video',
+      caption: caption.trim(),
+      localPath: copy.path,
+      extension: ext,
+      startMs: startMs,
+      durationMs: 14000,
+      sourceDurationMs: sourceDurationMs,
+    ));
+  }
+
+  /// Anfile yon statut vokal.
+  Future<PendingStatus> enqueueVoice({
+    required List<int> bytes,
+    required int durationMs,
+  }) async {
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    final id = _newJobId();
+    final file = File('${(await _pendingDir()).path}/$id.m4a');
+    await file.writeAsBytes(bytes, flush: true);
+    return _enqueue(PendingStatus(
+      id: id,
+      ownerId: uid,
+      kind: 'voice',
+      caption: '',
+      localPath: file.path,
+      extension: 'm4a',
+      durationMs: durationMs,
+    ));
+  }
+
+  /// Re-eseye yon piblikasyon ki echwe (bouton sou ekran an).
+  void retryPending(String id) {
+    for (final job in pendingNotifier.value) {
+      if (job.id == id && job.isFailed) {
+        job.phase = PendingStatusPhase.queued;
+        job.progress = 0;
+      }
+    }
+    _notifyPending();
+    unawaited(_processPending());
+  }
+
+  /// Efase yon piblikasyon an atant, sou desizyon moun lan.
+  Future<void> discardPending(String id) async {
+    final jobs = pendingNotifier.value.where((j) => j.id == id).toList();
+    pendingNotifier.value = [
+      for (final j in pendingNotifier.value)
+        if (j.id != id) j,
+    ];
+    await _persistPending();
+    for (final job in jobs) {
+      await _deleteJobFiles(job);
+    }
+  }
+
+  Future<void> _deleteJobFiles(PendingStatus job) async {
+    final path = job.localPath;
+    if (path == null) return;
+    for (final candidate in [path, '$path.cmp.mp4']) {
+      try {
+        await File(candidate).delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Trete file a youn apre lòt: konprese (videyo), monte,
+  /// pibliye. Echèk = travay la rete vizib ak bouton re-esè,
+  /// li pa janm disparèt an silans.
+  Future<void> _processPending() async {
+    if (_processingPending) return;
+    _processingPending = true;
+    try {
+      while (true) {
+        final uid = myId;
+        if (uid == null) return;
+        final next = pendingNotifier.value
+            .where(
+                (j) => j.ownerId == uid && j.phase == PendingStatusPhase.queued)
+            .firstOrNull;
+        if (next == null) return;
+        try {
+          await _runJob(next);
+          pendingNotifier.value = [
+            for (final j in pendingNotifier.value)
+              if (j.id != next.id) j,
+          ];
+          await _persistPending();
+          await _deleteJobFiles(next);
+          _resyncCallback?.call();
+        } catch (_) {
+          next.phase = PendingStatusPhase.failed;
+          next.progress = 0;
+          _notifyPending();
+          await _persistPending();
+        }
+      }
+    } finally {
+      _processingPending = false;
+    }
+  }
+
+  Future<void> _runJob(PendingStatus job) async {
+    switch (job.kind) {
+      case 'text':
+        job.phase = PendingStatusPhase.uploading;
+        _notifyPending();
+        await _insertStatus({
+          'kind': 'text',
+          'text_content': job.caption,
+          'text_color': job.textColor,
+          'bg_index': job.bgIndex,
+          'duration_ms': 5000,
+        });
+      case 'photo':
+        job.phase = PendingStatusPhase.uploading;
+        _notifyPending();
+        final bytes = await File(job.localPath!).readAsBytes();
+        final url = await _uploadMedia(bytes, job.extension, 'image/jpeg');
+        await _insertStatus({
+          'kind': 'photo',
+          'text_content': job.caption,
+          'media_url': url,
+          'duration_ms': 5000,
+        });
+      case 'voice':
+        job.phase = PendingStatusPhase.uploading;
+        _notifyPending();
+        final bytes = await File(job.localPath!).readAsBytes();
+        final url = await _uploadMedia(bytes, 'm4a', 'audio/mp4');
+        await _insertStatus({
+          'kind': 'voice',
+          'media_url': url,
+          'duration_ms': job.durationMs,
+        });
+      case 'video':
+        // Konpresyon + trim vrèman sou telefòn lan anvan
+        // upload: sèvè a resevwa anviwon 2-3 MB sèlman.
+        job.phase = PendingStatusPhase.compressing;
+        job.progress = 0;
+        _notifyPending();
+        final compressed = await KenVideoCompressor.compressTrim(
+          sourcePath: job.localPath!,
+          outputPath: '${job.localPath}.cmp.mp4',
+          startMs: job.startMs,
+          segmentMs: 14000,
+          sourceDurationMs: job.sourceDurationMs,
+          onProgress: (p) {
+            job.progress = p;
+            _notifyPending();
+          },
+        );
+        job.phase = PendingStatusPhase.uploading;
+        job.progress = 1;
+        _notifyPending();
+        final file = File(compressed.path);
+        if (await file.length() > ChatService.maxVideoBytes) {
+          throw const FormatException('videoTooLarge');
+        }
+        final uid = myId;
+        if (uid == null) {
+          throw AuthException(AppSettings.instance.t('notSignedIn'));
+        }
+        final unique =
+            '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+        final path = '$uid/$unique.mp4';
+        await _client.storage
+            .from('statuses')
+            .upload(path, file,
+                fileOptions: const FileOptions(contentType: 'video/mp4'))
+            .timeout(const Duration(seconds: 120));
+        final url = _client.storage.from('statuses').getPublicUrl(path);
+        await _insertStatus({
+          'kind': 'video',
+          'text_content': job.caption,
+          'media_url': url,
+          'media_start_ms': compressed.startMs,
+          'duration_ms': 14000,
+        });
+      default:
+        throw StateError('unknown status kind ${job.kind}');
+    }
   }
 
   Future<void> publishText({
