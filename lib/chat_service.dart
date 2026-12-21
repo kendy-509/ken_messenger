@@ -215,12 +215,23 @@ class ChatMessage {
         value == null ? null : DateTime.parse(value.toString()).toLocal();
     final deletedEveryone = row['deleted_for_everyone_at'] != null ||
         row['_deleted_everyone'] == true;
+    final rawKind = row['kind']?.toString() ?? 'text';
+    final rawBody = row['body']?.toString() ?? '';
+    // Kat kontak la pa janm paret kom teks JSON brit (Kendy):
+    // si kind la pedi/ansyen epi body a se JSON kontak la,
+    // nou rekonet li kom kat kontak la.
+    final kind = !deletedEveryone &&
+            rawKind == 'text' &&
+            rawBody.startsWith('{') &&
+            decodeContactCard(rawBody) != null
+        ? 'contact'
+        : rawKind;
     return ChatMessage(
       id: row['id'].toString(),
       conversationId: row['conversation_id'].toString(),
       senderId: row['sender_id'].toString(),
-      kind: deletedEveryone ? 'text' : ((row['kind']?.toString()) ?? 'text'),
-      body: deletedEveryone ? '' : ((row['body']?.toString()) ?? ''),
+      kind: deletedEveryone ? 'text' : kind,
+      body: deletedEveryone ? '' : rawBody,
       mediaUrl: deletedEveryone ? null : row['media_url']?.toString(),
       mediaStartMs: (row['media_start_ms'] as num?)?.toInt() ?? 0,
       durationMs: (row['duration_ms'] as num?)?.toInt() ?? 0,

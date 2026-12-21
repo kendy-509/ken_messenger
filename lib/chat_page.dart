@@ -829,51 +829,106 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                 ),
                 Flexible(
-                  child: StreamBuilder<List<ConversationSummary>>(
-                    stream: ChatService.instance.summariesStream(),
-                    builder: (context, snapshot) {
-                      final items = (snapshot.data ?? const [])
-                          .where((s) => s.conversationId != _conversationId)
-                          .toList();
-                      if (items.isEmpty) {
-                        return Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(t('noResults'),
-                              style: TextStyle(color: p.sub)),
-                        );
-                      }
-                      return ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: items.length,
-                        itemBuilder: (context, i) {
-                          final item = items[i];
-                          return ListTile(
-                            leading: PersonAvatar(
-                              name: item.otherName,
-                              radius: 22,
-                              photoUrl: item.otherPhotoUrl,
-                            ),
-                            title: Text(item.otherName,
-                                style: TextStyle(
-                                    color: p.fg,
-                                    fontWeight: FontWeight.w700)),
-                            subtitle: Text(item.otherPhone,
-                                style: TextStyle(color: p.sub)),
-                            onTap: () async {
-                              if (!safePop(sheetContext)) return;
-                              try {
-                                await ChatService.instance.forwardMessage(
-                                  message,
-                                  item.conversationId,
-                                );
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(t('forwarded'))),
-                                  );
-                                }
-                              } catch (e) {
-                                _showError(e);
-                              }
+                  child: StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: AuthService.instance.contactsStream(),
+                    builder: (context, contactSnapshot) {
+                      return StreamBuilder<List<ConversationSummary>>(
+                        stream: ChatService.instance.summariesStream(),
+                        builder: (context, snapshot) {
+                          // Lis kontak Ken Messenger yo an premye
+                          // (Kendy): transfere bay nenpot kontak
+                          // anrejistre, menm si diskisyon an poko
+                          // egziste; diskisyon ki deja la yo apre.
+                          final byId = <String,
+                              ({
+                            String name,
+                            String phone,
+                            String? photoUrl,
+                            String? conversationId
+                          })>{};
+                          for (final c in contactSnapshot.data ?? const []) {
+                            final profileId = c['profile_id']?.toString();
+                            if (profileId == null ||
+                                profileId.isEmpty ||
+                                profileId == widget.otherId) {
+                              continue;
+                            }
+                            final phone =
+                                c['contact_phone']?.toString() ?? '';
+                            byId[profileId] = (
+                              name: c['contact_name']?.toString() ?? phone,
+                              phone: phone,
+                              photoUrl: c['photo_url']?.toString(),
+                              conversationId: null,
+                            );
+                          }
+                          // Selman kontak ki sou Ken Messenger yo
+                          // paret (Kendy): diskisyon yo sevi selman
+                          // pou jwenn conversationId kontak la, yo
+                          // pa ajoute moun ki pa nan kontak yo.
+                          for (final item in snapshot.data ?? const []) {
+                            final existing = byId[item.otherId];
+                            if (existing == null) continue;
+                            byId[item.otherId] = (
+                              name: existing.name,
+                              phone: existing.phone,
+                              photoUrl: existing.photoUrl ?? item.otherPhotoUrl,
+                              conversationId: item.conversationId,
+                            );
+                          }
+                          final items = byId.entries.toList()
+                            ..sort((a, b) => a.value.name
+                                .toLowerCase()
+                                .compareTo(b.value.name.toLowerCase()));
+                          if (items.isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(t('noResults'),
+                                  style: TextStyle(color: p.sub)),
+                            );
+                          }
+                          return ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: items.length,
+                            itemBuilder: (context, i) {
+                              final entry = items[i];
+                              final item = entry.value;
+                              return ListTile(
+                                leading: PersonAvatar(
+                                  name: item.name,
+                                  radius: 22,
+                                  photoUrl: item.photoUrl,
+                                ),
+                                title: Text(item.name,
+                                    style: TextStyle(
+                                        color: p.fg,
+                                        fontWeight: FontWeight.w700)),
+                                subtitle: Text(item.phone,
+                                    style: TextStyle(color: p.sub)),
+                                onTap: () async {
+                                  if (!safePop(sheetContext)) return;
+                                  try {
+                                    final conversationId =
+                                        item.conversationId ??
+                                            await ChatService.instance
+                                                .conversationWith(entry.key);
+                                    await ChatService.instance
+                                        .forwardMessage(
+                                      message,
+                                      conversationId,
+                                    );
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                            content: Text(t('forwarded'))),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    _showError(e);
+                                  }
+                                },
+                              );
                             },
                           );
                         },
@@ -3358,7 +3413,12 @@ class ChatBubble extends StatelessWidget {
     }
     // Pwen 9: we-yon-sel-fwa lot moun lan poko louvri = kat
     // « 1 » a; apre louvri, kontni an disparèt pou tout tan.
-    if (message.viewOnce && !mine) {
+    // Vue unique: foto/videyo a pa janm paret nan bul la, ni
+    // pou moun ki voye l la ni pou lot moun lan (Kendy): se
+    // chan klikab ak ti siy « 1 » an selman; lot moun lan klike,
+    // medya a louvri gran plan yon sel fwa, apre li pa janm
+    // ka louvri anko.
+    if (message.viewOnce) {
       if (message.isViewOnceOpened) {
         return _ViewOnceOpenedLabel(textColor: textColor);
       }
@@ -3751,12 +3811,12 @@ class _SheetOption extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(26),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           child: Row(
             children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.14),
                   shape: BoxShape.circle,
@@ -4897,8 +4957,8 @@ class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
         ),
         Positioned(
           left: 14,
-          right: 70,
-          bottom: 18,
+          right: 14,
+          bottom: 66,
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 320),
             transitionBuilder: (child, animation) => FadeTransition(
@@ -4927,14 +4987,19 @@ class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
                       ),
                       borderRadius: BorderRadius.circular(18),
                     ),
-                    child: Text(
-                      t('viewOnceBanner'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                    // Yon sel liy, teks la paret net (Kendy):
+                    // FittedBox la retresi l olye li koupe l.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        t('viewOnceBanner'),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
@@ -5486,7 +5551,9 @@ class _ViewOnceCardState extends State<_ViewOnceCard> {
   bool _opening = false;
 
   Future<void> _open() async {
-    if (_opening) return;
+    // Moun ki voye l la pa ka louvri l: klike a pa konsome
+    // vue unique la, se lot moun lan selman ki louvri l.
+    if (widget.mine || _opening) return;
     setState(() => _opening = true);
     final t = AppSettings.instance.t;
     try {
