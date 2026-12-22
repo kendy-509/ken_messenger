@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'app_settings.dart';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
