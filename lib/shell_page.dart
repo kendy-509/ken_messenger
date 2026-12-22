@@ -11,6 +11,7 @@ import 'auth_service.dart';
 import 'call_service.dart';
 import 'chat_page.dart';
 import 'chat_service.dart';
+import 'live_location_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'profile_page.dart';
@@ -210,6 +211,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                           child: FilledButton(
                             onPressed: () async {
                               try {
+                                await LiveLocationService.instance.stopAll();
                                 await ChatService.instance
                                     .clearAccountCache();
                                 await AuthService.instance.signOut();
@@ -1019,44 +1021,53 @@ class _HomeTabState extends State<_HomeTab> {
                             return _emptyHomeCard(context, dark, t);
                           }
                           final archivedCount = archived.isEmpty ? 0 : 1;
-                          return ListView.builder(
-                            padding: const EdgeInsets.only(bottom: 116),
-                            itemCount:
-                                archivedCount +
-                                summaries.length +
-                                otherContacts.length,
-                            itemBuilder: (context, index) {
+                          // Fade dou 20 px anlè lis la, anba tit
+                          // Discussions la: kat yo fonn dousman
+                          // lè yo defile monte anba tit la.
+                          return ListTopFade(
+                            height: 20,
+                            child: ListView.builder(
+                              padding: const EdgeInsets.only(bottom: 116),
+                              itemCount:
+                                  archivedCount +
+                                  summaries.length +
+                                  otherContacts.length,
+                              itemBuilder: (context, index) {
                               if (archivedCount == 1 && index == 0) {
-                                return _ArchivedTile(
-                                  dark: dark,
-                                  count: archived.length,
-                                  onTap: () => safePush(
-                                    context,
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => _ArchivedPage(dark: dark),
+                                  return _ArchivedTile(
+                                    dark: dark,
+                                    count: archived.length,
+                                    onTap: () => safePush(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => _ArchivedPage(dark: dark),
+                                      ),
                                     ),
-                                  ),
+                                  );
+                                }
+                                final i = index - archivedCount;
+                                if (i < summaries.length) {
+                                  final summary = summaries[i];
+                                  return KeyedSubtree(
+                                    key: ValueKey(summary.conversationId),
+                                    child: _summaryTile(context, summary),
+                                  );
+                                }
+                                final c = otherContacts[i - summaries.length];
+                                return PersonTile(
+                                  key: ValueKey('contact-${c['contact_phone']}'),
+                                  dark: dark,
+                                  name: (c['contact_name'] as String?) ?? '',
+                                  phone: (c['contact_phone'] as String?) ?? '',
+                                  photoUrl: c['photo_url'] as String?,
+                                  calleeId: c['profile_id'] as String?,
+                                  // Kontak san diskisyon: aksyon an anba
+                                  // non an, pa nimewo a.
+                                  subtitle: t('sendMessageAction'),
+                                  isAdmin: c['is_admin'] == true,
                                 );
-                              }
-                              final i = index - archivedCount;
-                              if (i < summaries.length) {
-                                final summary = summaries[i];
-                                return KeyedSubtree(
-                                  key: ValueKey(summary.conversationId),
-                                  child: _summaryTile(context, summary),
-                                );
-                              }
-                              final c = otherContacts[i - summaries.length];
-                              return PersonTile(
-                                key: ValueKey('contact-${c['contact_phone']}'),
-                                dark: dark,
-                                name: (c['contact_name'] as String?) ?? '',
-                                phone: (c['contact_phone'] as String?) ?? '',
-                                photoUrl: c['photo_url'] as String?,
-                                calleeId: c['profile_id'] as String?,
-                                isAdmin: c['is_admin'] == true,
-                              );
-                            },
+                              },
+                            ),
                           );
                         },
                       );
@@ -1174,7 +1185,8 @@ class _HomeTabState extends State<_HomeTab> {
 String chatPreview(ConversationSummary summary) {
   final t = AppSettings.instance.t;
   final m = summary.lastMessage;
-  if (m == null) return summary.otherPhone;
+  // San mesaj: aksyon an, pa nimewo a (nimewo a pa yon aperçu).
+  if (m == null) return t('sendMessageAction');
   if (m.deletedForEveryone) return t('messageDeleted');
   final prefix = m.senderId == ChatService.instance.myId
       ? '${t('you')} : '
@@ -1185,6 +1197,8 @@ String chatPreview(ConversationSummary summary) {
     'voice' => '$prefix🎤 ${t('voiceMessage')}',
     'contact' => '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
     'document' => '$prefix📄 ${m.body}',
+    'location' => '$prefix${t('locationPreview')}',
+    'live_location' => '$prefix${t('liveLocationPreview')}',
     'missed_call' => '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix${m.body}',
   };

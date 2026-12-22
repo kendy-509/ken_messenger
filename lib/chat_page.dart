@@ -32,6 +32,9 @@ import 'status_service.dart';
 import 'voice_player_service.dart';
 import 'phone_contacts_service.dart';
 import 'r2_media_service.dart';
+import 'live_location_service.dart';
+import 'location_message.dart';
+import 'location_picker_page.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -1036,6 +1039,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   onTap: () {
                     if (!safePop(sheetContext)) return;
                     _pickDocument();
+                  },
+                ),
+                _SheetOption(
+                  dark: widget.dark,
+                  icon: Icons.location_on_rounded,
+                  color: const Color(0xFFEF4444),
+                  title: t('location'),
+                  onTap: () async {
+                    if (!safePop(sheetContext)) return;
+                    final convId = _conversationId;
+                    if (convId == null) return;
+                    final sent = await openLocationPicker(
+                      context,
+                      conversationId: convId,
+                    );
+                    if (sent && mounted) _scrollToBottom();
                   },
                 ),
               ],
@@ -2226,6 +2245,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   if (widget.support) _supportWelcomeBanner(t, p),
                   if (!widget.support && convId != null)
                     _gameInviteBanner(convId, t, p),
+                  if (convId != null) _liveLocationBanner(convId, t, p),
                   Expanded(
                     child: Stack(
                       fit: StackFit.expand,
@@ -2333,6 +2353,81 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ],
               ),
       ),
+    );
+  }
+
+  /// Vag 1 #15: banyè pataj pozisyon an dirèk mwen an, ak
+  /// dekont la + bouton Arrêter. Li disparèt poukont li lè
+  /// pataj la fini/ekspire (sèvis la notifye activeShares).
+  Widget _liveLocationBanner(
+    String convId,
+    String Function(String) t,
+    _Palette p,
+  ) {
+    return ValueListenableBuilder<Map<String, LiveLocationState>>(
+      valueListenable: LiveLocationService.instance.activeShares,
+      builder: (context, shares, _) {
+        final share = shares[convId];
+        if (share == null) return const SizedBox.shrink();
+        return StreamBuilder<DateTime>(
+          stream: Stream<DateTime>.periodic(
+            const Duration(seconds: 20),
+            (_) => DateTime.now(),
+          ),
+          builder: (context, tick) {
+            final minutes = liveRemainingMinutes(
+              share.expiresAt,
+              tick.data ?? DateTime.now(),
+            );
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 7, 10, 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFF22C55E).withValues(alpha: 0.12),
+                border: Border(
+                  bottom: BorderSide(color: p.fg.withValues(alpha: 0.06)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF22C55E),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      '${t('livePosition')} · ${t('liveRemaining').replaceAll('{n}', '$minutes')}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: p.fg,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        LiveLocationService.instance.stop(convId),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFFEF4444),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 34),
+                    ),
+                    child: Text(
+                      t('stopLocation'),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -3015,104 +3110,110 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       }
                       return false;
                     },
-                    child: ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                      itemCount: displayed.length,
-                      itemBuilder: (context, i) {
-                        final message = displayed[i];
-                        final mine = message.isMine(_myId);
-                        final previous = i > 0 ? displayed[i - 1] : null;
-                        final next =
-                            i + 1 < displayed.length ? displayed[i + 1] : null;
-                        final newDay = previous == null ||
-                            previous.createdAt.day != message.createdAt.day ||
-                            previous.createdAt.month !=
-                                message.createdAt.month ||
-                            previous.createdAt.year != message.createdAt.year;
-                        final lastOfGroup =
-                            next == null || next.senderId != message.senderId;
-                        return Column(
-                          key: ValueKey(message.id),
-                          children: [
-                            if (newDay)
-                              _DateChip(
-                                dark: widget.dark,
-                                date: message.createdAt,
-                              ),
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _selecting
-                                  ? () => _toggleSelected(message)
-                                  : null,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: _selectedIds.contains(message.id)
-                                      ? _blue.withValues(alpha: 0.14)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(18),
+                    // Fade dou 16 px anlè lis mesaj la, anba banyè
+                    // kadna a; +12 px espas anba lis la (14 -> 26)
+                    // pou dènye bul la respire anwo chan ekriti a.
+                    child: ListTopFade(
+                      height: 16,
+                      child: ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
+                        itemCount: displayed.length,
+                        itemBuilder: (context, i) {
+                          final message = displayed[i];
+                          final mine = message.isMine(_myId);
+                          final previous = i > 0 ? displayed[i - 1] : null;
+                          final next =
+                              i + 1 < displayed.length ? displayed[i + 1] : null;
+                          final newDay = previous == null ||
+                              previous.createdAt.day != message.createdAt.day ||
+                              previous.createdAt.month !=
+                                  message.createdAt.month ||
+                              previous.createdAt.year != message.createdAt.year;
+                          final lastOfGroup =
+                              next == null || next.senderId != message.senderId;
+                          return Column(
+                            key: ValueKey(message.id),
+                            children: [
+                              if (newDay)
+                                _DateChip(
+                                  dark: widget.dark,
+                                  date: message.createdAt,
                                 ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (_selecting)
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          left: 2,
-                                          right: 6,
-                                          top: 10,
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _selecting
+                                    ? () => _toggleSelected(message)
+                                    : null,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: _selectedIds.contains(message.id)
+                                        ? _blue.withValues(alpha: 0.14)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (_selecting)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            left: 2,
+                                            right: 6,
+                                            top: 10,
+                                          ),
+                                          child: Icon(
+                                            _selectedIds.contains(message.id)
+                                                ? Icons.check_circle_rounded
+                                                : Icons.circle_outlined,
+                                            size: 22,
+                                            color:
+                                                _selectedIds.contains(message.id)
+                                                    ? _blue
+                                                    : _Palette(widget.dark).sub,
+                                          ),
                                         ),
-                                        child: Icon(
-                                          _selectedIds.contains(message.id)
-                                              ? Icons.check_circle_rounded
-                                              : Icons.circle_outlined,
-                                          size: 22,
-                                          color:
-                                              _selectedIds.contains(message.id)
-                                                  ? _blue
-                                                  : _Palette(widget.dark).sub,
+                                      Expanded(
+                                        child: AbsorbPointer(
+                                          absorbing: _selecting,
+                                          child: ChatBubble(
+                                            dark: widget.dark,
+                                            message: message,
+                                            mine: mine,
+                                            otherOnline: otherOnline,
+                                            showAvatar: !mine && lastOfGroup,
+                                            otherName: _displayName,
+                                            otherPhotoUrl:
+                                                _otherPhotoUrl ?? widget.photoUrl,
+                                            replyPreview: _replyPreview(
+                                                message, messagesById),
+                                            highlight:
+                                                searching ? _searchQuery : '',
+                                            otherId: widget.otherId,
+                                            otherPhone: widget.phone,
+                                            onTap: () => _selecting
+                                                ? _toggleSelected(message)
+                                                : message.failed
+                                                    ? _showFailedActions(message)
+                                                    : _showMessageActions(
+                                                        message),
+                                            onLongPress: () => _selecting
+                                                ? _toggleSelected(message)
+                                                : message.failed
+                                                    ? _showFailedActions(message)
+                                                    : _showMessageActions(
+                                                        message),
+                                          ),
                                         ),
                                       ),
-                                    Expanded(
-                                      child: AbsorbPointer(
-                                        absorbing: _selecting,
-                                        child: ChatBubble(
-                                          dark: widget.dark,
-                                          message: message,
-                                          mine: mine,
-                                          otherOnline: otherOnline,
-                                          showAvatar: !mine && lastOfGroup,
-                                          otherName: _displayName,
-                                          otherPhotoUrl:
-                                              _otherPhotoUrl ?? widget.photoUrl,
-                                          replyPreview: _replyPreview(
-                                              message, messagesById),
-                                          highlight:
-                                              searching ? _searchQuery : '',
-                                          otherId: widget.otherId,
-                                          otherPhone: widget.phone,
-                                          onTap: () => _selecting
-                                              ? _toggleSelected(message)
-                                              : message.failed
-                                                  ? _showFailedActions(message)
-                                                  : _showMessageActions(
-                                                      message),
-                                          onLongPress: () => _selecting
-                                              ? _toggleSelected(message)
-                                              : message.failed
-                                                  ? _showFailedActions(message)
-                                                  : _showMessageActions(
-                                                      message),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        );
-                      },
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -3519,6 +3620,20 @@ class ChatBubble extends StatelessWidget {
         return _ContactCard(message: message, mine: mine, dark: dark);
       case 'document':
         return _DocumentCard(message: message, mine: mine, dark: dark);
+      case 'location':
+      case 'live_location':
+        final payload = decodeLocationPayload(message.body);
+        if (payload == null) return _highlightedText(message.body, textColor);
+        return LocationBubble(
+          payload: payload,
+          isLiveKind: message.kind == liveLocationKind,
+          isMine: mine,
+          senderName: mine ? null : otherName,
+          senderPhotoUrl: mine ? null : otherPhotoUrl,
+          onStopLive: mine
+              ? () => LiveLocationService.instance.stop(message.conversationId)
+              : null,
+        );
       case 'missed_call':
         return _MissedCallCard(
           message: message,

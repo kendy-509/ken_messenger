@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -56,10 +57,22 @@ class CallService {
   int? _signalChannelSeq;
   String? _listeningUserId;
 
+  /// Service foreground Android `mediaProjection` (natif, zéro
+  /// nouveau package) : il doit TOURNER avant
+  /// `setScreenShareEnabled(true)` sur Android 14+, le manifest
+  /// seul ne suffit pas.
+  static const MethodChannel _screenShareChannel = MethodChannel(
+    'ken_messenger/screen_share',
+  );
+
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _roomListener;
   lk.LocalVideoTrack? _localVideoTrack;
   lk.RemoteVideoTrack? _remoteVideoTrack;
+  lk.LocalVideoTrack? _localScreenTrack;
+  lk.RemoteVideoTrack? _remoteScreenTrack;
+  bool _screenShareBusy = false;
+  bool _screenShareFgsRunning = false;
 
   Route<void>? _callRoute;
   String? _activeCallId;
@@ -89,6 +102,12 @@ class CallService {
 
   lk.LocalVideoTrack? get localVideoTrack => _localVideoTrack;
   lk.RemoteVideoTrack? get remoteVideoTrack => _remoteVideoTrack;
+
+  /// Piste écran local, séparée de la caméra.
+  lk.LocalVideoTrack? get localScreenTrack => _localScreenTrack;
+
+  /// Piste écran du correspondant, séparée de sa caméra.
+  lk.RemoteVideoTrack? get remoteScreenTrack => _remoteScreenTrack;
 
   /// Démarre l'écoute des appels entrants pour l'utilisateur connecté.
   Future<void> startListening() async {
@@ -645,7 +664,9 @@ class CallService {
       final pubs = _room?.localParticipant?.videoTrackPublications;
       if (pubs != null) {
         for (final pub in pubs) {
-          if (pub.track is lk.LocalVideoTrack) {
+          // Caméra uniquement : ne jamais basculer la piste écran.
+          if (pub.source == lk.TrackSource.camera &&
+              pub.track is lk.LocalVideoTrack) {
             track = pub.track as lk.LocalVideoTrack;
             break;
           }
@@ -660,6 +681,125 @@ class CallService {
         nextFront ? lk.CameraPosition.front : lk.CameraPosition.back,
       );
       state.value = state.value.copyWith(frontCamera: nextFront);
+    } catch (_) {}
+  }
+
+  /// Partage d'écran (#11) : confirmation d'abord, puis service
+  /// foreground `mediaProjection`, puis seulement la piste LiveKit.
+  /// Disponible aussi en appel audio connecté. Si l'utilisateur
+  /// annule la demande Android, retour silencieux à l'appel
+  /// normal ; un vrai échec affiche `screenShareFailed`.
+  Future<void> toggleScreenShare(BuildContext context) async {
+    if (state.value.localScreenSharing) {
+      await stopScreenShare();
+      return;
+    }
+    if (state.value.phase != CallPhase.connected ||
+        _room?.localParticipant == null ||
+        _screenShareBusy) {
+      return;
+    }
+    final t = AppSettings.instance.t;
+    final confirmed = await safeShowDialog<bool>(
+      context: context,
+      guardKey: 'screen-share-confirm',
+      builder: (ctx) => AlertDialog(
+        title: Text(t('shareScreenConfirmTitle')),
+        content: Text(t('shareScreenConfirmBody')),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(ctx, false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => safePop(ctx, true),
+            child: Text(t('startSharing')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await _startScreenShare(context);
+  }
+
+  Future<void> _startScreenShare(BuildContext context) async {
+    final seq = _sessionSeq;
+    final lp = _room?.localParticipant;
+    if (lp == null ||
+        state.value.phase != CallPhase.connected ||
+        _screenShareBusy) {
+      return;
+    }
+    _screenShareBusy = true;
+    try {
+      // 1) Service foreground mediaProjection EN COURS d'abord
+      //    (obligatoire Android 14+ avant la capture).
+      final started =
+          await _screenShareChannel.invokeMethod<bool>('start') ?? false;
+      if (!started) {
+        throw StateError('screen share foreground service refused');
+      }
+      _screenShareFgsRunning = true;
+      // Laisse le service passer réellement au premier plan avant
+      // la capture (démarrage Android asynchrone).
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (seq != _sessionSeq) {
+        await _stopScreenShareFgs();
+        return;
+      }
+      // 2) Piste écran LiveKit : Android demande alors la
+      //    permission MediaProjection à l'utilisateur.
+      await lp.setScreenShareEnabled(
+        true,
+        screenShareCaptureOptions: const lk.ScreenShareCaptureOptions(
+          params: lk.VideoParametersPresets.screenShareH1080FPS15,
+        ),
+      );
+      if (seq != _sessionSeq) {
+        try {
+          await lp.setScreenShareEnabled(false);
+        } catch (_) {}
+        await _stopScreenShareFgs();
+        return;
+      }
+      state.value = state.value.copyWith(localScreenSharing: true);
+      _syncRoomMediaTracks(seq);
+    } catch (e) {
+      await _stopScreenShareFgs();
+      if (seq == _sessionSeq && state.value.localScreenSharing) {
+        state.value = state.value.copyWith(localScreenSharing: false);
+      }
+      // Annulation Android par l'utilisateur : aucune erreur rouge.
+      if (CallLogic.isScreenShareCancelledError(e)) return;
+      if (seq == _sessionSeq && context.mounted) {
+        _showSnack(context, AppSettings.instance.t('screenShareFailed'));
+      }
+    } finally {
+      _screenShareBusy = false;
+    }
+  }
+
+  /// Arrête le partage local : piste LiveKit d'abord, service
+  /// foreground ensuite. Sûr à appeler même sans partage actif.
+  Future<void> stopScreenShare() async {
+    final lp = _room?.localParticipant;
+    if (lp != null && state.value.localScreenSharing) {
+      try {
+        await lp.setScreenShareEnabled(false);
+      } catch (_) {}
+    }
+    if (state.value.localScreenSharing) {
+      state.value = state.value.copyWith(localScreenSharing: false);
+    }
+    await _stopScreenShareFgs();
+    _syncRoomMediaTracks(_sessionSeq);
+  }
+
+  Future<void> _stopScreenShareFgs() async {
+    if (!_screenShareFgsRunning) return;
+    _screenShareFgsRunning = false;
+    try {
+      await _screenShareChannel.invokeMethod<bool>('stop');
     } catch (_) {}
   }
 
@@ -913,43 +1053,106 @@ class CallService {
     } catch (_) {}
   }
 
+  static CallTrackSource _trackSourceOf(lk.TrackSource source) {
+    switch (source) {
+      case lk.TrackSource.camera:
+        return CallTrackSource.camera;
+      case lk.TrackSource.microphone:
+        return CallTrackSource.microphone;
+      case lk.TrackSource.screenShareVideo:
+        return CallTrackSource.screenShareVideo;
+      case lk.TrackSource.screenShareAudio:
+        return CallTrackSource.screenShareAudio;
+      case lk.TrackSource.unknown:
+        return CallTrackSource.unknown;
+    }
+  }
+
   void _syncRoomMediaTracks(int seq) {
     final room = _room;
     if (room == null || seq != _sessionSeq) return;
 
-    lk.LocalVideoTrack? nextLocal;
+    // Caméra et écran séparés par la source de chaque publication :
+    // l'écran partagé ne remplace ni le PiP caméra ni
+    // `hasRemoteVideo`, et la caméra coupée n'arrête pas l'écran.
     final lp = room.localParticipant;
-    if (lp != null && !state.value.cameraOff) {
-      for (final pub in lp.videoTrackPublications) {
-        final track = pub.track;
-        if (!pub.muted && track is lk.LocalVideoTrack) {
-          nextLocal = track;
-          break;
-        }
+    final localSelection = CallLogic.selectVideoTracks<lk.LocalVideoTrack>(
+      lp == null
+          ? const []
+          : [
+              for (final pub in lp.videoTrackPublications)
+                if (pub.track is lk.LocalVideoTrack)
+                  (
+                    source: _trackSourceOf(pub.source),
+                    muted: pub.muted ||
+                        (pub.source == lk.TrackSource.camera &&
+                            state.value.cameraOff),
+                    subscribed: true,
+                    track: pub.track as lk.LocalVideoTrack,
+                  ),
+            ],
+    );
+
+    var remoteSelection = const CallVideoTrackSelection<lk.RemoteVideoTrack>();
+    for (final participant in room.remoteParticipants.values) {
+      final selection = CallLogic.selectVideoTracks<lk.RemoteVideoTrack>([
+        for (final pub in participant.videoTrackPublications)
+          if (pub.track is lk.RemoteVideoTrack)
+            (
+              source: _trackSourceOf(pub.source),
+              muted: pub.muted,
+              subscribed: pub.subscribed,
+              track: pub.track as lk.RemoteVideoTrack,
+            ),
+      ]);
+      remoteSelection = CallVideoTrackSelection<lk.RemoteVideoTrack>(
+        camera: remoteSelection.camera ?? selection.camera,
+        screen: remoteSelection.screen ?? selection.screen,
+      );
+      if (remoteSelection.camera != null && remoteSelection.screen != null) {
+        break;
       }
     }
 
-    lk.RemoteVideoTrack? nextRemote;
-    for (final participant in room.remoteParticipants.values) {
-      for (final pub in participant.videoTrackPublications) {
-        final track = pub.track;
-        if (pub.subscribed && !pub.muted && track is lk.RemoteVideoTrack) {
-          nextRemote = track;
-          break;
-        }
-      }
-      if (nextRemote != null) break;
-    }
+    final nextLocal = localSelection.camera;
+    final nextLocalScreen = localSelection.screen;
+    final nextRemote = remoteSelection.camera;
+    final nextRemoteScreen = remoteSelection.screen;
 
     final hasRemoteVideo = nextRemote != null;
+    final remoteScreenSharing = nextRemoteScreen != null;
+    // Pendant le démarrage, l'état posé par _startScreenShare fait
+    // foi ; ensuite, la piste publiée est la vérité (arrêt depuis
+    // l'interface système Android = piste retirée = partage fini).
+    final localScreenSharing = _screenShareBusy
+        ? state.value.localScreenSharing
+        : nextLocalScreen != null;
+    final localShareEnded =
+        state.value.localScreenSharing && !localScreenSharing;
+
     final changed = !identical(_localVideoTrack, nextLocal) ||
         !identical(_remoteVideoTrack, nextRemote) ||
-        state.value.hasRemoteVideo != hasRemoteVideo;
+        !identical(_localScreenTrack, nextLocalScreen) ||
+        !identical(_remoteScreenTrack, nextRemoteScreen) ||
+        state.value.hasRemoteVideo != hasRemoteVideo ||
+        state.value.localScreenSharing != localScreenSharing ||
+        state.value.remoteScreenSharing != remoteScreenSharing;
 
     _localVideoTrack = nextLocal;
     _remoteVideoTrack = nextRemote;
-    if (state.value.hasRemoteVideo != hasRemoteVideo) {
-      state.value = state.value.copyWith(hasRemoteVideo: hasRemoteVideo);
+    _localScreenTrack = nextLocalScreen;
+    _remoteScreenTrack = nextRemoteScreen;
+    if (state.value.hasRemoteVideo != hasRemoteVideo ||
+        state.value.localScreenSharing != localScreenSharing ||
+        state.value.remoteScreenSharing != remoteScreenSharing) {
+      state.value = state.value.copyWith(
+        hasRemoteVideo: hasRemoteVideo,
+        localScreenSharing: localScreenSharing,
+        remoteScreenSharing: remoteScreenSharing,
+      );
+    }
+    if (localShareEnded) {
+      unawaited(_stopScreenShareFgs());
     }
     if (changed) {
       mediaVersion.value++;
@@ -1380,6 +1583,10 @@ class CallService {
     if (seq != _sessionSeq && state.value.phase == CallPhase.idle) return;
     _sessionSeq++;
 
+    // Fin d'appel = fin du partage d'écran et de son service
+    // foreground, quelle que soit la raison de la fin.
+    _screenShareBusy = false;
+    await _stopScreenShareFgs();
     await _tones.stop();
     _ringTimeoutTimer?.cancel();
     _ringTimeoutTimer = null;
@@ -1425,6 +1632,8 @@ class CallService {
       state.value = state.value.copyWith(
         phase: CallPhase.ended,
         endReason: reason,
+        localScreenSharing: false,
+        remoteScreenSharing: false,
       );
       _autoCloseTimer = Timer(autoCloseDelay, () {
         _closeCallPage();
@@ -1437,6 +1646,8 @@ class CallService {
     lk.Room? room,
     lk.EventsListener<lk.RoomEvent>? listener,
   ) async {
+    // Room jamais devenue active : aucun partage ne doit survivre.
+    await _stopScreenShareFgs();
     if (listener != null) {
       try {
         await listener.dispose();
@@ -1455,6 +1666,9 @@ class CallService {
   Future<void> _disposeLiveKitResources() async {
     _localVideoTrack = null;
     _remoteVideoTrack = null;
+    _localScreenTrack = null;
+    _remoteScreenTrack = null;
+    await _stopScreenShareFgs();
     mediaVersion.value++;
 
     final listener = _roomListener;

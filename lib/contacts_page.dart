@@ -19,6 +19,7 @@ import 'contact_display.dart';
 import 'country_picker.dart';
 import 'nav.dart';
 import 'phone_contacts_service.dart';
+import 'qr_profile_page.dart';
 
 /// New Chat + New Contact: lis zanmi pwofesyonèl, rechèch, konpoze nimewo.
 /// Tout sou sèvè Supabase la: 0 local, 0 demo.
@@ -426,6 +427,33 @@ class PersonAvatar extends StatelessWidget {
   }
 }
 
+/// Fade dou anlè yon lis: premye [height] px yo pase de transparan
+/// a opak, rès lis la rete opak nèt (gradient la rete kole anlè
+/// viewport la, li pa defile ak kontni an). ShaderMask pa bloke
+/// ni manyen ni scroll la; wotè a rete piti pou premye kat la
+/// pa janm envizib lè lis la anwo nèt.
+class ListTopFade extends StatelessWidget {
+  const ListTopFade({super.key, required this.height, required this.child});
+
+  /// Wotè zòn fade la an px (pa egzanp 20 anlè Discussions,
+  /// 16 anlè lis mesaj diskisyon an).
+  final double height;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.transparent, Colors.black],
+      ).createShader(Rect.fromLTWH(rect.left, rect.top, rect.width, height)),
+      child: child,
+    );
+  }
+}
+
 /// Yon moun nan lis la: foto an sèk, non, nimewo, ikon mesaj + apèl.
 class PersonTile extends StatelessWidget {
   const PersonTile({
@@ -453,7 +481,11 @@ class PersonTile extends StatelessWidget {
   final String? photoUrl;
   final String? calleeId;
 
-  /// Dènye mesaj la (lis diskisyon Akèy la); si li vid, nimewo a parèt.
+  /// Dènye mesaj la (lis diskisyon Akèy la) oswa aksyon an
+  /// (« Envoyer un message » san diskisyon). Lè li bay, se li ki
+  /// parèt, nimewo a pa janm reparèt anba l. Fallback nimewo a
+  /// sèlman lè li null/vid: lis kontak/rechèch la, kote nimewo a
+  /// nòmal anba non an.
   final String? subtitle;
 
   /// Aperçu mesaj siprime: ti ikon diskre + tèks italik dous,
@@ -1151,6 +1183,17 @@ class _NewChatPageState extends State<NewChatPage> {
                 icon: Icon(Icons.sync_rounded, color: p.fg),
               );
             },
+          ),
+          IconButton(
+            onPressed: () => safePush(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    QrProfilePage(dark: widget.dark, initialTab: 1),
+              ),
+            ),
+            tooltip: t('scanQr'),
+            icon: Icon(Icons.qr_code_scanner_rounded, color: p.fg),
           ),
           IconButton(
             onPressed: () => safePush(

@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'admin_service.dart';
 import 'cached_image.dart';
 import 'ken_log.dart';
+import 'location_message.dart';
 import 'auth_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
@@ -70,7 +71,9 @@ class ChatMessage {
   final String conversationId;
   final String senderId;
 
-  /// 'text' | 'photo' | 'video' | 'voice' | 'contact' | 'document' | 'missed_call'
+  /// 'text' | 'photo' | 'video' | 'voice' | 'contact' | 'document' |
+  /// 'missed_call' | 'location' | 'live_location' (body JSON, gade
+  /// location_message.dart; okenn medya, okenn upload)
   final String kind;
   final String body;
   final String? mediaUrl;
@@ -386,7 +389,7 @@ List<ChatMessage> searchChatMessages(List<ChatMessage> messages, String query) {
   return [
     for (final m in messages)
       if (!m.deletedForEveryone &&
-          (m.body.toLowerCase().contains(q) ||
+          ((!isLocationKind(m.kind) && m.body.toLowerCase().contains(q)) ||
               (m.kind == 'contact' &&
                   (decodeContactCard(m.body)?.name.toLowerCase().contains(q) ?? false))))
         m,
@@ -3225,6 +3228,91 @@ class ChatService {
     unawaited(flushPending());
   }
 
+  /// Vag 1 #15: voye yon pozisyon fiks. Body JSON selman
+  /// (location_message.dart), okenn medya/upload: menm chemen
+  /// an atant ak teks la (ti revey, pati otomatikman san net).
+  Future<void> sendLocation(
+    String conversationId, {
+    required double lat,
+    required double lng,
+    double accuracy = 0,
+    String? replyToId,
+    bool forwarded = false,
+  }) async {
+    if (!validCoordinates(lat, lng)) {
+      throw StateError(AppSettings.instance.t('locationFailed'));
+    }
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final message = ChatMessage(
+      id: _newMessageId(),
+      conversationId: conversationId,
+      senderId: uid,
+      kind: locationKind,
+      body: encodeLocationPayload(
+        LocationPayload(lat: lat, lng: lng, accuracy: accuracy),
+      ),
+      mediaUrl: null,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: replyToId,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+      forwarded: forwarded,
+    );
+    _queuePending(message);
+    unawaited(flushPending());
+  }
+
+  /// Vag 1 #15: voye mesaj pozisyon an direk la. Liy
+  /// live_locations la deja kreye pa LiveLocationService;
+  /// isit la se mesaj la selman (liveId + expiresAt nan body a).
+  Future<void> sendLiveLocation(
+    String conversationId, {
+    required String liveId,
+    required double lat,
+    required double lng,
+    double accuracy = 0,
+    required DateTime expiresAt,
+  }) async {
+    if (!validCoordinates(lat, lng) || liveId.isEmpty) {
+      throw StateError(AppSettings.instance.t('locationFailed'));
+    }
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final message = ChatMessage(
+      id: _newMessageId(),
+      conversationId: conversationId,
+      senderId: uid,
+      kind: liveLocationKind,
+      body: encodeLocationPayload(
+        LocationPayload(
+          lat: lat,
+          lng: lng,
+          accuracy: accuracy,
+          liveId: liveId,
+          expiresAt: expiresAt,
+        ),
+      ),
+      mediaUrl: null,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: null,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+    );
+    _queuePending(message);
+    unawaited(flushPending());
+  }
+
   /// Pwen 7: voye yon dokiman, limit 10 Mo (body = non fichye a).
   Future<void> sendDocument(
     String conversationId, {
@@ -3264,6 +3352,23 @@ class ChatService {
         await sendContact(conversationId,
             name: card.name, phone: card.phone,
             photoUrl: message.mediaUrl, profileId: card.profileId);
+      case 'location':
+      case 'live_location':
+        // Pozisyon fiks la transfere jan l ye a. Yon live pa
+        // transfere an direk bay yon lot moun: se snapshot fiks
+        // denye pozisyon konnen an ki pati (liveId/expiresAt retire).
+        final payload = decodeLocationPayload(message.body);
+        if (payload == null) {
+          throw StateError(AppSettings.instance.t('error'));
+        }
+        final snapshot = payload.asFixedSnapshot();
+        await sendLocation(
+          conversationId,
+          lat: snapshot.lat,
+          lng: snapshot.lng,
+          accuracy: snapshot.accuracy,
+          forwarded: true,
+        );
       case 'photo':
       case 'video':
       case 'voice':

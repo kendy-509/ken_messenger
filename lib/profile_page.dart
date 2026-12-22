@@ -8,9 +8,11 @@ import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
+import 'live_location_service.dart';
 import 'update_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
+import 'qr_profile_page.dart';
 import 'security_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
@@ -151,6 +153,30 @@ class _ProfilePageState extends State<ProfilePage> {
                                 style: TextStyle(fontSize: 14, color: sub),
                               ),
                             ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        // Vag 1 #4: bouton ikòn QR pwòp nan kat
+                        // pwofil la (pa yon ranje anplis ki pouse
+                        // opsyon yo anba).
+                        Material(
+                          color: const Color(0xFF2F7CF6)
+                              .withValues(alpha: dark ? 0.20 : 0.10),
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                            onPressed: () =>
+                                _push(context, QrProfilePage(dark: dark)),
+                            tooltip: t('qrProfile'),
+                            icon: const Icon(
+                              Icons.qr_code_2_rounded,
+                              color: Color(0xFF2F7CF6),
+                              size: 24,
+                            ),
+                            constraints: const BoxConstraints.tightFor(
+                              width: 46,
+                              height: 46,
+                            ),
+                            padding: EdgeInsets.zero,
                           ),
                         ),
                       ],
@@ -339,6 +365,7 @@ class _ProfilePageState extends State<ProfilePage> {
     if (ok != true || !context.mounted) return;
     try {
       // Dekoneksyon eksplisit sèlman: kach kont lan efase.
+      await LiveLocationService.instance.stopAll();
       await ChatService.instance.clearAccountCache();
       await AuthService.instance.signOut();
     } catch (_) {

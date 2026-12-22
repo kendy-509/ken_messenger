@@ -75,6 +75,29 @@ class MainActivity : FlutterActivity() {
                 UpdateDownloadService.eventSink = null
             }
         })
+        // Pataj ekran apèl la (#11): sèvis foreground
+        // mediaProjection an dwe kouri ANVAN LiveKit lanse
+        // capture la (Android 14+). Dart rele start, apre
+        // setScreenShareEnabled(true), epi stop lè pataj la fini.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/screen_share")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> result.success(startScreenShareService())
+                    "stop" -> {
+                        // stopService mache menm app la an background
+                        // (onDestroy retire notifikasyon an).
+                        try {
+                            stopService(
+                                Intent(this, ScreenShareService::class.java)
+                            )
+                        } catch (e: Exception) {
+                            // Sèvis la pa t ap kouri: anyen pou kanpe.
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         // Vue unique: FLAG_SECURE bloke screenshot, anrejistreman
         // ekran ak aperçu Recents pandan medya a vizib. Dart
         // aktive l anvan viewer a, dezaktive l apre.
@@ -202,6 +225,22 @@ class MainActivity : FlutterActivity() {
             if (android.os.Build.VERSION.SDK_INT >=
                 android.os.Build.VERSION_CODES.O
             ) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /// Lanse sèvis foreground mediaProjection pataj ekran an.
+    private fun startScreenShareService(): Boolean {
+        val intent = Intent(this, ScreenShareService::class.java)
+            .setAction(ScreenShareService.ACTION_START)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
             } else {
                 startService(intent)

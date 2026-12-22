@@ -772,6 +772,37 @@ class AuthService {
     return Map<String, dynamic>.from(profile);
   }
 
+  /// Pwofil piblik yon moun pa id li (QR prive a): sèlman id,
+  /// non, foto ak règ « kache an liy » la. Nimewo telefòn lan
+  /// pa janm mande ni retounen isit la. Null = kont lan pa
+  /// egziste; erè rezo/sèvè a monte bay moun k ap rele a.
+  Future<Map<String, dynamic>?> findPublicProfileById(String userId) async {
+    final id = userId.trim();
+    if (id.isEmpty) return null;
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await _client
+          .from('profiles')
+          .select('id, display_name, photo_url, privacy_hide_online')
+          .eq('id', id)
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // Kolòn privacy_hide_online lan ka poko egziste si SQL vi
+      // prive a poko kouri: nou re-eseye san li olye nou di
+      // pwofil la pa egziste. Si se rezo a ki tonbe, dezyèm
+      // requête la ap echwe tou epi erè a monte.
+      rows = await _client
+          .from('profiles')
+          .select('id, display_name, photo_url')
+          .eq('id', id)
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
+    }
+    if (rows.isEmpty) return null;
+    return Map<String, dynamic>.from(rows.first);
+  }
+
   /// Kontak sove yo, an tan reyèl depi sèvè a (tab contacts).
   /// Chak kontak anrichi ak foto pwofil la si nimewo a gen kont.
   SharedStream<List<Map<String, dynamic>>>? _contactsShared;

@@ -16,6 +16,25 @@ enum CallPhase {
   ended,
 }
 
+/// Source d'une piste média, miroir pur de `lk.TrackSource` :
+/// la séparation caméra / écran se teste sans LiveKit natif.
+enum CallTrackSource {
+  camera,
+  microphone,
+  screenShareVideo,
+  screenShareAudio,
+  unknown,
+}
+
+/// Résultat pur de la séparation des pistes vidéo d'un participant :
+/// la caméra et l'écran partagé ne se mélangent jamais.
+class CallVideoTrackSelection<T> {
+  const CallVideoTrackSelection({this.camera, this.screen});
+
+  final T? camera;
+  final T? screen;
+}
+
 enum CallEndReason {
   none,
   hangup,
@@ -68,6 +87,8 @@ class CallStateSnapshot {
     this.cameraOff = false,
     this.frontCamera = true,
     this.hasRemoteVideo = false,
+    this.localScreenSharing = false,
+    this.remoteScreenSharing = false,
     this.errorMessage,
   });
 
@@ -84,6 +105,8 @@ class CallStateSnapshot {
         cameraOff = false,
         frontCamera = true,
         hasRemoteVideo = false,
+        localScreenSharing = false,
+        remoteScreenSharing = false,
         errorMessage = null;
 
   final String? callId;
@@ -98,6 +121,12 @@ class CallStateSnapshot {
   final bool cameraOff;
   final bool frontCamera;
   final bool hasRemoteVideo;
+
+  /// Partage d'écran local actif (piste `screenShareVideo` publiée).
+  final bool localScreenSharing;
+
+  /// Le correspondant partage son écran (piste distante reçue).
+  final bool remoteScreenSharing;
   final String? errorMessage;
 
   bool get isActive => phase != CallPhase.idle && phase != CallPhase.ended;
@@ -115,6 +144,8 @@ class CallStateSnapshot {
     bool? cameraOff,
     bool? frontCamera,
     bool? hasRemoteVideo,
+    bool? localScreenSharing,
+    bool? remoteScreenSharing,
     String? errorMessage,
   }) {
     return CallStateSnapshot(
@@ -130,6 +161,8 @@ class CallStateSnapshot {
       cameraOff: cameraOff ?? this.cameraOff,
       frontCamera: frontCamera ?? this.frontCamera,
       hasRemoteVideo: hasRemoteVideo ?? this.hasRemoteVideo,
+      localScreenSharing: localScreenSharing ?? this.localScreenSharing,
+      remoteScreenSharing: remoteScreenSharing ?? this.remoteScreenSharing,
       errorMessage: errorMessage ?? this.errorMessage,
     );
   }
@@ -258,6 +291,51 @@ class CallLogic {
       default:
         return CallEndReason.failed;
     }
+  }
+
+  /// Sépare les pistes vidéo d'un participant en caméra et écran
+  /// partagé, selon la source de chaque publication. Une piste
+  /// muette ou non souscrite ne compte pas ; la première piste
+  /// valable de chaque source gagne. L'écran ne remplace jamais
+  /// la caméra (et inversement) : `hasRemoteVideo`, le PiP caméra
+  /// et `switchCamera` restent basés sur la caméra seule.
+  static CallVideoTrackSelection<T> selectVideoTracks<T>(
+    Iterable<({CallTrackSource source, bool muted, bool subscribed, T track})>
+        publications,
+  ) {
+    T? camera;
+    T? screen;
+    for (final pub in publications) {
+      if (pub.muted || !pub.subscribed) continue;
+      switch (pub.source) {
+        case CallTrackSource.camera:
+          camera ??= pub.track;
+        case CallTrackSource.screenShareVideo:
+          screen ??= pub.track;
+        case CallTrackSource.microphone:
+        case CallTrackSource.screenShareAudio:
+        case CallTrackSource.unknown:
+          break;
+      }
+      if (camera != null && screen != null) break;
+    }
+    return CallVideoTrackSelection<T>(camera: camera, screen: screen);
+  }
+
+  /// Vrai quand l'utilisateur a annulé la demande Android de
+  /// capture d'écran (MediaProjection refusée) : ce n'est pas une
+  /// erreur à afficher, on revient simplement à l'appel normal.
+  /// flutter_webrtc remonte ce refus en texte
+  /// (« User didn't give permission to capture the screen. »,
+  /// code `screenRequestPermissions`, ou `NotAllowedError`).
+  static bool isScreenShareCancelledError(Object? error) {
+    if (error == null) return false;
+    final text = error.toString().toLowerCase();
+    return text.contains("didn't give permission") ||
+        text.contains('screenrequestpermissions') ||
+        text.contains('notallowederror') ||
+        text.contains('user cancelled') ||
+        text.contains('user canceled');
   }
 
   static bool isStaleRing(

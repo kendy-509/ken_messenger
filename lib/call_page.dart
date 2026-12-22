@@ -260,10 +260,6 @@ class _CallScaffold extends StatelessWidget {
     final t = AppSettings.instance.t;
     final isVideo = snap.callType == CallType.video;
     final videoActive = isVideo && snap.phase != CallPhase.ringingIncoming;
-    final bg = (dark || videoActive) ? const Color(0xFF0B0B0D) : Colors.white;
-    final fg = (dark || videoActive) ? Colors.white : const Color(0xFF111114);
-    final sub =
-        (dark || videoActive) ? const Color(0xFFB2B2BC) : const Color(0xFF72727D);
 
     final peerName = snap.peer?.name ?? '';
     final peerPhone = snap.peer?.phone ?? '';
@@ -272,36 +268,58 @@ class _CallScaffold extends StatelessWidget {
 
     final remoteTrack = service.remoteVideoTrack;
     final localTrack = service.localVideoTrack;
-    final showRemoteVideo =
-        videoActive && snap.hasRemoteVideo && remoteTrack != null;
-    final showLocalPip =
-        videoActive && !snap.cameraOff && localTrack != null;
+    final remoteScreenTrack = service.remoteScreenTrack;
+    // Écran du correspondant : écran principal, même en appel audio.
+    final screenActive = snap.remoteScreenSharing && remoteScreenTrack != null;
+    final darkUi = dark || videoActive || screenActive;
+    final bg = darkUi ? const Color(0xFF0B0B0D) : Colors.white;
+    final fg = darkUi ? Colors.white : const Color(0xFF111114);
+    final sub = darkUi ? const Color(0xFFB2B2BC) : const Color(0xFF72727D);
+    final showRemoteVideo = !screenActive &&
+        videoActive &&
+        snap.hasRemoteVideo &&
+        remoteTrack != null;
+    // Caméra distante en PiP pendant que son écran est principal.
+    final showRemotePip =
+        screenActive && snap.hasRemoteVideo && remoteTrack != null;
+    final showLocalPip = videoActive && !snap.cameraOff && localTrack != null;
+    final headerLayout = showRemoteVideo || screenActive;
 
     return Scaffold(
       backgroundColor: bg,
       body: Stack(
         fit: StackFit.expand,
         children: [
+          if (screenActive)
+            // Écran partagé en plein écran, pinch zoom + déplacement.
+            InteractiveViewer(
+              minScale: 1,
+              maxScale: 4,
+              child: lk.VideoTrackRenderer(
+                remoteScreenTrack,
+                fit: lk.VideoViewFit.contain,
+                mirrorMode: lk.VideoViewMirrorMode.off,
+              ),
+            ),
           if (showRemoteVideo)
             lk.VideoTrackRenderer(
               remoteTrack,
               fit: lk.VideoViewFit.cover,
               mirrorMode: lk.VideoViewMirrorMode.off,
             ),
-          if (videoActive && !showRemoteVideo)
+          if ((videoActive || screenActive) &&
+              !showRemoteVideo &&
+              !screenActive)
             Container(
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xFF17171F),
-                    Color(0xFF0B0B0D),
-                  ],
+                  colors: [Color(0xFF17171F), Color(0xFF0B0B0D)],
                 ),
               ),
             ),
-          if (showRemoteVideo)
+          if (headerLayout)
             IgnorePointer(
               child: Container(
                 decoration: BoxDecoration(
@@ -324,7 +342,7 @@ class _CallScaffold extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(22, 18, 22, 26),
               child: Column(
                 children: [
-                  if (showRemoteVideo)
+                  if (headerLayout)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -352,17 +370,82 @@ class _CallScaffold extends StatelessWidget {
                                   fontFeatures: [FontFeature.tabularFigures()],
                                 ),
                               ),
+                              if (screenActive) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.18,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.screen_share_rounded,
+                                        size: 14,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          t('peerSharingScreen')
+                                              .replaceAll('{name}', peerName),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                        if (showLocalPip) _LocalVideoPip(track: localTrack, mirror: snap.frontCamera),
+                        // PiP en haut, loin des contrôles du bas :
+                        // caméra distante (écran principal), puis
+                        // caméra locale.
+                        if (showRemotePip || showLocalPip)
+                          Column(
+                            children: [
+                              if (showRemotePip)
+                                _VideoPip(
+                                  track: remoteTrack,
+                                  mirror: false,
+                                  width: 92,
+                                  height: 130,
+                                ),
+                              if (showRemotePip && showLocalPip)
+                                const SizedBox(height: 10),
+                              if (showLocalPip)
+                                _VideoPip(
+                                  track: localTrack,
+                                  mirror: snap.frontCamera,
+                                  width: showRemotePip ? 92 : 108,
+                                  height: showRemotePip ? 130 : 152,
+                                ),
+                            ],
+                          ),
                       ],
                     )
                   else ...[
                     if (showLocalPip)
                       Align(
                         alignment: Alignment.topRight,
-                        child: _LocalVideoPip(
+                        child: _VideoPip(
                           track: localTrack,
                           mirror: snap.frontCamera,
                         ),
@@ -410,12 +493,17 @@ class _CallScaffold extends StatelessWidget {
                     ),
                     const Spacer(flex: 2),
                   ],
-                  if (showRemoteVideo) const Spacer(),
-                  _ControlsArea(
-                    dark: dark || videoActive,
-                    snap: snap,
-                    service: service,
-                  ),
+                  if (headerLayout) const Spacer(),
+                  if (snap.localScreenSharing &&
+                      snap.phase == CallPhase.connected) ...[
+                    _SharingPill(
+                      label: t('sharingActive'),
+                      stopLabel: t('stopSharing'),
+                      onStop: service.stopScreenShare,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  _ControlsArea(dark: darkUi, snap: snap, service: service),
                 ],
               ),
             ),
@@ -465,20 +553,24 @@ class _CallScaffold extends StatelessWidget {
   }
 }
 
-class _LocalVideoPip extends StatelessWidget {
-  const _LocalVideoPip({
+class _VideoPip extends StatelessWidget {
+  const _VideoPip({
     required this.track,
     required this.mirror,
+    this.width = 108,
+    this.height = 152,
   });
 
   final lk.VideoTrack track;
   final bool mirror;
+  final double width;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 108,
-      height: 152,
+      width: width,
+      height: height,
       decoration: BoxDecoration(
         color: const Color(0xFF1C1C22),
         borderRadius: BorderRadius.circular(18),
@@ -500,6 +592,108 @@ class _LocalVideoPip extends StatelessWidget {
         fit: lk.VideoViewFit.cover,
         mirrorMode:
             mirror ? lk.VideoViewMirrorMode.mirror : lk.VideoViewMirrorMode.off,
+      ),
+    );
+  }
+}
+
+/// Pilule flottante « Partage actif · Arrêter » pendant le
+/// partage local : point qui bat doucement, arrêt en un toucher.
+class _SharingPill extends StatefulWidget {
+  const _SharingPill({
+    required this.label,
+    required this.stopLabel,
+    required this.onStop,
+  });
+
+  final String label;
+  final String stopLabel;
+  final VoidCallback onStop;
+
+  @override
+  State<_SharingPill> createState() => _SharingPillState();
+}
+
+class _SharingPillState extends State<_SharingPill>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 7, 7, 7),
+        decoration: BoxDecoration(
+          color: const Color(0xFF141417),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FadeTransition(
+              opacity: Tween<double>(begin: 0.35, end: 1).animate(
+                CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
+              ),
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF22C55E),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              widget.label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Material(
+              color: const Color(0xFFEF4444),
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                onTap: widget.onStop,
+                borderRadius: BorderRadius.circular(999),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  child: Text(
+                    widget.stopLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -608,6 +802,22 @@ class _ControlsArea extends StatelessWidget {
                 onTap: service.switchCamera,
               ),
             ],
+            // Partage d'écran : appel connecté, audio comme vidéo.
+            if (snap.phase == CallPhase.connected)
+              _ActionCircle(
+                icon: snap.localScreenSharing
+                    ? Icons.stop_screen_share_rounded
+                    : Icons.screen_share_rounded,
+                label: snap.localScreenSharing
+                    ? t('stopSharing')
+                    : t('shareScreen'),
+                background: snap.localScreenSharing ? activeBg : neutralBg,
+                foreground: snap.localScreenSharing ? activeFg : neutralFg,
+                size: 58,
+                labelColor: labelColor,
+                labelWidth: 80,
+                onTap: () => service.toggleScreenShare(context),
+              ),
           ],
         ),
         const SizedBox(height: 22),
@@ -634,6 +844,7 @@ class _ActionCircle extends StatelessWidget {
     required this.size,
     required this.labelColor,
     required this.onTap,
+    this.labelWidth,
   });
 
   final IconData icon;
@@ -643,6 +854,7 @@ class _ActionCircle extends StatelessWidget {
   final double size;
   final Color labelColor;
   final VoidCallback onTap;
+  final double? labelWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -660,12 +872,18 @@ class _ActionCircle extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: labelColor,
+        SizedBox(
+          width: labelWidth,
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: labelColor,
+            ),
           ),
         ),
       ],
