@@ -10,9 +10,8 @@ import 'package:flutter/material.dart';
 /// entegrasyon an) — toude telefòn wè l paske toude resevwa menm
 /// mesaj/reyaksyon an.
 
-/// Emoji ki deklanche eksplozyon an lè yo voye yo pou kont yo
-/// (oswa kòm reyaksyon). Lòt emoji sèl yo rete gwo nan bul la
-/// san eksplozyon, selon chwa kowòdonatè a.
+/// Emoji favori (panèl la). Eksplozyon an pa limite a lis sa a
+/// ankò: TOUT emoji sèl deklanche l (1.0.8+11).
 const List<String> burstEmojis = [
   '❤️',
   '🔥',
@@ -48,14 +47,8 @@ String? singleEmojiOf(String text) {
   return isSingleEmoji(trimmed) ? trimmed : null;
 }
 
-/// True si [text] se yon sèl emoji ki nan [burstEmojis] yo —
-/// se siyal pou deklanche eksplozyon an.
-bool shouldBurst(String text) {
-  final emoji = singleEmojiOf(text);
-  if (emoji == null) return false;
-  final normalized = normalizeEmoji(emoji);
-  return burstEmojis.any((e) => normalizeEmoji(e) == normalized);
-}
+/// True si [text] se yon sèl emoji — TOUT emoji, san whitelist.
+bool shouldBurst(String text) => singleEmojiOf(text) != null;
 
 bool _isSingleEmojiPart(String part) {
   final runes = part.runes.toList();

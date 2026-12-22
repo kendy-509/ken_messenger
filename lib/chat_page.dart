@@ -38,6 +38,7 @@ import 'location_picker_page.dart';
 import 'capsule_widgets.dart';
 import 'chat_theme_service.dart';
 import 'emoji_burst.dart';
+import 'emoji_panel.dart';
 import 'streak_service.dart';
 import 'souvenir_page.dart';
 
@@ -100,6 +101,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // Vag 2: eksplozyon emoji + gad mesaj deja wè yo.
   final EmojiBurstController _burst = EmojiBurstController();
   final Set<String> _burstSeenIds = <String>{};
+  final Set<String> _burstSeenReactions = <String>{};
   bool _burstPrimed = false;
   Stream<ChatTheme>? _themeStream;
   String? _themeConvId;
@@ -1174,7 +1176,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 message,
                                 emoji,
                               );
-                              if (!hadMine && burstEmojis.contains(emoji)) {
+                              if (!hadMine) {
                                 _burst.burst(emoji);
                               }
                             } catch (_) {
@@ -3084,7 +3086,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (!_burstPrimed) {
           _burstPrimed = true;
           _burstSeenIds.addAll(messages.map((m) => m.id));
+          for (final m in messages) {
+            for (final r in m.reactions) {
+              _burstSeenReactions.add('${m.id}|${r.userId}|${r.emoji}');
+            }
+          }
         } else {
+          // Nouvo reyaksyon lòt moun lan: eksplozyon sou telefòn sa a tou.
+          for (final m in messages) {
+            for (final r in m.reactions) {
+              if (_burstSeenReactions.add('${m.id}|${r.userId}|${r.emoji}') &&
+                  r.userId != _myId &&
+                  shouldBurst(r.emoji)) {
+                final emoji = r.emoji;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _burst.burst(emoji);
+                });
+              }
+            }
+          }
           for (final m in messages) {
             if (_burstSeenIds.add(m.id) &&
                 m.kind == 'text' &&
@@ -4275,6 +4295,7 @@ class _ComposerBarState extends State<_ComposerBar> {
   AudioRecorder? _recorder;
   Timer? _timer;
   bool _recording = false;
+  bool _emojiOpen = false;
   bool _sendingVoice = false;
   bool _starting = false;
   bool _stopping = false;
@@ -4420,133 +4441,175 @@ class _ComposerBarState extends State<_ComposerBar> {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final p = _Palette(widget.dark);
-    return Container(
-      color: p.bar,
-      padding: EdgeInsets.fromLTRB(
-        10,
-        8,
-        10,
-        8 + MediaQuery.of(context).padding.bottom,
-      ),
-      child: _recording
-          ? Row(
-              children: [
-                _CircleButton(
-                  dark: widget.dark,
-                  icon: Icons.delete_outline_rounded,
-                  color: const Color(0xFFEF4444),
-                  onTap: _cancelRecording,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Container(
-                    height: 52,
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    decoration: BoxDecoration(
-                      color: p.field,
-                      borderRadius: BorderRadius.circular(26),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          color: p.bar,
+          padding: EdgeInsets.fromLTRB(
+            10,
+            8,
+            10,
+            _emojiOpen ? 8 : 8 + MediaQuery.of(context).padding.bottom,
+          ),
+          child: _recording
+              ? Row(
+                  children: [
+                    _CircleButton(
+                      dark: widget.dark,
+                      icon: Icons.delete_outline_rounded,
+                      color: const Color(0xFFEF4444),
+                      onTap: _cancelRecording,
                     ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 11,
-                          height: 11,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFEF4444),
-                            shape: BoxShape.circle,
-                          ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Container(
+                        height: 52,
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        decoration: BoxDecoration(
+                          color: p.field,
+                          borderRadius: BorderRadius.circular(26),
                         ),
-                        const SizedBox(width: 10),
-                        Text(
-                          _timerLabel,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: p.fg,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            t('recording'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 14, color: p.sub),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                _SendButton(onTap: _sendingVoice ? null : _stopAndSend),
-              ],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _CircleButton(
-                  dark: widget.dark,
-                  icon: Icons.add_rounded,
-                  color: p.fg,
-                  onTap: widget.onPlus,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: p.field,
-                      borderRadius: BorderRadius.circular(26),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: widget.controller,
-                            focusNode: _composerFocus,
-                            minLines: 1,
-                            maxLines: 4,
-                            keyboardType: TextInputType.multiline,
-                            textCapitalization: TextCapitalization.sentences,
-                            style: TextStyle(fontSize: 16, color: p.fg),
-                            decoration: InputDecoration(
-                              hintText: t('writeMessage'),
-                              hintStyle: TextStyle(fontSize: 16, color: p.sub),
-                              border: InputBorder.none,
-                              contentPadding: const EdgeInsets.fromLTRB(
-                                18,
-                                14,
-                                6,
-                                14,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 11,
+                              height: 11,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFEF4444),
+                                shape: BoxShape.circle,
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Text(
+                              _timerLabel,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: p.fg,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                t('recording'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 14, color: p.sub),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  transitionBuilder: (child, animation) =>
-                      ScaleTransition(scale: animation, child: child),
-                  child: widget.hasText
-                      ? _SendButton(
-                          key: const ValueKey('send'),
-                          onTap: widget.onSend,
-                        )
-                      : _CircleButton(
-                          key: const ValueKey('mic'),
-                          dark: widget.dark,
-                          icon: Icons.mic_none_rounded,
-                          color: p.fg,
-                          onTap: _sendingVoice ? null : _startRecording,
+                    const SizedBox(width: 10),
+                    _SendButton(onTap: _sendingVoice ? null : _stopAndSend),
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _CircleButton(
+                      dark: widget.dark,
+                      icon: Icons.add_rounded,
+                      color: p.fg,
+                      onTap: widget.onPlus,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: p.field,
+                          borderRadius: BorderRadius.circular(26),
                         ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: widget.controller,
+                                focusNode: _composerFocus,
+                                onTap: () {
+                                  if (_emojiOpen) {
+                                    setState(() => _emojiOpen = false);
+                                  }
+                                },
+                                minLines: 1,
+                                maxLines: 4,
+                                keyboardType: TextInputType.multiline,
+                                textCapitalization:
+                                    TextCapitalization.sentences,
+                                style: TextStyle(fontSize: 16, color: p.fg),
+                                decoration: InputDecoration(
+                                  hintText: t('writeMessage'),
+                                  hintStyle:
+                                      TextStyle(fontSize: 16, color: p.sub),
+                                  border: InputBorder.none,
+                                  contentPadding: const EdgeInsets.fromLTRB(
+                                    18,
+                                    14,
+                                    6,
+                                    14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.only(bottom: 4, right: 4),
+                              child: IconButton(
+                                onPressed: () {
+                                  setState(() => _emojiOpen = !_emojiOpen);
+                                  if (_emojiOpen) {
+                                    _composerFocus.unfocus();
+                                  } else {
+                                    _composerFocus.requestFocus();
+                                  }
+                                },
+                                icon: Icon(
+                                  _emojiOpen
+                                      ? Icons.keyboard_rounded
+                                      : Icons.sentiment_satisfied_alt_rounded,
+                                  color: p.sub,
+                                  size: 26,
+                                ),
+                                constraints: const BoxConstraints.tightFor(
+                                    width: 44, height: 44),
+                                padding: EdgeInsets.zero,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, animation) =>
+                          ScaleTransition(scale: animation, child: child),
+                      child: widget.hasText
+                          ? _SendButton(
+                              key: const ValueKey('send'),
+                              onTap: widget.onSend,
+                            )
+                          : _CircleButton(
+                              key: const ValueKey('mic'),
+                              dark: widget.dark,
+                              icon: Icons.mic_none_rounded,
+                              color: p.fg,
+                              onTap: _sendingVoice ? null : _startRecording,
+                            ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+        ),
+        if (_emojiOpen && !_recording)
+          EmojiPanel(
+            dark: widget.dark,
+            onPick: (emoji) => insertEmojiAtCursor(widget.controller, emoji),
+            onBackspace: () => deleteLastGrapheme(widget.controller),
+          ),
+      ],
     );
   }
 }

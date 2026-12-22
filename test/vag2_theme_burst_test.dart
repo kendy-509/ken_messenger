@@ -146,7 +146,7 @@ void main() {
 
     test('❤ san varyasyon eksploze tou; lòt emoji/tèks non', () {
       expect(shouldBurst('❤'), isTrue);
-      expect(shouldBurst('🍕'), isFalse); // yon sèl emoji, pa nan lis la
+      expect(shouldBurst('🍕'), isTrue); // tout emoji (1.0.8+11)
       expect(shouldBurst('❤️❤️'), isFalse);
       expect(shouldBurst('mwen renmen w ❤️'), isFalse);
     });

@@ -264,12 +264,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       // Kle tradiksyon yo poko nan app_settings: t() retounen kle a.
-      expect(find.text("Pas encore… la capsule reste verrouillée."), findsOneWidget);
+      expect(find.text("Pas encore… la capsule reste verrouillée."),
+          findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('lè a rive: klik louvri epi montre tèks la',
-        (tester) async {
+    testWidgets('lè a rive: klik louvri epi montre tèks la', (tester) async {
       final now = DateTime(2026, 12, 25, 12, 0, 0);
       final body = CapsulePayload(
         mode: CapsuleMode.capsule,
@@ -296,8 +296,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('scheduled apre lè a: louvri otomatikman',
-        (tester) async {
+    testWidgets('scheduled apre lè a: louvri otomatikman', (tester) async {
       final now = DateTime(2026, 12, 25, 12, 0, 0);
       final body = CapsulePayload(
         mode: CapsuleMode.scheduled,
@@ -402,15 +401,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Capsule temporelle'), findsOneWidget);
 
+      await tester.ensureVisible(find.text("Envoyer la capsule"));
+      await tester.pumpAndSettle();
       await tester.tap(find.text("Envoyer la capsule"));
       await tester.pump();
       expect(find.text("Écrivez d'abord votre message."), findsOneWidget);
       expect(sent, isNull);
 
-      await tester.enterText(find.byType(TextField), 'Pou demen');
+      await tester.enterText(find.byType(TextField).first, 'Pou demen');
+      await tester.ensureVisible(find.text("Dans 24 h"));
+      await tester.pumpAndSettle();
       await tester.tap(find.text("Dans 24 h"));
       await tester.pump();
       final before = DateTime.now();
+      await tester.ensureVisible(find.text("Envoyer la capsule"));
+      await tester.pumpAndSettle();
       await tester.tap(find.text("Envoyer la capsule"));
       await tester.pumpAndSettle();
       expect(sent, isNotNull);

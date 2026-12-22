@@ -89,6 +89,8 @@ class _CapsuleSheet extends StatefulWidget {
 
 class _CapsuleSheetState extends State<_CapsuleSheet> {
   final TextEditingController _textController = TextEditingController();
+  final TextEditingController _customController = TextEditingController();
+  bool _customHours = false;
   CapsuleMode _mode = CapsuleMode.capsule;
   CapsuleTimeChip? _chip = CapsuleTimeChip.in1Hour;
   late DateTime _unlockAt;
@@ -104,6 +106,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
   @override
   void dispose() {
     _textController.dispose();
+    _customController.dispose();
     super.dispose();
   }
 
@@ -128,12 +131,17 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     final time = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(_unlockAt),
+      builder: (pickerContext, child) => MediaQuery(
+        data:
+            MediaQuery.of(pickerContext).copyWith(alwaysUse24HourFormat: false),
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
     if (time == null || !mounted) return;
     final picked =
         DateTime(date.year, date.month, date.day, time.hour, time.minute);
     setState(() {
-      if (picked.isAfter(DateTime.now())) {
+      if (capsuleUnlockValid(picked, DateTime.now())) {
         _chip = null;
         _unlockAt = picked;
         _error = null;
@@ -143,13 +151,50 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     });
   }
 
+  void _applyCustom() {
+    final amount = int.tryParse(_customController.text.trim());
+    final duration = amount == null
+        ? null
+        : capsuleCustomDuration(amount, hours: _customHours);
+    if (duration == null) {
+      setState(() => _error = _t('capsuleUnlockPast'));
+      return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _chip = null;
+      _unlockAt = DateTime.now().add(duration);
+      _error = null;
+    });
+  }
+
+  String get _preview {
+    final now = DateTime.now();
+    final local = _unlockAt.toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(local.year, local.month, local.day);
+    final String when;
+    if (day == today) {
+      when = _t('capsuleToday');
+    } else if (day == today.add(const Duration(days: 1))) {
+      when = _t('capsuleTomorrow');
+    } else {
+      String two(int n) => n.toString().padLeft(2, '0');
+      when = '${two(local.day)}/${two(local.month)}/${local.year}';
+    }
+    final label = _t(_mode == CapsuleMode.capsule
+        ? 'capsulePreviewOpen'
+        : 'capsulePreviewSend');
+    return '$label $when ${_t('capsuleAt')} ${formatCapsuleTimeAmPm(local)}';
+  }
+
   Future<void> _send() async {
     final text = _textController.text.trim();
     if (text.isEmpty) {
       setState(() => _error = _t('capsuleEmptyText'));
       return;
     }
-    if (!_unlockAt.isAfter(DateTime.now())) {
+    if (!_unlockAt.isAfter(DateTime.now().add(const Duration(seconds: 5)))) {
       setState(() => _error = _t('capsuleUnlockPast'));
       return;
     }
@@ -371,6 +416,10 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  _timeChip(CapsuleTimeChip.in1Minute, 'capsuleChip1min'),
+                  _timeChip(CapsuleTimeChip.in5Minutes, 'capsuleChip5min'),
+                  _timeChip(CapsuleTimeChip.in15Minutes, 'capsuleChip15min'),
+                  _timeChip(CapsuleTimeChip.in30Minutes, 'capsuleChip30min'),
                   _timeChip(CapsuleTimeChip.in1Hour, 'capsuleChip1h'),
                   _timeChip(
                     CapsuleTimeChip.tonightMidnight,
@@ -383,7 +432,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                   _timeChip(CapsuleTimeChip.in24Hours, 'capsuleChip24h'),
                   ActionChip(
                     avatar: const Icon(Icons.calendar_month_rounded, size: 18),
-                    label: Text(_t('capsulePickDateTime')),
+                    label: Text(_t('capsulePickDateTimeFull')),
                     onPressed: _pickDateTime,
                     side: BorderSide(
                       color: _chip == null ? _violet : Colors.black12,
@@ -394,14 +443,61 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
               const SizedBox(height: 12),
               Row(
                 children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _customController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onSubmitted: (_) => _applyCustom(),
+                      decoration: InputDecoration(
+                        hintText: _t('capsuleCustomHint'),
+                        filled: true,
+                        fillColor: dark
+                            ? const Color(0xFF1F2430)
+                            : const Color(0xFFF1F3F8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(_t('capsuleUnitMinutes')),
+                    selected: !_customHours,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _customHours = false),
+                  ),
+                  const SizedBox(width: 6),
+                  ChoiceChip(
+                    label: Text(_t('capsuleUnitHours')),
+                    selected: _customHours,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _customHours = true),
+                  ),
+                  IconButton(
+                    onPressed: _applyCustom,
+                    icon:
+                        const Icon(Icons.check_circle_rounded, color: _violet),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
                   const Icon(Icons.event_available_rounded,
                       size: 18, color: _violet),
                   const SizedBox(width: 8),
-                  Text(
-                    '${_t('capsuleScheduledFor')} ${_formatDateTime(_unlockAt)}',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
+                  Expanded(
+                    child: Text(
+                      _preview,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],

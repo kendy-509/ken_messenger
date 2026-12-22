@@ -242,6 +242,10 @@ String formatCapsuleCountdown(Duration remaining) {
 
 /// Chip lè rapid yo nan fèy kreyasyon an.
 enum CapsuleTimeChip {
+  in1Minute,
+  in5Minutes,
+  in15Minutes,
+  in30Minutes,
   in1Hour,
   tonightMidnight,
   tomorrowMorning,
@@ -253,6 +257,10 @@ enum CapsuleTimeChip {
 DateTime capsuleChipTime(CapsuleTimeChip chip, DateTime now) {
   final local = now.toLocal();
   return switch (chip) {
+    CapsuleTimeChip.in1Minute => local.add(const Duration(minutes: 1)),
+    CapsuleTimeChip.in5Minutes => local.add(const Duration(minutes: 5)),
+    CapsuleTimeChip.in15Minutes => local.add(const Duration(minutes: 15)),
+    CapsuleTimeChip.in30Minutes => local.add(const Duration(minutes: 30)),
     CapsuleTimeChip.in1Hour => local.add(const Duration(hours: 1)),
     // « Ce soir 00h00 »: minwi k ap vini an ( demen 00:00 lokal ).
     CapsuleTimeChip.tonightMidnight =>
@@ -262,6 +270,29 @@ DateTime capsuleChipTime(CapsuleTimeChip chip, DateTime now) {
       DateTime(local.year, local.month, local.day + 1, 8),
     CapsuleTimeChip.in24Hours => local.add(const Duration(hours: 24)),
   };
+}
+
+/// Kantite lib itilizatè a tape a (minit oswa è): null si pa
+/// valab (0, negatif, twò gwo). Maks 365 jou.
+Duration? capsuleCustomDuration(int amount, {required bool hours}) {
+  if (amount <= 0) return null;
+  final minutes = hours ? amount * 60 : amount;
+  if (minutes > 365 * 24 * 60) return null;
+  return Duration(minutes: minutes);
+}
+
+/// Lè chwazi a valab sèlman si li omwen 1 minit nan fiti a.
+bool capsuleUnlockValid(DateTime unlockAt, DateTime now) =>
+    !unlockAt.isBefore(now.add(const Duration(minutes: 1)));
+
+/// Fòma 12h klè AM/PM: 15:45 → « 3:45 PM », 0:00 → « 12:00 AM ».
+String formatCapsuleTimeAmPm(DateTime value) {
+  final local = value.toLocal();
+  final suffix = local.hour < 12 ? 'AM' : 'PM';
+  var hour = local.hour % 12;
+  if (hour == 0) hour = 12;
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '$hour:$minute $suffix';
 }
 
 /// Parse repons RPC `open_time_capsule` la. Aksepte yon Map
