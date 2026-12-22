@@ -39,24 +39,30 @@ jobs:
           echo "storeFile=upload-keystore.jks"
         } > android/key.properties
         ls -l android/app/upload-keystore.jks
-    - name: Build APK (arm64 only)
-      run: flutter build apk --release --split-per-abi --target-platform android-arm64
-    - name: Verify APK is arm64 only
+    - name: Build APKs (arm64 + arm32)
+      run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+    - name: Verify split APKs
       run: |
         ls -lh build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-        unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep 'lib/' || true
+        ls -lh build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
         if unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -E 'lib/(armeabi-v7a|x86|x86_64)/'; then
-          echo "ERROR: APK contains arm32/x86 native libraries"
+          echo "ERROR: arm64 APK contains arm32/x86 native libraries"
           exit 1
         fi
-        echo "OK: arm64 only, no arm32, no x86"
+        if unzip -l build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk | grep -E 'lib/(arm64-v8a|x86|x86_64)/'; then
+          echo "ERROR: arm32 APK contains arm64/x86 native libraries"
+          exit 1
+        fi
+        echo "OK: split APKs clean (arm64 only + arm32 only, no x86)"
     - name: Build AAB (arm64 only)
       run: flutter build appbundle --release --target-platform android-arm64
     - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
         name: Ken Messenger APK
-        path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+        path: |
+          build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
     - name: Upload AAB
       uses: actions/upload-artifact@v4
       with:
@@ -68,6 +74,7 @@ jobs:
       run: |
         VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
         cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk KenMessenger.apk
-        ls -lh KenMessenger.apk
+        cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk KenMessenger-arm32.apk
+        ls -lh KenMessenger.apk KenMessenger-arm32.apk
         gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --title "Ken Messenger $VERSION" --notes "Ken Messenger $VERSION"
-        gh release upload "v$VERSION" KenMessenger.apk --clobber
+        gh release upload "v$VERSION" KenMessenger.apk KenMessenger-arm32.apk --clobber
