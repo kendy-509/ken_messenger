@@ -18,6 +18,7 @@ import 'offline_cache.dart';
 import 'push_service.dart';
 import 'shared_stream.dart';
 import 'video_compress_service.dart';
+import 'r2_media_service.dart';
 
 /// Diskisyon Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 demo. Sèlman 2 patisipan yo ka li mesaj yo (RLS).
@@ -1278,6 +1279,7 @@ class ChatService {
             localFile,
             message.mediaExtension ?? 'bin',
             contentType,
+            conversationId: message.conversationId,
             messageId: message.id,
           );
         } else {
@@ -1289,6 +1291,7 @@ class ChatService {
             bytes,
             message.mediaExtension ?? 'bin',
             contentType,
+            conversationId: message.conversationId,
             messageId: message.id,
           );
         }
@@ -3029,21 +3032,18 @@ class ChatService {
     String extension,
     String contentType, {
     String? messageId,
+    String? conversationId,
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
-    // Chemen ak UUID mesaj la: pa gen kolizyon timestamp, re-esè a
-    // re-monte sou menm fichye a (upsert), pa gen doublon.
     final path = '$uid/${messageId ?? _newMessageId()}.$extension';
-    await _client.storage
-        .from('chat-media')
-        .uploadBinary(
-          path,
-          Uint8List.fromList(bytes),
-          fileOptions: FileOptions(contentType: contentType, upsert: true),
-        )
-        .timeout(const Duration(seconds: 120));
-    return _client.storage.from('chat-media').getPublicUrl(path);
+    return R2MediaService.instance.uploadBytes(
+      kind: 'chat',
+      key: 'chat/$path',
+      bytes: bytes,
+      contentType: contentType,
+      conversationId: conversationId,
+    );
   }
 
   Future<void> sendPhoto(
@@ -3162,19 +3162,18 @@ class ChatService {
     String extension,
     String contentType, {
     String? messageId,
+    String? conversationId,
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final path = '$uid/${messageId ?? _newMessageId()}.$extension';
-    await _client.storage
-        .from('chat-media')
-        .upload(
-          path,
-          file,
-          fileOptions: FileOptions(contentType: contentType, upsert: true),
-        )
-        .timeout(const Duration(seconds: 120));
-    return _client.storage.from('chat-media').getPublicUrl(path);
+    return R2MediaService.instance.uploadFile(
+      kind: 'chat',
+      key: 'chat/$path',
+      file: file,
+      contentType: contentType,
+      conversationId: conversationId,
+    );
   }
 
   Future<void> sendVoice(
@@ -3295,6 +3294,10 @@ class ChatService {
 
   /// Efase fichye we-yon-sel-fwa a apre lekti a (pa gen orfelen).
   Future<void> deleteViewOnceMedia(String url) async {
+    if (R2MediaService.isRef(url)) {
+      await R2MediaService.instance.deleteRef(url);
+      return;
+    }
     if (!url.contains('/chat-media/')) return;
     try {
       final path = url.split('/chat-media/').last.split('?').first;
@@ -3797,7 +3800,9 @@ class ChatService {
     final url = (mediaUrl != null && mediaUrl.isNotEmpty && mediaUrl != 'null')
         ? mediaUrl
         : message.mediaUrl;
-    if (url != null && url.contains('/chat-media/')) {
+    if (url != null && R2MediaService.isRef(url)) {
+      await R2MediaService.instance.deleteRef(url);
+    } else if (url != null && url.contains('/chat-media/')) {
       try {
         final path = url.split('/chat-media/').last.split('?').first;
         await _client.storage.from('chat-media').remove([path]);
@@ -3847,6 +3852,13 @@ class ChatService {
   Future<void> deleteOwnWallpaperFile(String? value) async {
     final uid = myId;
     if (uid == null) return;
+    if (R2MediaService.isRef(value)) {
+      final key = R2MediaService.keyFromRef(value);
+      if (key != null && key.startsWith('chat/$uid/')) {
+        await R2MediaService.instance.deleteRef(value);
+      }
+      return;
+    }
     final path = ownChatMediaPath(value, uid);
     if (path == null) return;
     try {
@@ -4051,8 +4063,17 @@ class ChatService {
   }
 
   /// Monte yon foto fond d'écran sou sèvè a, retounen URL li.
-  Future<String> uploadWallpaperPhoto(List<int> bytes, String extension) {
-    return _uploadMedia(bytes, extension, 'image/jpeg');
+  Future<String> uploadWallpaperPhoto(
+    List<int> bytes,
+    String extension, {
+    required String conversationId,
+  }) {
+    return _uploadMedia(
+      bytes,
+      extension,
+      R2MediaService.contentTypeForExtension(extension),
+      conversationId: conversationId,
+    );
   }
 
   /// Èske mwen bloke moun sa a?

@@ -19,6 +19,7 @@ import 'cached_image.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'status_service.dart';
+import 'r2_media_service.dart';
 
 /// Pati STATUT la: sèk yo anlè Akèy la, kreyasyon (tèks ak 6 background,
 /// foto, videyo 14 segond ak trim, vokal), visualizè ak ti ba pwogrè
@@ -2173,11 +2174,17 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       // (fwit dekodè videyo Android lè yo swipe rapid).
       _nextVideo?.dispose();
       _nextVideoItemId = item.id;
-      final controller =
-          VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
-      _nextVideo = controller;
+      _nextVideo = null;
       unawaited(() async {
         try {
+          final resolved =
+              await R2MediaService.instance.resolve(item.mediaUrl);
+          if (!mounted || _nextVideoItemId != item.id || resolved == null) {
+            return;
+          }
+          final controller =
+              VideoPlayerController.networkUrl(Uri.parse(resolved));
+          _nextVideo = controller;
           await controller.initialize();
           await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
         } catch (_) {}
@@ -2251,8 +2258,12 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         _nextVideo = null;
         _nextVideoItemId = null;
       }
-      final controller = prepared ??
-          VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
+      VideoPlayerController? controller = prepared;
+      if (controller == null) {
+        final resolved = await R2MediaService.instance.resolve(item.mediaUrl);
+        if (!mounted || itemSeq != _itemSeq || resolved == null) return;
+        controller = VideoPlayerController.networkUrl(Uri.parse(resolved));
+      }
       _video = controller;
       // Chajman an fèt an background: ekran an montre poster a
       // (premye imaj la depi l pare) ak yon ti endikatè diskrè,
@@ -2263,7 +2274,10 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       final audio = AudioPlayer();
       _audio = audio;
       try {
-        await audio.play(UrlSource(item.mediaUrl!));
+        final resolved = await R2MediaService.instance.resolve(item.mediaUrl);
+        if (resolved != null && mounted && itemSeq == _itemSeq) {
+          await audio.play(UrlSource(resolved));
+        }
       } catch (_) {}
       if (!mounted || itemSeq != _itemSeq) {
         await audio.dispose();
@@ -2326,7 +2340,10 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       if (attempt >= 4) return;
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!mounted || itemSeq != _itemSeq || _video != controller) return;
-      final fresh = VideoPlayerController.networkUrl(Uri.parse(item.mediaUrl!));
+      final resolved = await R2MediaService.instance
+          .resolve(item.mediaUrl, forceRefresh: true);
+      if (!mounted || itemSeq != _itemSeq || resolved == null) return;
+      final fresh = VideoPlayerController.networkUrl(Uri.parse(resolved));
       _video = fresh;
       controller.removeListener(onChanged);
       unawaited(controller.dispose());

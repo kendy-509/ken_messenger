@@ -15,6 +15,7 @@ import 'contact_display.dart';
 import 'offline_cache.dart';
 import 'shared_stream.dart';
 import 'video_compress_service.dart';
+import 'r2_media_service.dart';
 
 /// Statut Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 local, 0 demo. Yon statut dire 24 èdtan, apre sa li disparèt.
@@ -1093,12 +1094,12 @@ class StatusService {
         final unique =
             '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
         final path = '$uid/$unique.mp4';
-        await _client.storage
-            .from('statuses')
-            .upload(path, file,
-                fileOptions: const FileOptions(contentType: 'video/mp4'))
-            .timeout(const Duration(seconds: 120));
-        final url = _client.storage.from('statuses').getPublicUrl(path);
+        final url = await R2MediaService.instance.uploadFile(
+          kind: 'status',
+          key: 'status/$path',
+          file: file,
+          contentType: 'video/mp4',
+        );
         await _insertStatus({
           'kind': 'video',
           'text_content': job.caption,
@@ -1135,15 +1136,12 @@ class StatusService {
     final unique =
         '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
     final path = '$uid/$unique.$extension';
-    await _client.storage
-        .from('statuses')
-        .uploadBinary(
-          path,
-          Uint8List.fromList(bytes),
-          fileOptions: FileOptions(contentType: contentType),
-        )
-        .timeout(const Duration(seconds: 120));
-    return _client.storage.from('statuses').getPublicUrl(path);
+    return R2MediaService.instance.uploadBytes(
+      kind: 'status',
+      key: 'status/$path',
+      bytes: bytes,
+      contentType: contentType,
+    );
   }
 
   Future<void> publishPhoto({
@@ -1198,12 +1196,12 @@ class StatusService {
     final unique =
         '${DateTime.now().millisecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
     final path = '$uid/$unique.$extension';
-    await _client.storage
-        .from('statuses')
-        .upload(path, file,
-            fileOptions: const FileOptions(contentType: 'video/mp4'))
-        .timeout(const Duration(seconds: 120));
-    final url = _client.storage.from('statuses').getPublicUrl(path);
+    final url = await R2MediaService.instance.uploadFile(
+      kind: 'status',
+      key: 'status/$path',
+      file: file,
+      contentType: 'video/mp4',
+    );
     await _insertStatus({
       'kind': 'video',
       'text_content': caption.trim(),
@@ -1240,7 +1238,9 @@ class StatusService {
       cb();
     }
     final url = item.mediaUrl;
-    if (url != null && url.contains('/statuses/')) {
+    if (url != null && R2MediaService.isRef(url)) {
+      await R2MediaService.instance.deleteRef(url);
+    } else if (url != null && url.contains('/statuses/')) {
       try {
         final path = url.split('/statuses/').last.split('?').first;
         await _client.storage.from('statuses').remove([path]);

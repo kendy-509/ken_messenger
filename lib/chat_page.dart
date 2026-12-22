@@ -31,6 +31,7 @@ import 'status_page.dart' show StatusViewerPage;
 import 'status_service.dart';
 import 'voice_player_service.dart';
 import 'phone_contacts_service.dart';
+import 'r2_media_service.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -1564,11 +1565,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           maxWidth: 1440,
                         );
                         if (picked == null) return;
+                        final convId = _conversationId;
+                        if (convId == null) return;
                         try {
                           final url =
                               await ChatService.instance.uploadWallpaperPhoto(
                             await picked.readAsBytes(),
                             picked.path.split('.').last.toLowerCase(),
+                            conversationId: convId,
                           );
                           final applied = await _applyWallpaper(url);
                           if (!applied) {
@@ -4578,9 +4582,14 @@ class _VideoBubbleState extends State<_VideoBubble> {
     }
     _initializing = true;
     try {
+      String? resolvedUrl;
+      if (localPath == null || localPath.isEmpty) {
+        resolvedUrl = await R2MediaService.instance.resolve(url);
+        if (resolvedUrl == null || resolvedUrl.isEmpty) return;
+      }
       final controller = (localPath != null && localPath.isNotEmpty)
           ? VideoPlayerController.file(File(localPath))
-          : VideoPlayerController.networkUrl(Uri.parse(url!));
+          : VideoPlayerController.networkUrl(Uri.parse(resolvedUrl!));
       _controller = controller;
       await controller.initialize().timeout(const Duration(seconds: 15));
       await controller.seekTo(
@@ -5855,13 +5864,20 @@ class _ViewOnceVideoPageState extends State<_ViewOnceVideoPage> {
   @override
   void initState() {
     super.initState();
-    final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    unawaited(_init());
+  }
+
+  Future<void> _init() async {
+    final resolved = await R2MediaService.instance.resolve(widget.url);
+    if (!mounted || resolved == null || resolved.isEmpty) return;
+    final controller = VideoPlayerController.networkUrl(Uri.parse(resolved));
     _controller = controller;
-    controller.initialize().then((_) {
+    try {
+      await controller.initialize();
       if (!mounted) return;
       setState(() {});
-      controller.play();
-    }).catchError((_) {});
+      await controller.play();
+    } catch (_) {}
   }
 
   @override
@@ -6059,8 +6075,10 @@ class _DocumentCard extends StatelessWidget {
         onTap: () async {
           final url = message.mediaUrl;
           if (url == null || url.isEmpty) return;
+          final resolved = await R2MediaService.instance.resolve(url);
+          if (resolved == null || resolved.isEmpty) return;
           await launchUrl(
-            Uri.parse(url),
+            Uri.parse(resolved),
             mode: LaunchMode.externalApplication,
           );
         },

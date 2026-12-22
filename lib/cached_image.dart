@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'r2_media_service.dart';
 
 /// Kach imaj DISK Ken Messenger, san nouvo plugin lou:
 /// path_provider deja la + HttpClient dart:io. Yon foto telechaje
@@ -163,12 +164,14 @@ class CachedImageCache {
   /// rele fileFor() ki te remete kopi estab ansyen an, nouvo
   /// foto a pa janm te telechaje.
   static Future<File?> _downloadExact(String url) async {
+    final fetchUrl = await R2MediaService.instance.resolve(url);
+    if (fetchUrl == null || fetchUrl.isEmpty) return null;
     final dir = await _directory();
     final file = File('${dir.path}/${fileNameFor(url)}');
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
     try {
-      final request = await client.getUrl(Uri.parse(url));
+      final request = await client.getUrl(Uri.parse(fetchUrl));
       final response =
           await request.close().timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {

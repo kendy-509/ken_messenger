@@ -15,6 +15,7 @@ import 'offline_cache.dart';
 import 'push_service.dart';
 import 'security_service.dart';
 import 'shared_stream.dart';
+import 'r2_media_service.dart';
 
 /// Sèvis otantifikasyon reyèl Supabase: nimewo + modpas.
 /// Okenn OTP, okenn demo, okenn done lokal: tout pase pa sèvè a.
@@ -678,15 +679,13 @@ class AuthService {
     final user = currentUser;
     if (user == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final path = '${user.id}/avatar.$extension';
-    await _client.storage
-        .from('avatars')
-        .uploadBinary(
-          path,
-          Uint8List.fromList(bytes),
-          fileOptions: const FileOptions(upsert: true),
-        )
-        .timeout(const Duration(seconds: 60));
-    final url = _client.storage.from('avatars').getPublicUrl(path);
+    final url = await R2MediaService.instance.uploadBytes(
+      kind: 'avatar',
+      key: 'avatar/$path',
+      bytes: bytes,
+      contentType: R2MediaService.contentTypeForExtension(extension),
+      timeout: const Duration(seconds: 60),
+    );
     final photoUrl = '$url?v=${DateTime.now().millisecondsSinceEpoch}';
     final rows = await _client
         .from('profiles')

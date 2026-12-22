@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'r2_media_service.dart';
 
 /// Eta lekti vokal la: ki mesaj, èske l ap jwe, pwogrè 0..1.
 class VoicePlaybackState {
@@ -110,8 +111,15 @@ class VoicePlayerService {
         await _ensurePlayer.resume();
       } else {
         _startedId = messageId;
+        final resolvedUrl =
+            url != null ? await R2MediaService.instance.resolve(url) : null;
+        if (url != null && (resolvedUrl == null || resolvedUrl.isEmpty)) {
+          return false;
+        }
         await _ensurePlayer.play(
-          url != null ? UrlSource(url) : DeviceFileSource(localPath!),
+          resolvedUrl != null
+              ? UrlSource(resolvedUrl)
+              : DeviceFileSource(localPath!),
         );
       }
       final pendingSeek = _pendingSeek;

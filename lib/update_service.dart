@@ -17,8 +17,8 @@ import 'ken_log.dart';
 ///
 /// [kCurrentBuild] dwe toujou menm ak nimewo apre + nan
 /// pubspec.yaml la (1.0.5+6 -> 6).
-const int kCurrentBuild = 6;
-const String kCurrentVersion = '1.0.5';
+const int kCurrentBuild = 7;
+const String kCurrentVersion = '1.0.6';
 
 /// Lyen mise à jour valab: http/https ak yon host reyèl sèlman.
 /// Yon lyen move pa janm parèt kòm « Téléchargé » (vag 3).

@@ -11,6 +11,7 @@ import 'chat_service.dart' show isUuid;
 import 'ken_log.dart';
 import 'offline_cache.dart';
 import 'shared_stream.dart';
+import 'r2_media_service.dart';
 
 /// Admin Ken Messenger: wòl la sou sèvè a sèlman (tab admin_users,
 /// okenn policy ekriti pou kliyan an: sèl dashboard/SQL ka mete admin).
@@ -778,6 +779,10 @@ class AdminService {
   }
 
   Future<void> _removeBackgroundFile(String? url) async {
+    if (R2MediaService.isRef(url)) {
+      await R2MediaService.instance.deleteRef(url);
+      return;
+    }
     final path = _backgroundPathFromUrl(url);
     if (path == null || path.isEmpty) return;
     try {
@@ -806,17 +811,12 @@ class AdminService {
         ? _cachedBackgrounds?.homeUrl
         : _cachedBackgrounds?.profileUrl;
     final path = '$key/${DateTime.now().millisecondsSinceEpoch}.$extension';
-    await _client.storage
-        .from('app-backgrounds')
-        .uploadBinary(
-          path,
-          Uint8List.fromList(bytes),
-          fileOptions: FileOptions(
-            contentType: extension == 'png' ? 'image/png' : 'image/jpeg',
-          ),
-        )
-        .timeout(const Duration(seconds: 120));
-    final url = _client.storage.from('app-backgrounds').getPublicUrl(path);
+    final url = await R2MediaService.instance.uploadBytes(
+      kind: 'background',
+      key: 'background/$path',
+      bytes: bytes,
+      contentType: R2MediaService.contentTypeForExtension(extension),
+    );
     try {
       final rows = await _client
           .from('app_backgrounds')
@@ -885,16 +885,12 @@ class AdminService {
         }
         final path =
             '$uid/${DateTime.now().millisecondsSinceEpoch}-$i.jpg';
-        await _client.storage
-            .from('announcement-photos')
-            .uploadBinary(
-              path,
-              Uint8List.fromList(bytes),
-              fileOptions: const FileOptions(contentType: 'image/jpeg'),
-            )
-            .timeout(const Duration(seconds: 120));
-        urls.add(
-            _client.storage.from('announcement-photos').getPublicUrl(path));
+        urls.add(await R2MediaService.instance.uploadBytes(
+          kind: 'announcement',
+          key: 'announcement/$path',
+          bytes: bytes,
+          contentType: 'image/jpeg',
+        ));
       }
       final rows = await _client
           .from('announcements')
@@ -922,6 +918,10 @@ class AdminService {
 
   Future<void> _removeAnnouncementPhoto(String? url) async {
     if (url == null) return;
+    if (R2MediaService.isRef(url)) {
+      await R2MediaService.instance.deleteRef(url);
+      return;
+    }
     const marker = '/announcement-photos/';
     final index = url.indexOf(marker);
     if (index < 0) return;
