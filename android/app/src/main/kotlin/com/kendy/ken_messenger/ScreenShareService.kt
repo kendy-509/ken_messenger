@@ -40,7 +40,15 @@ class ScreenShareService : Service() {
             }
             ACTION_START -> {
                 createChannel()
-                startForegroundCompat(sharingNotification())
+                try {
+                    startForegroundCompat(sharingNotification())
+                } catch (e: SecurityException) {
+                    // Konsantman MediaProjection poko bay (Android
+                    // 14+): pa janm kite sa touye app la. Dart
+                    // mande konsantman an anvan kounya; sa a se
+                    // filet sekirite a sèlman.
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
         }

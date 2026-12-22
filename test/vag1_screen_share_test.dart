@@ -129,6 +129,26 @@ void main() {
     });
   });
 
+  group('Android 14+ start order (Build #100 crash regression)', () {
+    test('consent first, foreground service second, track third', () {
+      final source = File('lib/call_service.dart').readAsStringSync();
+      final consent = source.indexOf('requestCapturePermission');
+      final service = source.indexOf("invokeMethod<bool>('start')");
+      final track = source.indexOf('lp.setScreenShareEnabled(');
+      expect(consent, greaterThanOrEqualTo(0));
+      expect(service, greaterThan(consent));
+      expect(track, greaterThan(service));
+    });
+
+    test('service never crashes the app on SecurityException', () {
+      final service = File(
+        'android/app/src/main/kotlin/com/kendy/ken_messenger/'
+        'ScreenShareService.kt',
+      ).readAsStringSync();
+      expect(service, contains('catch (e: SecurityException)'));
+    });
+  });
+
   group('Android manifest screen share', () {
     test('mediaProjection FGS declared, INTERNET kept', () {
       final manifest =

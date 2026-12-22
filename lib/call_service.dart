@@ -732,8 +732,20 @@ class CallService {
     }
     _screenShareBusy = true;
     try {
-      // 1) Service foreground mediaProjection EN COURS d'abord
-      //    (obligatoire Android 14+ avant la capture).
+      // 1) Consentement MediaProjection Android D'ABORD. Sur
+      //    Android 14+ (targetSdk 36), démarrer le service
+      //    foreground mediaProjection avant ce consentement
+      //    lève SecurityException (appop project_media absent)
+      //    et tue l'app — crash vu sur téléphone, Build #100.
+      //    requestCapturePermission stocke le jeton côté
+      //    flutter_webrtc : setScreenShareEnabled le réutilise
+      //    sans redemander. Refus = retour silencieux.
+      // ignore: experimental_member_use
+      final granted = await lk.Hardware.instance.requestCapturePermission();
+      if (!granted) return;
+      if (seq != _sessionSeq) return;
+      // 2) Service foreground mediaProjection, maintenant que le
+      //    consentement est accordé (obligatoire avant capture).
       final started =
           await _screenShareChannel.invokeMethod<bool>('start') ?? false;
       if (!started) {
@@ -747,8 +759,7 @@ class CallService {
         await _stopScreenShareFgs();
         return;
       }
-      // 2) Piste écran LiveKit : Android demande alors la
-      //    permission MediaProjection à l'utilisateur.
+      // 3) Piste écran LiveKit avec le jeton déjà accordé.
       await lp.setScreenShareEnabled(
         true,
         screenShareCaptureOptions: const lk.ScreenShareCaptureOptions(
