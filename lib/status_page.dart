@@ -20,6 +20,9 @@ import 'contacts_page.dart';
 import 'nav.dart';
 import 'status_service.dart';
 import 'r2_media_service.dart';
+import 'chat_page.dart';
+import 'chat_service.dart';
+import 'vibe_widgets.dart';
 
 /// Pati STATUT la: sèk yo anlè Akèy la, kreyasyon (tèks ak 6 background,
 /// foto, videyo 14 segond ak trim, vokal), visualizè ak ti ba pwogrè
@@ -90,6 +93,7 @@ class _StatusRowState extends State<StatusRow> {
                 key: ValueKey(group.ownerId),
                 padding: const EdgeInsets.only(left: 16),
                 child: _StatusCircle(
+                  ownerId: group.ownerId,
                   name: group.ownerName,
                   photoUrl: group.ownerPhotoUrl,
                   unseen: group.hasUnseen,
@@ -299,6 +303,7 @@ class _OwnCircleState extends State<_OwnCircle> {
 
 class _StatusCircle extends StatelessWidget {
   const _StatusCircle({
+    required this.ownerId,
     required this.name,
     required this.photoUrl,
     required this.unseen,
@@ -307,6 +312,7 @@ class _StatusCircle extends StatelessWidget {
     this.ownerIsAdmin = false,
   });
 
+  final String ownerId;
   final String name;
   final String? photoUrl;
   final bool unseen;
@@ -323,18 +329,59 @@ class _StatusCircle extends StatelessWidget {
       onTap: onTap,
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: ownerIsAdmin
-                    ? (unseen ? adminGold : const Color(0xFFE8CF8A))
-                    : (unseen ? _blue : const Color(0xFFC9C9D1)),
-                width: 2.6,
+          Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.topCenter,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: ownerIsAdmin
+                        ? (unseen ? adminGold : const Color(0xFFE8CF8A))
+                        : (unseen ? _blue : const Color(0xFFC9C9D1)),
+                    width: 2.6,
+                  ),
+                ),
+                child: PersonAvatar(name: name, radius: 29, photoUrl: photoUrl),
               ),
-            ),
-            child: PersonAvatar(name: name, radius: 29, photoUrl: photoUrl),
+              Positioned(
+                top: -10,
+                child: VibeBubbleForUser(
+                  userId: ownerId,
+                  onTapVibe: (vibe) => showVibeCard(
+                    context,
+                    vibe: vibe,
+                    ownerName: name,
+                    onReply: () async {
+                      final t = AppSettings.instance.t;
+                      final convId =
+                          await ChatService.instance.conversationWith(ownerId);
+                      await ChatService.instance.sendText(
+                        convId,
+                        '${t('vibeReplyPrefix')} ${vibe.emoji}'
+                        '${vibe.note.isEmpty ? '' : ' ${vibe.note}'}',
+                      );
+                      if (context.mounted) {
+                        safePush(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => ChatPage(
+                              dark: AppSettings.instance.dark.value,
+                              otherId: ownerId,
+                              name: name,
+                              phone: '',
+                              photoUrl: photoUrl,
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           SizedBox(
@@ -2177,8 +2224,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       _nextVideo = null;
       unawaited(() async {
         try {
-          final resolved =
-              await R2MediaService.instance.resolve(item.mediaUrl);
+          final resolved = await R2MediaService.instance.resolve(item.mediaUrl);
           if (!mounted || _nextVideoItemId != item.id || resolved == null) {
             return;
           }
@@ -3615,7 +3661,6 @@ class _StatusPrivacyPageState extends State<StatusPrivacyPage> {
   }
 }
 
-
 /// Pwen 8 presizyon Kendy: vi prive aktivite an tan reyèl la,
 /// depi menu statut la (apre Masquer mon statut). Koche/dekoche:
 /// prezans anliy, mesaj « Écrit… », anrejistreman vokal.
@@ -3674,40 +3719,40 @@ class _RealtimePrivacyPageState extends State<RealtimePrivacyPage> {
         child: Material(
           color: Colors.transparent,
           child: CheckboxListTile(
-          key: ValueKey(keyName),
-          value: value,
-          onChanged: _busy
-              ? null
-              : (v) {
-                  if (v != null) onChanged(v);
-                },
-          activeColor: _blue,
-          checkboxShape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(7),
-          ),
-          controlAffinity: ListTileControlAffinity.trailing,
-          secondary: Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: _violet.withValues(alpha: 0.14),
-              shape: BoxShape.circle,
+            key: ValueKey(keyName),
+            value: value,
+            onChanged: _busy
+                ? null
+                : (v) {
+                    if (v != null) onChanged(v);
+                  },
+            activeColor: _blue,
+            checkboxShape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(7),
             ),
-            child: Icon(icon, color: _violet, size: 21),
-          ),
-          title: Text(
-            title,
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w700,
-              color: fg,
+            controlAffinity: ListTileControlAffinity.trailing,
+            secondary: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: _violet.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: _violet, size: 21),
             ),
-          ),
-          subtitle: Text(
-            t('activityHiddenSub'),
-            style: TextStyle(fontSize: 13, color: sub, height: 1.3),
-          ),
-          contentPadding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+            title: Text(
+              title,
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+            subtitle: Text(
+              t('activityHiddenSub'),
+              style: TextStyle(fontSize: 13, color: sub, height: 1.3),
+            ),
+            contentPadding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
           ),
         ),
       );

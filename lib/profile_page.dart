@@ -13,6 +13,7 @@ import 'update_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'qr_profile_page.dart';
+import 'vibe_widgets.dart';
 import 'security_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
@@ -65,8 +66,8 @@ class _ProfilePageState extends State<ProfilePage> {
             // vyolè, san non defò, offline kou online (vag 1).
             initialData: AuthService.instance.cachedMyProfile,
             builder: (context, snapshot) {
-              final profile = snapshot.data ??
-                  AuthService.instance.cachedMyProfile;
+              final profile =
+                  snapshot.data ?? AuthService.instance.cachedMyProfile;
               final name =
                   (profile?['display_name'] as String?) ?? 'Ken Messenger';
               final phone = (profile?['phone'] as String?) ?? '';
@@ -156,6 +157,28 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ),
                         const SizedBox(width: 10),
+                        // Vag 2 #2: bouton Vibe bò QR la (pa yon
+                        // ranje anplis ki pouse opsyon yo anba).
+                        Material(
+                          color: const Color(0xFF8B7CF0)
+                              .withValues(alpha: dark ? 0.20 : 0.10),
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                            onPressed: () => showVibeSheet(context),
+                            tooltip: t('vibeTitle'),
+                            icon: const Icon(
+                              Icons.auto_awesome_rounded,
+                              color: Color(0xFF8B7CF0),
+                              size: 24,
+                            ),
+                            constraints: const BoxConstraints.tightFor(
+                              width: 46,
+                              height: 46,
+                            ),
+                            padding: EdgeInsets.zero,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         // Vag 1 #4: bouton ikòn QR pwòp nan kat
                         // pwofil la (pa yon ranje anplis ki pouse
                         // opsyon yo anba).
@@ -1850,7 +1873,6 @@ class _FlagPainter extends CustomPainter {
   bool shouldRepaint(_FlagPainter oldDelegate) => oldDelegate.code != code;
 }
 
-
 /// Pwen 8 Kendy: vi prive nan Paramètres > Confidentialité.
 /// Kache en ligne / dènye koneksyon, tik ble, foto pwofil.
 /// Tout sove sou sèvè a, chanjman an parèt touswit.
@@ -1975,8 +1997,7 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
               ),
               child: Column(
                 children: [
-                  Icon(icon,
-                      size: 21, color: selected ? Colors.white : sub),
+                  Icon(icon, size: 21, color: selected ? Colors.white : sub),
                   const SizedBox(height: 6),
                   Text(
                     label,
@@ -2047,7 +2068,8 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
               photoOption(
                   'contacts', t('photoContacts'), Icons.contacts_outlined),
               const SizedBox(width: 10),
-              photoOption('nobody', t('photoNobody'), Icons.lock_outline_rounded),
+              photoOption(
+                  'nobody', t('photoNobody'), Icons.lock_outline_rounded),
             ],
           ),
         ],

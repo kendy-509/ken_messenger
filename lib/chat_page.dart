@@ -35,6 +35,11 @@ import 'r2_media_service.dart';
 import 'live_location_service.dart';
 import 'location_message.dart';
 import 'location_picker_page.dart';
+import 'capsule_widgets.dart';
+import 'chat_theme_service.dart';
+import 'emoji_burst.dart';
+import 'streak_service.dart';
+import 'souvenir_page.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -92,6 +97,46 @@ class ChatPage extends StatefulWidget {
 }
 
 class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
+  // Vag 2: eksplozyon emoji + gad mesaj deja wè yo.
+  final EmojiBurstController _burst = EmojiBurstController();
+  final Set<String> _burstSeenIds = <String>{};
+  bool _burstPrimed = false;
+  Stream<ChatTheme>? _themeStream;
+  String? _themeConvId;
+  Stream<ConversationStreak?>? _streakStream;
+  String? _streakConvId;
+
+  Stream<ChatTheme> _themeFor(String convId) {
+    if (_themeConvId != convId) {
+      _themeConvId = convId;
+      _themeStream = ChatThemeService.instance.themeStream(convId);
+    }
+    return _themeStream!;
+  }
+
+  Stream<ConversationStreak?> _streakFor(String convId) {
+    if (_streakConvId != convId) {
+      _streakConvId = convId;
+      _streakStream = StreakService.instance.stream(convId);
+    }
+    return _streakStream!;
+  }
+
+  void _openSouvenir() {
+    final convId = _conversationId;
+    if (convId == null) return;
+    safePush(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => SouvenirPage(
+          conversationId: convId,
+          otherName: _displayName,
+          otherPhotoUrl: _otherPhotoUrl ?? widget.photoUrl,
+        ),
+      ),
+    );
+  }
+
   final _composer = TextEditingController();
   final _scroll = ScrollController();
   String? _conversationId;
@@ -645,6 +690,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _presence?.setTyping(_myId, false);
     try {
       await ChatService.instance.sendText(convId, body, replyToId: replyTo?.id);
+      if (shouldBurst(body)) _burst.burst(singleEmojiOf(body)!);
       _scrollToBottom();
     } catch (e) {
       if (mounted && _composer.text.isEmpty) {
@@ -1057,6 +1103,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     if (sent && mounted) _scrollToBottom();
                   },
                 ),
+                if (!widget.support)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.hourglass_top_rounded,
+                    color: const Color(0xFF8B7CF0),
+                    title: t('capsuleTitle'),
+                    onTap: () async {
+                      if (!safePop(sheetContext)) return;
+                      final convId = _conversationId;
+                      if (convId == null) return;
+                      final sent = await showCapsuleSheet(
+                        context,
+                        conversationId: convId,
+                      );
+                      if (sent == true && mounted) _scrollToBottom();
+                    },
+                  ),
               ],
             ),
           ),
@@ -1103,11 +1166,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           onTap: () async {
                             if (!safePop(sheetContext)) return;
                             if (!_reactionBusy.add(message.id)) return;
+                            final hadMine = message.reactions.any(
+                              (r) => r.userId == _myId && r.emoji == emoji,
+                            );
                             try {
                               await ChatService.instance.toggleReaction(
                                 message,
                                 emoji,
                               );
+                              if (!hadMine && burstEmojis.contains(emoji)) {
+                                _burst.burst(emoji);
+                              }
                             } catch (_) {
                               _showError();
                             } finally {
@@ -1371,6 +1440,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     _showWallpaperPicker();
                   },
                 ),
+                if (!widget.support && _conversationId != null)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.palette_rounded,
+                    color: const Color(0xFFEC4899),
+                    title: t('themeChatTitle'),
+                    onTap: () {
+                      if (!safePop(sheetContext)) return;
+                      showThemePicker(
+                        context,
+                        _conversationId!,
+                        ChatThemeService.instance
+                            .knownThemeId(_conversationId!),
+                      );
+                    },
+                  ),
+                if (!widget.support && _conversationId != null)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.photo_library_rounded,
+                    color: const Color(0xFFF59E0B),
+                    title: t('souvenirTitle'),
+                    onTap: () {
+                      if (!safePop(sheetContext)) return;
+                      _openSouvenir();
+                    },
+                  ),
                 if (!widget.support)
                   _SheetOption(
                     dark: widget.dark,
@@ -2246,6 +2342,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   if (!widget.support && convId != null)
                     _gameInviteBanner(convId, t, p),
                   if (convId != null) _liveLocationBanner(convId, t, p),
+                  if (!widget.support && convId != null)
+                    ScheduledBanner(conversationId: convId),
                   Expanded(
                     child: Stack(
                       fit: StackFit.expand,
@@ -2262,51 +2360,77 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               alpha: widget.dark ? 0.08 : 0.22,
                             ),
                           ),
-                        DecoratedBox(
-                          decoration: _wallpaper.startsWith('http')
-                              ? const BoxDecoration()
-                              : wallpaperDecoration(_wallpaper, widget.dark),
-                          child: _loading
-                              // Skeleton bul yo pandan verifikasyon
-                              // kadna a / ouvèti a: pa janm ekran vid,
-                              // pa gen spinner.
-                              ? SkeletonBubbles(dark: widget.dark)
-                              : _failed || convId == null
-                                  ? Center(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            t('error'),
-                                            style: TextStyle(
-                                              color: p.sub,
-                                              fontSize: 15,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 14),
-                                          FilledButton(
-                                            onPressed: () {
-                                              setState(() {
-                                                _failed = false;
-                                                _loading = true;
-                                              });
-                                              _open();
-                                            },
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: _blue,
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                  16,
-                                                ),
+                        StreamBuilder<ChatTheme>(
+                          stream: convId == null || widget.support
+                              ? null
+                              : _themeFor(convId),
+                          initialData: themeById(convId == null
+                              ? 'default'
+                              : ChatThemeService.instance.knownThemeId(convId)),
+                          builder: (context, themeSnap) {
+                            final chatTheme =
+                                themeSnap.data ?? themeById('default');
+                            final themed = chatTheme.id != 'default' &&
+                                !_wallpaper.startsWith('http');
+                            return ThemedChatBackground(
+                              theme: chatTheme,
+                              dark: widget.dark,
+                              child: DecoratedBox(
+                                decoration:
+                                    themed || _wallpaper.startsWith('http')
+                                        ? const BoxDecoration()
+                                        : wallpaperDecoration(
+                                            _wallpaper, widget.dark),
+                                child: EmojiBurstOverlay(
+                                  controller: _burst,
+                                  child: _loading
+                                      // Skeleton bul yo pandan verifikasyon
+                                      // kadna a / ouvèti a: pa janm ekran vid,
+                                      // pa gen spinner.
+                                      ? SkeletonBubbles(dark: widget.dark)
+                                      : _failed || convId == null
+                                          ? Center(
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    t('error'),
+                                                    style: TextStyle(
+                                                      color: p.sub,
+                                                      fontSize: 15,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 14),
+                                                  FilledButton(
+                                                    onPressed: () {
+                                                      setState(() {
+                                                        _failed = false;
+                                                        _loading = true;
+                                                      });
+                                                      _open();
+                                                    },
+                                                    style:
+                                                        FilledButton.styleFrom(
+                                                      backgroundColor: _blue,
+                                                      shape:
+                                                          RoundedRectangleBorder(
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(
+                                                          16,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    child: Text(t('retrySend')),
+                                                  ),
+                                                ],
                                               ),
-                                            ),
-                                            child: Text(t('retrySend')),
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : _buildMessages(convId, t, p),
+                                            )
+                                          : _buildMessages(convId, t, p),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -2410,8 +2534,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     ),
                   ),
                   TextButton(
-                    onPressed: () =>
-                        LiveLocationService.instance.stop(convId),
+                    onPressed: () => LiveLocationService.instance.stop(convId),
                     style: TextButton.styleFrom(
                       foregroundColor: const Color(0xFFEF4444),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -2657,14 +2780,36 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  LiveAdminNameRow(
-                    userId: widget.otherId,
-                    name: _displayName,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: p.fg,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: LiveAdminNameRow(
+                          userId: widget.otherId,
+                          name: _displayName,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: p.fg,
+                          ),
+                        ),
+                      ),
+                      if (!widget.support && _conversationId != null)
+                        StreamBuilder<ConversationStreak?>(
+                          stream: _streakFor(_conversationId!),
+                          builder: (context, snap) {
+                            final count = snap.data?.displayCount ?? 0;
+                            if (!StreakLogic.badgeVisible(count,
+                                inHeader: true)) {
+                              return const SizedBox.shrink();
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: StreakBadge(
+                                  count: count, onTap: _openSouvenir),
+                            );
+                          },
+                        ),
+                    ],
                   ),
                   StreamBuilder<({bool typing, bool recording})>(
                     stream: _presenceStream,
@@ -2935,6 +3080,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           snapshot.data ?? const <ChatMessage>[],
         )..sort(compareChatMessages);
         _lastMessages = messages;
+        // Vag 2 eksplozyon: nouvo mesaj 1 emoji sèlman, pa istorik la.
+        if (!_burstPrimed) {
+          _burstPrimed = true;
+          _burstSeenIds.addAll(messages.map((m) => m.id));
+        } else {
+          for (final m in messages) {
+            if (_burstSeenIds.add(m.id) &&
+                m.kind == 'text' &&
+                !m.isMine(_myId) &&
+                shouldBurst(m.body)) {
+              final emoji = singleEmojiOf(m.body)!;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _burst.burst(emoji);
+              });
+            }
+          }
+        }
         final searching = _searching && _searchQuery.trim().isNotEmpty;
         final displayed =
             searching ? searchChatMessages(messages, _searchQuery) : messages;
@@ -3123,8 +3285,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           final message = displayed[i];
                           final mine = message.isMine(_myId);
                           final previous = i > 0 ? displayed[i - 1] : null;
-                          final next =
-                              i + 1 < displayed.length ? displayed[i + 1] : null;
+                          final next = i + 1 < displayed.length
+                              ? displayed[i + 1]
+                              : null;
                           final newDay = previous == null ||
                               previous.createdAt.day != message.createdAt.day ||
                               previous.createdAt.month !=
@@ -3153,7 +3316,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                     borderRadius: BorderRadius.circular(18),
                                   ),
                                   child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       if (_selecting)
                                         Padding(
@@ -3167,10 +3331,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                                 ? Icons.check_circle_rounded
                                                 : Icons.circle_outlined,
                                             size: 22,
-                                            color:
-                                                _selectedIds.contains(message.id)
-                                                    ? _blue
-                                                    : _Palette(widget.dark).sub,
+                                            color: _selectedIds
+                                                    .contains(message.id)
+                                                ? _blue
+                                                : _Palette(widget.dark).sub,
                                           ),
                                         ),
                                       Expanded(
@@ -3183,8 +3347,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                             otherOnline: otherOnline,
                                             showAvatar: !mine && lastOfGroup,
                                             otherName: _displayName,
-                                            otherPhotoUrl:
-                                                _otherPhotoUrl ?? widget.photoUrl,
+                                            otherPhotoUrl: _otherPhotoUrl ??
+                                                widget.photoUrl,
                                             replyPreview: _replyPreview(
                                                 message, messagesById),
                                             highlight:
@@ -3194,13 +3358,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                             onTap: () => _selecting
                                                 ? _toggleSelected(message)
                                                 : message.failed
-                                                    ? _showFailedActions(message)
+                                                    ? _showFailedActions(
+                                                        message)
                                                     : _showMessageActions(
                                                         message),
                                             onLongPress: () => _selecting
                                                 ? _toggleSelected(message)
                                                 : message.failed
-                                                    ? _showFailedActions(message)
+                                                    ? _showFailedActions(
+                                                        message)
                                                     : _showMessageActions(
                                                         message),
                                           ),
@@ -3306,11 +3472,21 @@ class ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = _Palette(dark);
     final deleted = message.deletedForEveryone;
+    // Vag 2 tèm pataje: koulè bil yo swiv tèm diskisyon an
+    // (paran an rebati sou stream tèm lan, knownThemeId ajou).
+    final chatTheme = themeById(
+        ChatThemeService.instance.knownThemeId(message.conversationId));
+    final themed = chatTheme.id != 'default';
     final bubbleColor = deleted
         ? const Color(0xFFF1F1F5)
-        : (mine ? const Color(0xFF111114) : p.otherBubble);
-    final textColor =
-        deleted ? const Color(0xFF6E6E78) : (mine ? Colors.white : p.otherText);
+        : themed
+            ? (mine ? chatTheme.bubbleMine : chatTheme.bubbleOther)
+            : (mine ? const Color(0xFF111114) : p.otherBubble);
+    final textColor = deleted
+        ? const Color(0xFF6E6E78)
+        : themed
+            ? (mine ? chatTheme.textOnMine : chatTheme.textOnOther)
+            : (mine ? Colors.white : p.otherText);
     final metaColor =
         mine ? Colors.white.withValues(alpha: 0.65) : const Color(0xFF8A8A93);
     final maxWidth = MediaQuery.of(context).size.width * 0.76;
@@ -3616,6 +3792,27 @@ class ChatBubble extends StatelessWidget {
       return _ViewOnceCard(message: message, mine: mine, dark: dark);
     }
     switch (message.kind) {
+      case 'capsule':
+        return CapsuleCard(
+          messageId: message.id,
+          body: message.body,
+          isMine: mine,
+          conversationId: message.conversationId,
+        );
+      case 'theme':
+        final t = AppSettings.instance.t;
+        return Text(
+          themeChangedLabel(
+            name: mine ? t('you') : otherName,
+            themeId: decodeThemeMessage(message.body) ?? 'default',
+            t: t,
+          ),
+          style: TextStyle(
+            fontSize: 13.5,
+            fontStyle: FontStyle.italic,
+            color: textColor.withValues(alpha: 0.85),
+          ),
+        );
       case 'contact':
         return _ContactCard(message: message, mine: mine, dark: dark);
       case 'document':

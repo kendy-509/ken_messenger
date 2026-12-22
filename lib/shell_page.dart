@@ -19,6 +19,7 @@ import 'push_service.dart';
 import 'search_icon.dart';
 import 'status_page.dart';
 import 'status_service.dart';
+import 'vibe_service.dart';
 import 'welcome_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
@@ -57,15 +58,15 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     CallService.instance.startListening();
     AuthService.instance.startProfilesRealtime();
     ChatService.instance.startGlobal();
+    VibeService.instance.start();
     _checkBanned();
     PushService.instance.init(
       onOpenChat: (data) async {
         if (!mounted) return;
         var otherId = data['sender_id'] ?? '';
         var phone = data['sender_phone'] ?? '';
-        var photoUrl = (data['sender_photo'] ?? '').isEmpty
-            ? null
-            : data['sender_photo'];
+        var photoUrl =
+            (data['sender_photo'] ?? '').isEmpty ? null : data['sender_photo'];
         final convId = data['conversation_id'] ?? '';
         // Kalite diskisyon an deside chan an: si l enkoni (san net),
         // nou pa devine — mesaj support pa janm louvri kòm diskisyon
@@ -171,9 +172,8 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
             // Kont bloke sou sèvè a: ekran klè, sèlman dekonekte.
             final t = AppSettings.instance.t;
             final fg = dark ? Colors.white : const Color(0xFF111114);
-            final sub = dark
-                ? const Color(0xFF9A9AA2)
-                : const Color(0xFF8A8A93);
+            final sub =
+                dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
             return RootPopScope(
               child: Scaffold(
                 backgroundColor: bg,
@@ -212,8 +212,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                             onPressed: () async {
                               try {
                                 await LiveLocationService.instance.stopAll();
-                                await ChatService.instance
-                                    .clearAccountCache();
+                                await ChatService.instance.clearAccountCache();
                                 await AuthService.instance.signOut();
                               } catch (_) {}
                               if (!context.mounted) return;
@@ -321,9 +320,8 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                       children: [
                         Container(
                           decoration: BoxDecoration(
-                            color: dark
-                                ? const Color(0xFF1C1C20)
-                                : Colors.white,
+                            color:
+                                dark ? const Color(0xFF1C1C20) : Colors.white,
                             borderRadius: BorderRadius.circular(26),
                             boxShadow: [
                               BoxShadow(
@@ -514,8 +512,7 @@ class _BounceTapState extends State<_BounceTap>
       onPointerCancel: _up,
       child: AnimatedBuilder(
         animation: _c,
-        builder: (_, child) =>
-            Transform.scale(scale: _c.value, child: child),
+        builder: (_, child) => Transform.scale(scale: _c.value, child: child),
         child: widget.child,
       ),
     );
@@ -667,12 +664,10 @@ class _HomeRise extends StatelessWidget {
 }
 
 class _HomeTabState extends State<_HomeTab> {
-  late final Stream<List<ConversationSummary>> _summariesStream = ChatService
-      .instance
-      .summariesStream();
-  late final Stream<List<Map<String, dynamic>>> _contactsStream = AuthService
-      .instance
-      .contactsStream();
+  late final Stream<List<ConversationSummary>> _summariesStream =
+      ChatService.instance.summariesStream();
+  late final Stream<List<Map<String, dynamic>>> _contactsStream =
+      AuthService.instance.contactsStream();
   bool _openingAdminChannel = false;
 
   // Tit seksyon modèn, apa de lòt tèks yo: ti ba ble degrade
@@ -969,8 +964,7 @@ class _HomeTabState extends State<_HomeTab> {
                           alignment: Alignment.topCenter,
                           child: hasBanner
                               ? Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     AnnouncementBanner(dark: dark),
                                     const SizedBox(height: 6),
@@ -992,12 +986,10 @@ class _HomeTabState extends State<_HomeTab> {
                     stream: _summariesStream,
                     builder: (context, summarySnap) {
                       final all = summarySnap.data ?? const [];
-                      final summaries = all
-                          .where((s) => !s.archived && !s.deleted)
-                          .toList();
-                      final archived = all
-                          .where((s) => s.archived && !s.deleted)
-                          .toList();
+                      final summaries =
+                          all.where((s) => !s.archived && !s.deleted).toList();
+                      final archived =
+                          all.where((s) => s.archived && !s.deleted).toList();
                       return StreamBuilder<List<Map<String, dynamic>>>(
                         stream: _contactsStream,
                         builder: (context, contactSnap) {
@@ -1028,19 +1020,19 @@ class _HomeTabState extends State<_HomeTab> {
                             height: 20,
                             child: ListView.builder(
                               padding: const EdgeInsets.only(bottom: 116),
-                              itemCount:
-                                  archivedCount +
+                              itemCount: archivedCount +
                                   summaries.length +
                                   otherContacts.length,
                               itemBuilder: (context, index) {
-                              if (archivedCount == 1 && index == 0) {
+                                if (archivedCount == 1 && index == 0) {
                                   return _ArchivedTile(
                                     dark: dark,
                                     count: archived.length,
                                     onTap: () => safePush(
                                       context,
                                       MaterialPageRoute<void>(
-                                        builder: (_) => _ArchivedPage(dark: dark),
+                                        builder: (_) =>
+                                            _ArchivedPage(dark: dark),
                                       ),
                                     ),
                                   );
@@ -1055,7 +1047,8 @@ class _HomeTabState extends State<_HomeTab> {
                                 }
                                 final c = otherContacts[i - summaries.length];
                                 return PersonTile(
-                                  key: ValueKey('contact-${c['contact_phone']}'),
+                                  key:
+                                      ValueKey('contact-${c['contact_phone']}'),
                                   dark: dark,
                                   name: (c['contact_name'] as String?) ?? '',
                                   phone: (c['contact_phone'] as String?) ?? '',
@@ -1188,18 +1181,21 @@ String chatPreview(ConversationSummary summary) {
   // San mesaj: aksyon an, pa nimewo a (nimewo a pa yon aperçu).
   if (m == null) return t('sendMessageAction');
   if (m.deletedForEveryone) return t('messageDeleted');
-  final prefix = m.senderId == ChatService.instance.myId
-      ? '${t('you')} : '
-      : '';
+  final prefix =
+      m.senderId == ChatService.instance.myId ? '${t('you')} : ' : '';
   return switch (m.kind) {
     'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
     'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
     'voice' => '$prefix🎤 ${t('voiceMessage')}',
-    'contact' => '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
+    'contact' =>
+      '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
     'document' => '$prefix📄 ${m.body}',
     'location' => '$prefix${t('locationPreview')}',
     'live_location' => '$prefix${t('liveLocationPreview')}',
-    'missed_call' => '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
+    'capsule' => '$prefix⏳ ${t('capsuleTitle')}',
+    'theme' => '$prefix🎨 ${t('themeChatTitle')}',
+    'missed_call' =>
+      '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix${m.body}',
   };
 }
@@ -1299,9 +1295,8 @@ class _ArchivedPage extends StatefulWidget {
 }
 
 class _ArchivedPageState extends State<_ArchivedPage> {
-  late final Stream<List<ConversationSummary>> _summariesStream = ChatService
-      .instance
-      .summariesStream();
+  late final Stream<List<ConversationSummary>> _summariesStream =
+      ChatService.instance.summariesStream();
 
   @override
   Widget build(BuildContext context) {
@@ -1367,8 +1362,7 @@ class _ArchivedPageState extends State<_ArchivedPage> {
                           calleeId: summary.otherId,
                           subtitle: chatPreview(summary),
                           subtitleDeleted:
-                              summary.lastMessage?.deletedForEveryone ??
-                                  false,
+                              summary.lastMessage?.deletedForEveryone ?? false,
                           subtitleMasked: summary.lastMessage != null &&
                               ChatService.instance.summariesPreviewMasked,
                           trailingTime: summary.lastMessage == null
@@ -1425,8 +1419,7 @@ void showDiscussionOptions(
     phone: summary.otherPhone,
     profileId: summary.otherId,
   );
-  final hasSaved =
-      (savedName != null && savedName.trim().isNotEmpty) ||
+  final hasSaved = (savedName != null && savedName.trim().isNotEmpty) ||
       (summary.otherName.trim().isNotEmpty &&
           summary.otherName.trim() != summary.otherPhone.trim());
   final savedDisplayName = (savedName != null && savedName.trim().isNotEmpty)
@@ -1496,9 +1489,8 @@ void showDiscussionOptions(
                                     builder: (_) => NewContactPage(
                                       dark: dark,
                                       initialPhone: summary.otherPhone,
-                                      initialName: hasSaved
-                                          ? savedDisplayName
-                                          : null,
+                                      initialName:
+                                          hasSaved ? savedDisplayName : null,
                                       popOnSave: true,
                                       editing: hasSaved,
                                     ),
@@ -1588,14 +1580,14 @@ void showDiscussionOptions(
                                   try {
                                     await ChatService.instance
                                         .deleteConversationForMe(
-                                          summary.conversationId,
-                                        );
+                                      summary.conversationId,
+                                    );
                                   } catch (_) {
                                     if (context.mounted) {
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
-                                            SnackBar(content: Text(t('error'))),
-                                          );
+                                        SnackBar(content: Text(t('error'))),
+                                      );
                                     }
                                   }
                                 }
