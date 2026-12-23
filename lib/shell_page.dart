@@ -20,6 +20,7 @@ import 'search_icon.dart';
 import 'status_page.dart';
 import 'status_service.dart';
 import 'vibe_service.dart';
+import 'vag3_service.dart';
 import 'welcome_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
@@ -670,6 +671,13 @@ class _HomeTabState extends State<_HomeTab> {
       AuthService.instance.contactsStream();
   bool _openingAdminChannel = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // Vag 3 #5: chaje lis kof la pou chat kache yo pa parèt.
+    VaultService.instance.load();
+  }
+
   // Tit seksyon modèn, apa de lòt tèks yo: ti ba ble degrade
   // agòch, lèt byen klase, pwa fò.
   Widget _sectionTitle(String text, Color fg) {
@@ -985,7 +993,13 @@ class _HomeTabState extends State<_HomeTab> {
                   child: StreamBuilder<List<ConversationSummary>>(
                     stream: _summariesStream,
                     builder: (context, summarySnap) {
-                      final all = summarySnap.data ?? const [];
+                      final allRaw = summarySnap.data ?? const [];
+                      // Vag 3 #5: chat kache yo pa parèt nan lis
+                      // nòmal la ni nan Archivées (kof la sèlman).
+                      final hidden = VaultService.instance.hiddenIds.value;
+                      final all = allRaw
+                          .where((s) => !hidden.contains(s.conversationId))
+                          .toList();
                       final summaries =
                           all.where((s) => !s.archived && !s.deleted).toList();
                       final archived =
@@ -1193,6 +1207,8 @@ String chatPreview(ConversationSummary summary) {
     'location' => '$prefix${t('locationPreview')}',
     'live_location' => '$prefix${t('liveLocationPreview')}',
     'capsule' => '$prefix⏳ ${t('capsuleTitle')}',
+    'safe_checkin' => '$prefix🛡️ ${t('safeInProgress')}',
+    'safe_alert' => '$prefix🚨 ${t('safeAlertTitle')}',
     'theme' => '$prefix🎨 ${t('themeChatTitle')}',
     'missed_call' =>
       '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
@@ -1537,6 +1553,25 @@ void showDiscussionOptions(
                                     summary.conversationId,
                                     !summary.pinned,
                                   );
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(t('error'))),
+                                    );
+                                  }
+                                }
+                              },
+                            ),
+                            _SheetOption(
+                              dark: dark,
+                              icon: Icons.lock_rounded,
+                              title: t('vaultHide'),
+                              subtitle: summary.otherName,
+                              onTap: () async {
+                                if (!safePop(dialogContext)) return;
+                                try {
+                                  await VaultService.instance
+                                      .hide(summary.conversationId);
                                 } catch (_) {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(

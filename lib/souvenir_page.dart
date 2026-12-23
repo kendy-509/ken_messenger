@@ -350,7 +350,7 @@ class _SouvenirPageState extends State<SouvenirPage> {
     final t = AppSettings.instance.t;
     final streak = _streak;
     final displayCount = streak?.displayCount ?? 0;
-    final best = streak?.best ?? 0;
+    final best = streak?.displayBest ?? 0;
     final memories = _memories;
     final first = memories?.firstMessageAt;
     return Container(

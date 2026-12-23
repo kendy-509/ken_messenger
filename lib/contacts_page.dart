@@ -13,6 +13,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
 import 'cached_image.dart';
+import 'vag3_widgets.dart';
 import 'skeleton.dart';
 import 'chat_page.dart';
 import 'contact_display.dart';
@@ -2038,6 +2039,7 @@ class PersonProfilePage extends StatelessWidget {
                               )
                             : const SizedBox.shrink(),
                       ),
+                      if (calleeId != null) IntroPill(userId: calleeId!),
                       const SizedBox(height: 10),
                       Container(
                         padding: const EdgeInsets.symmetric(

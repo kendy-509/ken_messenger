@@ -5,7 +5,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Vag 2 #9 — Streak & Kat Souvni (lekti sèlman).
 ///
 /// Kalkil streak la fèt SOU SÈVÈ a (kowòdonatè SQL): li monte sèlman
-/// lè toude patisipan yo voye mesaj menm jou a (UTC), li reset si
+/// lè toude patisipan yo voye mesaj menm jou a (lè Ayiti,
+/// America/Port-au-Prince — PA UTC: limit UTC a tonbe 19:00 Ayiti
+/// epi li te fè streak la monte a 2 menm jou lokal la), li reset si
 /// plis pase 1 jou pase san toude pale. Kliyan an PA JANM ekri nan
 /// `conversation_streaks`: li li l (fetch + realtime), li rele RPC
 /// `conversation_memories`, epi li li foto/vokal yo nan `messages`
@@ -39,19 +41,24 @@ class ConversationStreak {
   /// Pi gwo streak yo janm rive (rekò).
   final int best;
 
-  /// Dènye jou (UTC, dat sèlman) toude te voye mesaj.
+  /// Dènye jou (lè Ayiti, dat sèlman) toude te voye mesaj.
   final DateTime? lastActiveDate;
   final DateTime? lastSenderADate;
   final DateTime? lastSenderBDate;
   final DateTime? updatedAt;
 
-  /// Streak la toujou vivan jodi a (UTC) oswa yè?
+  /// Streak la toujou vivan jodi a (Ayiti) oswa yè?
   bool get alive => StreakLogic.streakAlive(lastActiveDate, DateTime.now());
 
-  /// Kantite pou montre: 0 si streak la mouri (plis pase 1 jou rate),
-  /// menm si sèvè a poko reset liy lan.
+  /// Kantite pou montre: 0 si 1 jou pase san toude text (règ Kendy),
+  /// menm si sèvè a poko reset liy lan. Korije tou ansyen liy UTC yo
+  /// ki te konte « demen » anvan minwi lokal la.
   int get displayCount =>
       StreakLogic.effectiveCount(count, lastActiveDate, DateTime.now());
+
+  /// Rekò pou montre, ak menm koreksyon ansyen liy UTC yo.
+  int get displayBest =>
+      StreakLogic.effectiveBest(best, count, lastActiveDate, DateTime.now());
 
   factory ConversationStreak.fromRow(Map<String, dynamic> row) {
     int asInt(Object? v) => (v as num?)?.toInt() ?? 0;
@@ -189,36 +196,97 @@ class StreakLogic {
     return DateTime.utc(utc.year, utc.month, utc.day);
   }
 
+  /// Jou kalandriye Ayiti (America/Port-au-Prince) pou yon enstan:
+  /// EST (UTC-5), EDT (UTC-4) dezyèm dimanch mas 07:00 UTC rive
+  /// premye dimanch novanm 06:00 UTC (règ DST Ayiti a).
+  /// Retounen DateTime.utc(y, m, d) kòm etikèt jou a.
+  static DateTime haitiDay(DateTime instant) {
+    final utc = instant.toUtc();
+    DateTime nthSundayUtc(int year, int month, int n, int hourUtc) {
+      final first = DateTime.utc(year, month, 1);
+      final offset = (DateTime.sunday - first.weekday) % 7;
+      return DateTime.utc(year, month, 1 + offset + 7 * (n - 1), hourUtc);
+    }
+
+    final dstStart = nthSundayUtc(utc.year, 3, 2, 7);
+    final dstEnd = nthSundayUtc(utc.year, 11, 1, 6);
+    final offsetHours =
+        (!utc.isBefore(dstStart) && utc.isBefore(dstEnd)) ? -4 : -5;
+    final local = utc.add(Duration(hours: offsetHours));
+    return DateTime.utc(local.year, local.month, local.day);
+  }
+
+  /// Etikèt jou yon dat sèvè (yyyy-mm-dd): pran y/m/d jan yo ye a,
+  /// san konvèsyon zòn ki ta deplase jou a.
+  static DateTime serverDay(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day);
+
   /// Parse yon dat sèvè: `2026-12-22`, timestamp ISO, oswa null.
-  /// Retounen dat la jan l ye a (pa konvèti an lokal: jou UTC a
-  /// se referans streak la).
+  /// Dat sèlman an retounen kòm etikèt jou UTC (y/m/d egzak).
   static DateTime? parseDate(Object? raw) {
     if (raw == null) return null;
     final text = raw.toString().trim();
     if (text.isEmpty) return null;
+    final dateOnly = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(text);
+    if (dateOnly != null) {
+      return DateTime.utc(
+        int.parse(dateOnly.group(1)!),
+        int.parse(dateOnly.group(2)!),
+        int.parse(dateOnly.group(3)!),
+      );
+    }
     return DateTime.tryParse(text);
   }
 
-  /// Streak la vivan si dènye jou aktif la se jodi a (UTC) oswa yè:
-  /// yo gen jodi a pou yo kenbe l. Plis pase 1 jou rate = mouri.
-  /// Yon dat nan lavni (revèy telefòn/sèvè pa dakò) konte vivan:
-  /// nou pa pini itilizatè a pou yon diferans revèy.
-  static bool streakAlive(DateTime? lastActiveDate, DateTime todayUtc) {
+  /// Règ Kendy: 1 jou san toude text = streak la desann.
+  /// Li vivan sèlman si dènye jou aktif la se jodi a (Ayiti) —
+  /// depi nouvo jou a kòmanse san toude poko text, afichaj la
+  /// tonbe a 0; lè toude text menm jou a, sèvè a kontinye l (+1
+  /// si yè te aktif, sinon li rekòmanse a 1). Yon dat « demen »
+  /// (ansyen liy UTC ki te konte anvan minwi lokal la) vivan tou,
+  /// ak kantite a korije nan effectiveCount.
+  static bool streakAlive(DateTime? lastActiveDate, DateTime now) {
     if (lastActiveDate == null) return false;
-    final diff =
-        utcDay(todayUtc).difference(utcDay(lastActiveDate)).inDays;
-    return diff <= 1;
+    final diff = haitiDay(now).difference(serverDay(lastActiveDate)).inDays;
+    return diff <= 0;
+  }
+
+  /// Jou anplis ansyen kalkil UTC a te konte anvan lè a: si dènye
+  /// jou aktif la apre jodi a Ayiti, kantite a gonfle pa diferans la
+  /// (ex: 22 desanm 19:49 Ayiti = 23 desanm UTC → streak 2 olye 1).
+  static int _futureExcess(DateTime? lastActiveDate, DateTime now) {
+    if (lastActiveDate == null) return 0;
+    final excess =
+        serverDay(lastActiveDate).difference(haitiDay(now)).inDays;
+    return excess > 0 ? excess : 0;
   }
 
   /// Kantite pou afiche: streak mouri = 0, menm si liy sèvè a
-  /// poko reset (reset la fèt nan pwochen mesaj la).
+  /// poko reset (reset la fèt nan pwochen mesaj la), epi ansyen
+  /// liy UTC yo korije pou jou lokal la poko fini a pa konte.
   static int effectiveCount(
     int count,
     DateTime? lastActiveDate,
-    DateTime todayUtc,
+    DateTime now,
   ) {
     if (count <= 0) return 0;
-    return streakAlive(lastActiveDate, todayUtc) ? count : 0;
+    if (!streakAlive(lastActiveDate, now)) return 0;
+    final adjusted = count - _futureExcess(lastActiveDate, now);
+    return adjusted < 0 ? 0 : adjusted;
+  }
+
+  /// Rekò pou afiche: si rekò a se streak aktyèl gonfle UTC a menm,
+  /// retire jou anplis la; yon ansyen rekò lejitim rete jan l ye a.
+  static int effectiveBest(
+    int best,
+    int count,
+    DateTime? lastActiveDate,
+    DateTime now,
+  ) {
+    if (best <= 0) return 0;
+    if (best != count) return best;
+    final adjusted = best - _futureExcess(lastActiveDate, now);
+    return adjusted < 0 ? 0 : adjusted;
   }
 
   /// Badj la parèt apati 2 jou (1 jou se pa yon streak ankò).
@@ -263,9 +331,16 @@ class StreakLogic {
     return '${two(local.day)}/${two(local.month)}/${local.year}';
   }
 
-  /// Kantite jou depi premye mesaj la (jou premye a = 1).
+  /// Kantite jou depi premye mesaj la (jou premye a = 1), an jou
+  /// kalandriye LOKAL telefòn nan — pa UTC: a 19:49 Ayiti menm jou
+  /// premye mesaj la, se toujou 1 jou, pa 2.
   static int daysTogether(DateTime firstMessageAt, DateTime today) {
-    final diff = utcDay(today).difference(utcDay(firstMessageAt)).inDays;
+    DateTime localDay(DateTime v) {
+      final local = v.toLocal();
+      return DateTime.utc(local.year, local.month, local.day);
+    }
+
+    final diff = localDay(today).difference(localDay(firstMessageAt)).inDays;
     return diff < 0 ? 1 : diff + 1;
   }
 }

@@ -14,6 +14,7 @@ import 'contacts_page.dart';
 import 'nav.dart';
 import 'qr_profile_page.dart';
 import 'vibe_widgets.dart';
+import 'vag3_widgets.dart';
 import 'security_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
@@ -251,6 +252,19 @@ class _ProfilePageState extends State<ProfilePage> {
                           context,
                           ManageProfilePage(dark: dark, profile: profile),
                         ),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.mic_rounded,
+                        label: t('introTitle'),
+                        onTap: () => showIntroSheet(context,
+                            currentRef: profile?['intro_audio_url'] as String?),
+                      ),
+                      _Row(
+                        dark: dark,
+                        icon: Icons.lock_rounded,
+                        label: t('vaultTitle'),
+                        onTap: () => _push(context, VaultPage(dark: dark)),
                       ),
                       _Row(
                         dark: dark,

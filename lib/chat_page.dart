@@ -40,6 +40,7 @@ import 'chat_theme_service.dart';
 import 'emoji_burst.dart';
 import 'emoji_panel.dart';
 import 'streak_service.dart';
+import 'vag3_widgets.dart';
 import 'souvenir_page.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
@@ -1120,6 +1121,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         conversationId: convId,
                       );
                       if (sent == true && mounted) _scrollToBottom();
+                    },
+                  ),
+                if (!widget.support)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.shield_rounded,
+                    color: const Color(0xFF22C55E),
+                    title: t('safeTitle'),
+                    onTap: () async {
+                      if (!safePop(sheetContext)) return;
+                      final convId = _conversationId;
+                      if (convId == null) return;
+                      await showSafeCheckinSheet(context,
+                          conversationId: convId);
                     },
                   ),
               ],
@@ -2346,6 +2361,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   if (convId != null) _liveLocationBanner(convId, t, p),
                   if (!widget.support && convId != null)
                     ScheduledBanner(conversationId: convId),
+                  if (!widget.support && convId != null)
+                    SafeCheckinBanner(conversationId: convId),
                   Expanded(
                     child: Stack(
                       fit: StackFit.expand,
@@ -3818,6 +3835,13 @@ class ChatBubble extends StatelessWidget {
           body: message.body,
           isMine: mine,
           conversationId: message.conversationId,
+        );
+      case 'safe_checkin':
+      case 'safe_alert':
+        return SafeMessageCard(
+          body: message.body,
+          isAlert: message.kind == 'safe_alert',
+          otherPhone: otherPhone,
         );
       case 'theme':
         final t = AppSettings.instance.t;

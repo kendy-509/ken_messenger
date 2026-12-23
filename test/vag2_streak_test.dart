@@ -4,7 +4,7 @@ import 'package:ken_messenger/souvenir_page.dart';
 import 'package:ken_messenger/streak_service.dart';
 
 void main() {
-  group('StreakLogic.streakAlive (jou UTC)', () {
+  group('StreakLogic.streakAlive (jou Ayiti)', () {
     final today = DateTime.utc(2026, 12, 22, 15, 30);
 
     test('jodi a menm: vivan', () {
@@ -14,10 +14,10 @@ void main() {
       );
     });
 
-    test('yè: vivan (yo gen jodi a pou kenbe l)', () {
+    test('yè: desann (1 jou san toude text = streak la tonbe)', () {
       expect(
-        StreakLogic.streakAlive(DateTime.utc(2026, 12, 21, 23, 59), today),
-        isTrue,
+        StreakLogic.streakAlive(DateTime.utc(2026, 12, 21), today),
+        isFalse,
       );
     });
 
@@ -39,30 +39,44 @@ void main() {
       );
     });
 
-    test('limit minwi UTC: 23:59 yè vs 00:01 jodi a = 1 jou', () {
+    test('limit minwi Ayiti: 19:00 EST = minwi UTC pa chanje jou a', () {
+      // 22 desanm 19:49 Ayiti = 23 desanm 00:49 UTC: toujou 22 an Ayiti.
+      final eveningHaiti = DateTime.utc(2026, 12, 23, 0, 49);
+      expect(StreakLogic.haitiDay(eveningHaiti), DateTime.utc(2026, 12, 22));
       expect(
-        StreakLogic.streakAlive(
-          DateTime.utc(2026, 12, 21, 23, 59),
-          DateTime.utc(2026, 12, 22, 0, 1),
-        ),
+        StreakLogic.streakAlive(DateTime.utc(2026, 12, 22), eveningHaiti),
         isTrue,
       );
       expect(
-        StreakLogic.streakAlive(
-          DateTime.utc(2026, 12, 20, 23, 59),
-          DateTime.utc(2026, 12, 22, 0, 1),
-        ),
+        StreakLogic.streakAlive(DateTime.utc(2026, 12, 21), eveningHaiti),
+        isFalse,
+      );
+      expect(
+        StreakLogic.streakAlive(DateTime.utc(2026, 12, 20), eveningHaiti),
         isFalse,
       );
     });
 
-    test('changement mwa/ane: 31 desanm → 1 janvye vivan', () {
+    test('haitiDay DST: ete UTC-4, ivè UTC-5', () {
+      // 15 jiyè 03:30 UTC = 14 jiyè 23:30 EDT.
+      expect(
+        StreakLogic.haitiDay(DateTime.utc(2026, 7, 15, 3, 30)),
+        DateTime.utc(2026, 7, 14),
+      );
+      // 15 janvye 04:30 UTC = 14 janvye 23:30 EST.
+      expect(
+        StreakLogic.haitiDay(DateTime.utc(2026, 1, 15, 4, 30)),
+        DateTime.utc(2026, 1, 14),
+      );
+    });
+
+    test('changement mwa/ane: 31 desanm → 1 janvye desann', () {
       expect(
         StreakLogic.streakAlive(
           DateTime.utc(2026, 12, 31),
           DateTime.utc(2027, 1, 1, 8),
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         StreakLogic.streakAlive(
@@ -75,11 +89,12 @@ void main() {
   });
 
   group('StreakLogic.effectiveCount', () {
-    final today = DateTime.utc(2026, 12, 22);
+    // 17:00 UTC = 12:00 Ayiti menm jou a.
+    final today = DateTime.utc(2026, 12, 22, 17);
 
-    test('streak vivan: kantite a rete', () {
+    test('streak vivan (toude text jodi a): kantite a rete', () {
       expect(
-        StreakLogic.effectiveCount(12, DateTime.utc(2026, 12, 21), today),
+        StreakLogic.effectiveCount(12, DateTime.utc(2026, 12, 22), today),
         12,
       );
     });
@@ -89,6 +104,57 @@ void main() {
         StreakLogic.effectiveCount(12, DateTime.utc(2026, 12, 19), today),
         0,
       );
+    });
+
+    test('REGRESYON foto Kendy: 19:49 Ayiti, streak UTC 2 → montre 1', () {
+      // Premye jou yo pale: 22 desanm lokal. Apre 19:00 lokal, ansyen
+      // trigger UTC a te konte 23 desanm epi monte streak la a 2.
+      final now = DateTime.utc(2026, 12, 23, 0, 49); // 19:49 EST 22 des.
+      expect(
+        StreakLogic.effectiveCount(2, DateTime.utc(2026, 12, 23), now),
+        1,
+      );
+      expect(
+        StreakLogic.effectiveBest(2, 2, DateTime.utc(2026, 12, 23), now),
+        1,
+      );
+      // Lè minwi lokal la pase tout bon, 2 a vin lejitim.
+      final afterMidnight = DateTime.utc(2026, 12, 23, 5, 30);
+      expect(
+        StreakLogic.effectiveCount(
+          2,
+          DateTime.utc(2026, 12, 23),
+          afterMidnight,
+        ),
+        2,
+      );
+      // Yon ansyen rekò lejitim (best > count) pa touche.
+      expect(
+        StreakLogic.effectiveBest(21, 2, DateTime.utc(2026, 12, 23), now),
+        21,
+      );
+    });
+
+    test('DESANN: tan pase san toude text → streak la tonbe a 0', () {
+      // Dènye jou toude te text: 20 desanm. Streak te 5.
+      final last = DateTime.utc(2026, 12, 20);
+      // 21 desanm: 1 jou san toude text → li desann a 0 touswit,
+      // li pa rete 5 pou tout tan.
+      expect(
+        StreakLogic.effectiveCount(5, last, DateTime.utc(2026, 12, 21, 17)),
+        0,
+      );
+      expect(
+        StreakLogic.effectiveCount(5, last, DateTime.utc(2026, 12, 22, 17)),
+        0,
+      );
+      // Plis tan pase, li rete 0 (pa negatif, pa resisite).
+      expect(
+        StreakLogic.effectiveCount(5, last, DateTime.utc(2027, 1, 15, 17)),
+        0,
+      );
+      // Rekò a rete jan l te ye a (best pa efase lè streak la tonbe).
+      expect(StreakLogic.effectiveBest(5, 5, last, DateTime.utc(2027)), 5);
     });
 
     test('0 oswa negatif: 0', () {
@@ -148,10 +214,18 @@ void main() {
         ),
         22,
       );
+      // Menm jou lokal, aswè: toujou 1 jou ansanm, pa 2.
+      expect(
+        StreakLogic.daysTogether(
+          DateTime(2026, 12, 22, 10),
+          DateTime(2026, 12, 22, 19, 49),
+        ),
+        1,
+      );
     });
 
     test('parseDate: dat, timestamp, null, vid', () {
-      expect(StreakLogic.parseDate('2026-12-22'), DateTime(2026, 12, 22));
+      expect(StreakLogic.parseDate('2026-12-22'), DateTime.utc(2026, 12, 22));
       expect(
         StreakLogic.parseDate('2026-12-22T10:00:00Z'),
         DateTime.utc(2026, 12, 22, 10),
@@ -176,7 +250,7 @@ void main() {
       expect(streak.conversationId, 'c1');
       expect(streak.count, 7);
       expect(streak.best, 21);
-      expect(streak.lastActiveDate, DateTime(2026, 12, 22));
+      expect(streak.lastActiveDate, DateTime.utc(2026, 12, 22));
     });
 
     test('liy vid: zewo, pa crash', () {
