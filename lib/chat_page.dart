@@ -110,6 +110,39 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _themeConvId;
   Stream<ConversationStreak?>? _streakStream;
   String? _streakConvId;
+  OverlayEntry? _streak3Entry;
+  Timer? _streak3Timer;
+  String? _streak3CheckedKey;
+
+  /// Selebrasyon 3 jou konsekitif: yon sèl fwa pa diskisyon
+  /// (flag lokal `streak3_seen_<convId>`), reset si streak la
+  /// retombe anba 3 pou l ka re-selebre pwochen fwa a.
+  Future<void> _maybeCelebrateStreak3(String convId, int count) async {
+    final key = '$convId:$count';
+    if (_streak3CheckedKey == key) return;
+    _streak3CheckedKey = key;
+    final store = Streak3SeenStore.instance;
+    if (Streak3Logic.shouldReset(count, await store.seen(convId))) {
+      await store.setSeen(convId, false);
+      return;
+    }
+    if (!Streak3Logic.shouldCelebrate(count, await store.seen(convId))) {
+      return;
+    }
+    await store.setSeen(convId, true);
+    if (!mounted) return;
+    _streak3Entry?.remove();
+    final entry = OverlayEntry(
+      builder: (_) => const IgnorePointer(child: Streak3Celebration()),
+    );
+    _streak3Entry = entry;
+    Overlay.of(context).insert(entry);
+    _streak3Timer?.cancel();
+    _streak3Timer = Timer(const Duration(milliseconds: 2600), () {
+      entry.remove();
+      if (_streak3Entry == entry) _streak3Entry = null;
+    });
+  }
 
   Stream<ChatTheme> _themeFor(String convId) {
     if (_themeConvId != convId) {
@@ -541,6 +574,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _streak3Timer?.cancel();
+    _streak3Entry?.remove();
+    _streak3Entry = null;
     // Dènye eta brouillon an sove touswit anvan paj la fèmen:
     // retounen nan diskisyon an remete tèks la nan chan an.
     ChatService.instance.saveDraft(_draftKey, _composer.text);
@@ -2411,24 +2447,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 children: [
                   if (_searching) _searchBar(t, p),
                   _protectedBanner(t, p),
+                  // Pa gen pill streak pèmanan ankò (espas vètikal
+                  // rekipere); sèlman selebrasyon 3 jou a, yon fwa.
                   if (!widget.support && convId != null)
                     StreamBuilder<ConversationStreak?>(
                       stream: _streakFor(convId),
                       builder: (context, snap) {
-                        final count = snap.data?.displayCount ?? 0;
-                        if (!StreakLogic.badgeVisible(count, inHeader: true)) {
-                          return const SizedBox.shrink();
+                        final count = snap.data?.displayCount;
+                        if (count != null) {
+                          WidgetsBinding.instance
+                              .addPostFrameCallback((_) {
+                            if (mounted) _maybeCelebrateStreak3(convId, count);
+                          });
                         }
-                        return Align(
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-                            child: StreakBadge(
-                              count: count,
-                              onTap: _openSouvenir,
-                            ),
-                          ),
-                        );
+                        return const SizedBox.shrink();
                       },
                     ),
                   if (widget.support) _supportWelcomeBanner(t, p),
@@ -4628,6 +4660,7 @@ class _ComposerBarState extends State<_ComposerBar> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Container(
+                        constraints: const BoxConstraints(minHeight: 52),
                         decoration: BoxDecoration(
                           color: p.field,
                           borderRadius: BorderRadius.circular(26),
@@ -4645,13 +4678,16 @@ class _ComposerBarState extends State<_ComposerBar> {
                                   }
                                 },
                                 minLines: 1,
-                                maxLines: 4,
+                                maxLines: 3,
+                                textAlignVertical: TextAlignVertical.center,
                                 keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.newline,
                                 textCapitalization:
                                     TextCapitalization.sentences,
                                 style: TextStyle(fontSize: 16, color: p.fg),
                                 decoration: InputDecoration(
                                   hintText: t('writeMessage'),
+                                  hintMaxLines: 1,
                                   hintStyle:
                                       TextStyle(fontSize: 16, color: p.sub),
                                   border: InputBorder.none,

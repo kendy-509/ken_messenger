@@ -336,7 +336,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         trailing: dark ? t('dark') : t('light'),
                         onTap: () => _push(context, ThemePage(dark: dark)),
                       ),
-                      const WeakNetworkSwitchTile(),
+                      WeakNetworkSwitchTile(dark: dark),
                       _Row(
                         dark: dark,
                         icon: Icons.info_outline_rounded,

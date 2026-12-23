@@ -465,7 +465,11 @@ class _ContactSoundTileState extends State<ContactSoundTile> {
 /// Liy paramèt « Réseau faible » pou settings: switch la sove
 /// nan prefs lokal yo touswit.
 class WeakNetworkSwitchTile extends StatefulWidget {
-  const WeakNetworkSwitchTile({super.key});
+  const WeakNetworkSwitchTile({super.key, required this.dark});
+
+  /// Menm drapo tèm ak rès Paramètres yo (pa Theme brightness,
+  /// ki ka diferan epi fè tèks la blan sou kat blan an Clair).
+  final bool dark;
 
   @override
   State<WeakNetworkSwitchTile> createState() => _WeakNetworkSwitchTileState();
@@ -483,7 +487,7 @@ class _WeakNetworkSwitchTileState extends State<WeakNetworkSwitchTile> {
     return ValueListenableBuilder<bool>(
       valueListenable: WeakNetworkService.instance.enabled,
       builder: (context, enabled, _) {
-        final dark = Theme.of(context).brightness == Brightness.dark;
+        final dark = widget.dark;
         final fg = dark ? Colors.white : const Color(0xFF111114);
         return SwitchListTile(
           secondary: Icon(Icons.signal_cellular_alt_rounded, color: fg),

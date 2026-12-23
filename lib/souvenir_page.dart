@@ -802,3 +802,81 @@ class _SkeletonBlock extends StatelessWidget {
     );
   }
 }
+
+
+/// Overlay selebrasyon 3 jou konsekitif: gwo flanm ki agrandi
+/// dousman ak glow, tèks klè, fade-out apre ~2 segonn.
+/// IgnorePointer bò chat_page: li pa bloke manyen moun nan.
+class Streak3Celebration extends StatefulWidget {
+  const Streak3Celebration({super.key});
+
+  @override
+  State<Streak3Celebration> createState() => _Streak3CelebrationState();
+}
+
+class _Streak3CelebrationState extends State<Streak3Celebration>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  )..forward();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = _controller.value;
+        final scale = 0.6 + 0.4 * Curves.easeOutBack.transform(
+            (t / 0.35).clamp(0.0, 1.0));
+        final opacity = t < 0.15
+            ? t / 0.15
+            : (t > 0.8 ? (1 - t) / 0.2 : 1.0);
+        return Center(
+          child: Opacity(
+            opacity: opacity.clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: scale,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.orange.withValues(alpha: 0.55),
+                      blurRadius: 42,
+                      spreadRadius: 6,
+                    ),
+                  ],
+                ),
+                child: const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('🔥', style: TextStyle(fontSize: 84)),
+                    SizedBox(height: 10),
+                    Text(
+                      '3 jours consécutifs !',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

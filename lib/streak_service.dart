@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -691,6 +695,61 @@ class StreakService {
       );
     } catch (_) {
       return const SouvenirGallery();
+    }
+  }
+}
+
+
+/// Selebrasyon 3 jou konsekitif: desizyon pi (teste).
+class Streak3Logic {
+  static bool shouldCelebrate(int count, bool seen) => count == 3 && !seen;
+  static bool shouldReset(int count, bool seen) => count < 3 && seen;
+}
+
+/// Flag lokal `streak3_seen_<conversationId>` yo, nan yon ti fichye
+/// JSON nan dosye prive app la (pa gen pake shared_preferences).
+class Streak3SeenStore {
+  Streak3SeenStore({Directory? overrideDirectory})
+      : _overrideDirectory = overrideDirectory;
+
+  static final Streak3SeenStore instance = Streak3SeenStore();
+  final Directory? _overrideDirectory;
+  Map<String, bool>? _cache;
+
+  Future<File> _file() async {
+    final dir =
+        _overrideDirectory ?? await getApplicationDocumentsDirectory();
+    return File('${dir.path}/streak3_seen.json');
+  }
+
+  Future<Map<String, bool>> _load() async {
+    if (_cache != null) return _cache!;
+    try {
+      final raw = await (await _file()).readAsString();
+      final decoded = jsonDecode(raw);
+      _cache = decoded is Map
+          ? decoded.map((k, v) => MapEntry('$k', v == true))
+          : <String, bool>{};
+    } catch (_) {
+      _cache = <String, bool>{};
+    }
+    return _cache!;
+  }
+
+  Future<bool> seen(String conversationId) async =>
+      (await _load())['streak3_seen_$conversationId'] ?? false;
+
+  Future<void> setSeen(String conversationId, bool value) async {
+    final map = await _load();
+    if (value) {
+      map['streak3_seen_$conversationId'] = true;
+    } else {
+      map.remove('streak3_seen_$conversationId');
+    }
+    try {
+      await (await _file()).writeAsString(jsonEncode(map));
+    } catch (_) {
+      // Best-effort: selebrasyon an ka rejwe, pa janm crash.
     }
   }
 }

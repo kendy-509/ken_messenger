@@ -73,15 +73,16 @@ void main() {
       expect(settings, isNot(contains('Envoyer un document (10 Mo')));
       expect(service, contains('maxDocumentBytes = 10 * 1024 * 1024'));
     });
-    test('menu chat + trajet scroll, streak anba banyè', () {
+    test('menu chat + trajet scroll, pa gen pill streak pèmanan', () {
       final chat = File('lib/chat_page.dart').readAsStringSync();
       final vag3 = File('lib/vag3_widgets.dart').readAsStringSync();
       expect(chat, contains("guardKey: 'chat-settings'"));
       expect(chat, contains('isScrollControlled: true'));
       expect(chat, contains('SingleChildScrollView'));
       expect(vag3, contains('SingleChildScrollView'));
-      expect(chat.indexOf('_protectedBanner(t, p)'),
-          lessThan(chat.indexOf('StreakBadge(')));
+      // +16: pill 🔥 pèmanan an retire; selebrasyon 3 jou sèlman.
+      expect(chat, isNot(contains('StreakBadge(')));
+      expect(chat, contains('_maybeCelebrateStreak3'));
     });
     test('offline: RPC rezo pa lanse fallback, kach rete', () {
       final service = File('lib/chat_service.dart').readAsStringSync();
