@@ -564,6 +564,15 @@ void sortSummaries(List<ConversationSummary> summaries) {
   });
 }
 
+/// Gad offline: yon repons vid sèvè a pa efase kach konnen an
+/// sou premye senkronizasyon an; dezyèm vid konsekitif la aksepte.
+bool shouldAcceptEmptySummaries({
+  required int cacheCount,
+  required int serverCount,
+  required int consecutiveEmpty,
+}) =>
+    serverCount > 0 || cacheCount == 0 || consecutiveEmpty >= 1;
+
 /// Diferansyasyon lis la: de lis ki montre menm bagay la pa dwe
 /// janm ranplase youn lòt devan je moun lan (refresh vizib).
 bool summariesVisiblyEqual(
@@ -1135,6 +1144,12 @@ class ChatService {
     _persistDebounce?.cancel();
     _persistDebounce = Timer(const Duration(seconds: 2), () {
       if (_cacheOwnerId != uid) return;
+      // Pa ekri snapshot la anvan kach disk la fin chaje: sinon
+      // mesaj/pending disk yo ka ekraze pa yon snapshot vid.
+      if (_persistedLoadedFor != uid) {
+        unawaited(_ensurePersistedLoaded(uid).then((_) => _persistSoon()));
+        return;
+      }
       unawaited(OfflineCache.instance.saveMerged(uid, _cacheSnapshot()));
     });
   }
@@ -1960,6 +1975,7 @@ class ChatService {
     var refreshAgain = false;
     List<ConversationSummary>? current = isDirect ? _cachedSummaries : null;
     List<ConversationSummary>? lastEmitted;
+    var consecutiveEmpty = 0;
 
     void emit(List<ConversationSummary> summaries,
         {bool persist = true, bool force = false}) {
@@ -2000,6 +2016,8 @@ class ChatService {
       }
       refreshing = true;
       try {
+        if (isDirect) await _ensurePersistedLoaded(uid);
+        if (closed) return;
         // Yon sèl RPC sèvè si SQL vag B a kouri: 1 requête, dènye
         // mesaj pa diskisyon (pa gen bug limit 400 la ankò).
         try {
@@ -2014,6 +2032,21 @@ class ChatService {
             for (final row in list) _summaryFromRpcRow(row, names),
           ];
           sortSummaries(summaries);
+          if (isDirect &&
+              !shouldAcceptEmptySummaries(
+                cacheCount: (current ?? _cachedSummaries)?.length ?? 0,
+                serverCount: summaries.length,
+                consecutiveEmpty: consecutiveEmpty,
+              )) {
+            consecutiveEmpty++;
+            emit(current ?? _cachedSummaries!, persist: false, force: true);
+            debounce?.cancel();
+            debounce = Timer(const Duration(seconds: 3), () {
+              if (!closed) unawaited(refresh());
+            });
+            return;
+          }
+          consecutiveEmpty = summaries.isEmpty ? consecutiveEmpty + 1 : 0;
           final firstSync = isDirect && !_summariesSynced;
           if (isDirect) _summariesSynced = true;
           emit(summaries, force: firstSync);
@@ -2048,6 +2081,21 @@ class ChatService {
         final conversations =
             initial[0].map((e) => Map<String, dynamic>.from(e as Map)).toList();
         if (conversations.isEmpty) {
+          if (isDirect &&
+              !shouldAcceptEmptySummaries(
+                cacheCount: (current ?? _cachedSummaries)?.length ?? 0,
+                serverCount: 0,
+                consecutiveEmpty: consecutiveEmpty,
+              )) {
+            consecutiveEmpty++;
+            emit(current ?? _cachedSummaries!, persist: false, force: true);
+            debounce?.cancel();
+            debounce = Timer(const Duration(seconds: 3), () {
+              if (!closed) unawaited(refresh());
+            });
+            return;
+          }
+          consecutiveEmpty++;
           final firstSync = isDirect && !_summariesSynced;
           if (isDirect) _summariesSynced = true;
           emit(const [], force: firstSync);
@@ -2084,6 +2132,7 @@ class ChatService {
               .inFilter('id', otherIds),
         ]).timeout(const Duration(seconds: 15));
         if (closed) return;
+        unawaited(AdminService.instance.loadAdminIds());
         final summaries = buildSummaries(
           conversationRows: conversations,
           messageRows: details[0]
@@ -2100,7 +2149,7 @@ class ChatService {
             for (final s in settingRows) s['conversation_id'].toString(): s,
           },
           contactNamesByPhone: indexContactNamesByPhone(contactRows),
-          adminIds: await AdminService.instance.loadAdminIds(),
+          adminIds: AdminService.instance.adminIdsNotifier.value,
         );
         final firstSync = isDirect && !_summariesSynced;
         if (isDirect) _summariesSynced = true;

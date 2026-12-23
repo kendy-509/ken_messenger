@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ken_messenger/vag4_service.dart';
 import 'package:ken_messenger/cached_image.dart';
+import 'package:ken_messenger/chat_service.dart';
 import 'package:ken_messenger/voice_room_service.dart';
 
 void main() {
@@ -104,6 +105,20 @@ void main() {
       await stable.writeAsBytes([1, 2, 3]);
       expect(await CachedImageCache.cachedFile(url), isNotNull);
       expect(CachedImageCache.knownFile(url)?.path, stable.path);
+    });
+    test('repons vid pa efase kach la premye fwa', () {
+      expect(
+          shouldAcceptEmptySummaries(
+              cacheCount: 3, serverCount: 0, consecutiveEmpty: 0),
+          isFalse);
+      expect(
+          shouldAcceptEmptySummaries(
+              cacheCount: 3, serverCount: 0, consecutiveEmpty: 1),
+          isTrue);
+      expect(
+          shouldAcceptEmptySummaries(
+              cacheCount: 0, serverCount: 0, consecutiveEmpty: 0),
+          isTrue);
     });
   });
 }

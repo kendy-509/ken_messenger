@@ -936,9 +936,10 @@ class AuthService {
                 .from('profiles')
                 .select('id, phone, photo_url')
                 .inFilter('phone', phones)
-                .timeout(const Duration(seconds: 15));
+                .timeout(const Duration(seconds: 6));
             final byPhone = {for (final p in profiles) p['phone'] as String: p};
-            final adminIds = await AdminService.instance.loadAdminIds();
+            unawaited(AdminService.instance.loadAdminIds());
+            final adminIds = AdminService.instance.adminIdsNotifier.value;
             for (final c in contacts) {
               final p = byPhone[c['contact_phone']];
               if (p != null) {
