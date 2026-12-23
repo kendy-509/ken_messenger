@@ -19,6 +19,7 @@ import 'push_service.dart';
 import 'shared_stream.dart';
 import 'video_compress_service.dart';
 import 'r2_media_service.dart';
+import 'vag4_service.dart';
 
 /// Diskisyon Ken Messenger: tout sou sèvè Supabase la, an tan reyèl.
 /// 0 demo. Sèlman 2 patisipan yo ka li mesaj yo (RLS).
@@ -65,6 +66,7 @@ class ChatMessage {
     this.viewOnce = false,
     this.viewOnceOpenedAt,
     this.forwarded = false,
+    this.expiresAt,
   });
 
   final String id;
@@ -123,6 +125,7 @@ class ChatMessage {
 
   /// Pwen 5: mesaj transfere bay yon lot moun.
   final bool forwarded;
+  final DateTime? expiresAt;
 
   bool get isViewOnceOpened => viewOnce && viewOnceOpenedAt != null;
 
@@ -160,6 +163,7 @@ class ChatMessage {
       viewOnce: viewOnce,
       viewOnceOpenedAt: viewOnceOpenedAt,
       forwarded: forwarded,
+      expiresAt: expiresAt,
     );
   }
 
@@ -211,6 +215,7 @@ class ChatMessage {
       viewOnce: viewOnce,
       viewOnceOpenedAt: viewOnceOpenedAt,
       forwarded: forwarded,
+      expiresAt: expiresAt,
     );
   }
 
@@ -260,13 +265,14 @@ class ChatMessage {
       viewOnceOpenedAt:
           deletedEveryone ? null : parse(row['view_once_opened_at']),
       forwarded: !deletedEveryone && row['forwarded'] == true,
+      expiresAt: deletedEveryone ? null : parse(row['expires_at']),
       reactions: deletedEveryone
           ? const []
           : [
               for (final r in (row['_reactions'] as List? ?? const []))
-          if (r is List && r.length == 2)
-            (userId: r[0].toString(), emoji: r[1].toString()),
-      ],
+                if (r is List && r.length == 2)
+                  (userId: r[0].toString(), emoji: r[1].toString()),
+            ],
     );
   }
 
@@ -298,6 +304,8 @@ class ChatMessage {
         if (viewOnceOpenedAt != null && !deletedForEveryone)
           'view_once_opened_at': viewOnceOpenedAt!.toUtc().toIso8601String(),
         if (forwarded && !deletedForEveryone) 'forwarded': true,
+        if (expiresAt != null && !deletedForEveryone)
+          'expires_at': expiresAt!.toUtc().toIso8601String(),
         if (localMediaPath != null) '_local_path': localMediaPath,
         if (mediaExtension != null) '_media_ext': mediaExtension,
         '_reactions': deletedForEveryone
@@ -349,32 +357,48 @@ bool isUuid(String? value) {
 const int maxDocumentBytes = 10 * 1024 * 1024;
 bool documentWithinLimit(int bytes) => bytes > 0 && bytes <= maxDocumentBytes;
 
-String documentContentType(String extension) => switch (extension.toLowerCase()) {
+String documentContentType(String extension) =>
+    switch (extension.toLowerCase()) {
       'pdf' => 'application/pdf',
       'doc' => 'application/msword',
-      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'docx' =>
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'xls' => 'application/vnd.ms-excel',
-      'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'xlsx' =>
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'ppt' => 'application/vnd.ms-powerpoint',
-      'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'pptx' =>
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'txt' => 'text/plain',
       'zip' => 'application/zip',
       _ => 'application/octet-stream',
     };
 
 /// Pwen 3: kat kontak la kode nan body a (JSON), foto a nan media_url.
-String encodeContactCard({required String name, required String phone, String? profileId}) =>
-    jsonEncode({'name': name, 'phone': phone, if (profileId != null) 'profile_id': profileId});
+String encodeContactCard(
+        {required String name, required String phone, String? profileId}) =>
+    jsonEncode({
+      'name': name,
+      'phone': phone,
+      if (profileId != null) 'profile_id': profileId
+    });
 
-({String name, String phone, String? profileId})? decodeContactCard(String body) {
+({String name, String phone, String? profileId})? decodeContactCard(
+    String body) {
   try {
     final m = jsonDecode(body);
     if (m is! Map) return null;
     final name = m['name']?.toString() ?? '';
     final phone = m['phone']?.toString() ?? '';
     if (phone.isEmpty) return null;
-    return (name: name.isEmpty ? phone : name, phone: phone, profileId: m['profile_id']?.toString());
-  } catch (_) { return null; }
+    return (
+      name: name.isEmpty ? phone : name,
+      phone: phone,
+      profileId: m['profile_id']?.toString()
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 /// Pwen 4: apel manke kode nan body a: 'audio' oswa 'video'.
@@ -391,7 +415,8 @@ List<ChatMessage> searchChatMessages(List<ChatMessage> messages, String query) {
       if (!m.deletedForEveryone &&
           ((!isLocationKind(m.kind) && m.body.toLowerCase().contains(q)) ||
               (m.kind == 'contact' &&
-                  (decodeContactCard(m.body)?.name.toLowerCase().contains(q) ?? false))))
+                  (decodeContactCard(m.body)?.name.toLowerCase().contains(q) ??
+                      false))))
         m,
   ];
 }
@@ -618,7 +643,10 @@ List<ConversationSummary>? applyMessageToSummaries(
   next[index] = current.copyWith(
     lastMessage: message,
     unreadCount: current.unreadCount +
-        (countUnread && message.senderId != myId && message.readAt == null && !message.deletedForEveryone
+        (countUnread &&
+                message.senderId != myId &&
+                message.readAt == null &&
+                !message.deletedForEveryone
             ? 1
             : 0),
     deleted: false,
@@ -682,9 +710,7 @@ List<ConversationSummary> buildSummaries({
     final unread = unreadByConversation[id] ??
         messages
             .where((m) =>
-                m.senderId != myId &&
-                m.readAt == null &&
-                !m.deletedForEveryone)
+                m.senderId != myId && m.readAt == null && !m.deletedForEveryone)
             .length;
     final settings = settingsByConversation[id];
     final deletedAtRaw = settings?['deleted_at']?.toString();
@@ -986,8 +1012,7 @@ class ChatService {
               for (final r in rows)
                 if (r is Map)
                   () {
-                    final m =
-                        ChatMessage.fromRow(Map<String, dynamic>.from(r));
+                    final m = ChatMessage.fromRow(Map<String, dynamic>.from(r));
                     return _deletedEveryoneIds.contains(m.id) &&
                             !m.deletedForEveryone
                         ? m.tombstone()
@@ -1227,6 +1252,8 @@ class ChatService {
           'status_owner_id': message.statusOwnerId,
         if (message.viewOnce) 'view_once': true,
         if (message.forwarded) 'forwarded': true,
+        if (message.expiresAt != null)
+          'expires_at': message.expiresAt!.toUtc().toIso8601String(),
       };
 
   /// Voye yon mesaj an atant sou sèvè a. Retounen liy sèvè a, oswa
@@ -1235,7 +1262,11 @@ class ChatService {
     try {
       String? mediaUrl = message.mediaUrl;
       int? effectiveStartMs;
-      if ((message.kind == 'photo' || message.kind == 'video' || message.kind == 'voice' || message.kind == 'document') && mediaUrl == null) {
+      if ((message.kind == 'photo' ||
+              message.kind == 'video' ||
+              message.kind == 'voice' ||
+              message.kind == 'document') &&
+          mediaUrl == null) {
         // Medya an atant: monte fichye a anvan, chemen ak UUID
         // mesaj la (upsert: re-esè a pa kreye 2yèm fichye).
         final contentType = switch (message.kind) {
@@ -1651,8 +1682,7 @@ class ChatService {
     PushService.onPushReceived = onPushReceived;
     if (!_profileListenerOn) {
       _profileListenerOn = true;
-      AuthService.instance.profileUpdateNotifier
-          .addListener(_onProfileUpdated);
+      AuthService.instance.profileUpdateNotifier.addListener(_onProfileUpdated);
     }
     // Kach pèsistan an + file mesaj an atant yo depi demaraj la.
     unawaited(_ensurePersistedLoaded(uid).then((_) => flushPending()));
@@ -1697,8 +1727,8 @@ class ChatService {
       {
         try {
           if (AuthService.instance.settings['privacy_hide_online'] != true) {
-          await channel.track({'user_id': uid});
-        }
+            await channel.track({'user_id': uid});
+          }
         } catch (_) {}
         if (firstSubscribe) {
           firstSubscribe = false;
@@ -1816,9 +1846,8 @@ class ChatService {
               changed = true;
               return s.copyWith(
                 otherPhotoUrl: photo ?? s.otherPhotoUrl,
-                otherName: (name != null && name.isNotEmpty)
-                    ? name
-                    : s.otherName,
+                otherName:
+                    (name != null && name.isNotEmpty) ? name : s.otherName,
               );
             }
             return s;
@@ -2109,8 +2138,7 @@ class ChatService {
 
     void applyMessage(ChatMessage message) {
       if (_deletedForMeIds.contains(message.id)) return;
-      if (message.deletedForEveryone &&
-          _deletedEveryoneIds.add(message.id)) {
+      if (message.deletedForEveryone && _deletedEveryoneIds.add(message.id)) {
         _persistSoon();
       }
       final list = current;
@@ -2218,142 +2246,143 @@ class ChatService {
         AdminService.instance.adminIdsNotifier.addListener(onAdminIds);
         unawaited(refresh());
         void attachChannel({required bool revive}) {
-        channel = _client.channel(
-          'ken-summaries-$kind-$uid-${DateTime.now().microsecondsSinceEpoch}',
-        );
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'messages',
-          callback: (payload) {
-            if (payload.eventType == PostgresChangeEvent.delete) {
-              final oldId = payload.oldRecord['id']?.toString();
-              final list = current;
-              if (list != null &&
-                  oldId != null &&
-                  list.any((s) => s.lastMessage?.id == oldId)) {
+          channel = _client.channel(
+            'ken-summaries-$kind-$uid-${DateTime.now().microsecondsSinceEpoch}',
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'messages',
+            callback: (payload) {
+              if (payload.eventType == PostgresChangeEvent.delete) {
+                final oldId = payload.oldRecord['id']?.toString();
+                final list = current;
+                if (list != null &&
+                    oldId != null &&
+                    list.any((s) => s.lastMessage?.id == oldId)) {
+                  scheduleRefresh();
+                }
+                return;
+              }
+              final row = _asStringMap(payload.newRecord);
+              if (row == null) return;
+              try {
+                applyMessage(ChatMessage.fromRow(row));
+              } catch (_) {
                 scheduleRefresh();
               }
+            },
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'conversations',
+            callback: (payload) {
+              // Mizajou last_message_at la deja kouvri pa payload
+              // mesaj la; sèlman nouvo/efase diskisyon mande refresh.
+              if (payload.eventType != PostgresChangeEvent.update) {
+                scheduleRefresh();
+              }
+            },
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'chat_settings',
+            callback: (payload) {
+              final row = _asStringMap(payload.newRecord);
+              final list = current;
+              if (row == null || list == null) return;
+              if (row['user_id']?.toString() != uid) return;
+              final convId = row['conversation_id']?.toString();
+              final index = list.indexWhere((s) => s.conversationId == convId);
+              if (index < 0) return;
+              final deletedRaw = row['deleted_at']?.toString();
+              final deletedAt = deletedRaw == null
+                  ? null
+                  : DateTime.tryParse(deletedRaw)?.toLocal();
+              final next = List<ConversationSummary>.from(list);
+              next[index] = list[index].copyWith(
+                archived: row['archived'] == true,
+                pinned: row['pinned'] == true,
+                deleted: deletedAt != null &&
+                    !list[index].lastMessageAt.isAfter(deletedAt),
+              );
+              sortSummaries(next);
+              emit(next);
+            },
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'message_deletions',
+            callback: (payload) {
+              final row = _asStringMap(payload.newRecord);
+              final list = current;
+              if (row == null || list == null) return;
+              if (row['user_id']?.toString() != uid) return;
+              final msgId = row['message_id']?.toString();
+              if (msgId != null) {
+                _deletedForMeIds.add(msgId);
+                // Mizajou lokal imedya aperçu a; refresh la se
+                // konfimasyon an silans sèlman.
+                _applyDeletionToCachedSummaries(msgId, forEveryone: false);
+                applyLocalChange();
+                if (list.any((s) => s.lastMessage?.id == msgId)) {
+                  scheduleRefresh();
+                }
+              }
+            },
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'profiles',
+            callback: (payload) {
+              // Pwofil piblik chanje: foto a mete ajou
+              // enstantaneman nan lis la, san refresh konplè.
+              final row = _asStringMap(payload.newRecord);
+              final list = current;
+              if (row == null || list == null) return;
+              final pid = row['id']?.toString();
+              if (pid == null || !list.any((s) => s.otherId == pid)) return;
+              emit([
+                for (final s in list)
+                  s.otherId == pid
+                      ? s.copyWith(otherPhotoUrl: row['photo_url']?.toString())
+                      : s,
+              ]);
+            },
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'contacts',
+            callback: (_) {
+              // Non yo mete ajou lokalman apati notifier a; si kontak
+              // la chanje sou yon lòt aparèy, rafrechi non yo sèlman.
+              unawaited(AuthService.instance
+                  .loadContactNamesByPhone(force: true)
+                  .then((_) => onContactNames()));
+            },
+          );
+          var firstSubscribe = !revive;
+          channel!.subscribe((status, _) {
+            if (status != RealtimeSubscribeStatus.subscribed) {
+              if (isDirect) _summariesChannelDead = true;
               return;
             }
-            final row = _asStringMap(payload.newRecord);
-            if (row == null) return;
-            try {
-              applyMessage(ChatMessage.fromRow(row));
-            } catch (_) {
+            if (isDirect) _summariesChannelDead = false;
+            if (firstSubscribe) {
+              firstSubscribe = false;
+            } else {
+              // Rekoneksyon oswa re-kreyasyon apre lanmò silansye:
+              // evènman ki pase yo pèdi, rafrechi lis la.
               scheduleRefresh();
             }
-          },
-        );
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'conversations',
-          callback: (payload) {
-            // Mizajou last_message_at la deja kouvri pa payload
-            // mesaj la; sèlman nouvo/efase diskisyon mande refresh.
-            if (payload.eventType != PostgresChangeEvent.update) {
-              scheduleRefresh();
-            }
-          },
-        );
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'chat_settings',
-          callback: (payload) {
-            final row = _asStringMap(payload.newRecord);
-            final list = current;
-            if (row == null || list == null) return;
-            if (row['user_id']?.toString() != uid) return;
-            final convId = row['conversation_id']?.toString();
-            final index = list.indexWhere((s) => s.conversationId == convId);
-            if (index < 0) return;
-            final deletedRaw = row['deleted_at']?.toString();
-            final deletedAt = deletedRaw == null
-                ? null
-                : DateTime.tryParse(deletedRaw)?.toLocal();
-            final next = List<ConversationSummary>.from(list);
-            next[index] = list[index].copyWith(
-              archived: row['archived'] == true,
-              pinned: row['pinned'] == true,
-              deleted: deletedAt != null &&
-                  !list[index].lastMessageAt.isAfter(deletedAt),
-            );
-            sortSummaries(next);
-            emit(next);
-          },
-        );
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'message_deletions',
-          callback: (payload) {
-            final row = _asStringMap(payload.newRecord);
-            final list = current;
-            if (row == null || list == null) return;
-            if (row['user_id']?.toString() != uid) return;
-            final msgId = row['message_id']?.toString();
-            if (msgId != null) {
-              _deletedForMeIds.add(msgId);
-              // Mizajou lokal imedya aperçu a; refresh la se
-              // konfimasyon an silans sèlman.
-              _applyDeletionToCachedSummaries(msgId, forEveryone: false);
-              applyLocalChange();
-              if (list.any((s) => s.lastMessage?.id == msgId)) {
-                scheduleRefresh();
-              }
-            }
-          },
-        );
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.update,
-          schema: 'public',
-          table: 'profiles',
-          callback: (payload) {
-            // Pwofil piblik chanje: foto a mete ajou
-            // enstantaneman nan lis la, san refresh konplè.
-            final row = _asStringMap(payload.newRecord);
-            final list = current;
-            if (row == null || list == null) return;
-            final pid = row['id']?.toString();
-            if (pid == null || !list.any((s) => s.otherId == pid)) return;
-            emit([
-              for (final s in list)
-                s.otherId == pid
-                    ? s.copyWith(otherPhotoUrl: row['photo_url']?.toString())
-                    : s,
-            ]);
-          },
-        );
-        channel!.onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'contacts',
-          callback: (_) {
-            // Non yo mete ajou lokalman apati notifier a; si kontak
-            // la chanje sou yon lòt aparèy, rafrechi non yo sèlman.
-            unawaited(AuthService.instance
-                .loadContactNamesByPhone(force: true)
-                .then((_) => onContactNames()));
-          },
-        );
-        var firstSubscribe = !revive;
-        channel!.subscribe((status, _) {
-          if (status != RealtimeSubscribeStatus.subscribed) {
-            if (isDirect) _summariesChannelDead = true;
-            return;
-          }
-          if (isDirect) _summariesChannelDead = false;
-          if (firstSubscribe) {
-            firstSubscribe = false;
-          } else {
-            // Rekoneksyon oswa re-kreyasyon apre lanmò silansye:
-            // evènman ki pase yo pèdi, rafrechi lis la.
-            scheduleRefresh();
-          }
-        });
+          });
         }
+
         attachChannel(revive: false);
         if (isDirect) {
           _summariesChannel = channel;
@@ -2956,6 +2985,8 @@ class ChatService {
       createdAt: DateTime.now(),
       pending: true,
       forwarded: forwarded,
+      expiresAt:
+          EphemeralService.instance.expiresAtForNewMessage(conversationId),
     );
     _queuePending(message);
     unawaited(flushPending());
@@ -3024,6 +3055,8 @@ class ChatService {
       mediaExtension: extension,
       viewOnce: viewOnce,
       forwarded: forwarded,
+      expiresAt:
+          EphemeralService.instance.expiresAtForNewMessage(conversationId),
     );
     _queuePending(message);
     unawaited(flushPending());
@@ -3263,6 +3296,8 @@ class ChatService {
       createdAt: DateTime.now(),
       pending: true,
       forwarded: forwarded,
+      expiresAt:
+          EphemeralService.instance.expiresAtForNewMessage(conversationId),
     );
     _queuePending(message);
     unawaited(flushPending());
@@ -3339,7 +3374,8 @@ class ChatService {
   /// Pwen 5: transfere yon mesaj bay yon lot diskisyon. Medya a
   /// rete menm URL sèvè a (pa gen re-upload, pa gen doublon fichye).
   /// We-yon-sel-fwa pa transfere: kontni an dwe disparèt.
-  Future<void> forwardMessage(ChatMessage message, String conversationId) async {
+  Future<void> forwardMessage(
+      ChatMessage message, String conversationId) async {
     if (message.deletedForEveryone || message.viewOnce || message.pending) {
       throw StateError(AppSettings.instance.t('error'));
     }
@@ -3350,8 +3386,10 @@ class ChatService {
         final card = decodeContactCard(message.body);
         if (card == null) throw StateError(AppSettings.instance.t('error'));
         await sendContact(conversationId,
-            name: card.name, phone: card.phone,
-            photoUrl: message.mediaUrl, profileId: card.profileId);
+            name: card.name,
+            phone: card.phone,
+            photoUrl: message.mediaUrl,
+            profileId: card.profileId);
       case 'location':
       case 'live_location':
         // Pozisyon fiks la transfere jan l ye a. Yon live pa
@@ -3615,8 +3653,7 @@ class ChatService {
   }) {
     final summaries = _cachedSummaries;
     if (summaries == null) return;
-    final index =
-        summaries.indexWhere((s) => s.lastMessage?.id == messageId);
+    final index = summaries.indexWhere((s) => s.lastMessage?.id == messageId);
     if (index < 0) return;
     final summary = summaries[index];
     final next = List<ConversationSummary>.from(summaries);
@@ -3634,8 +3671,7 @@ class ChatService {
       final cached = _cachedMessagesByConv[summary.conversationId] ??
           const <ChatMessage>[];
       final previous = cached
-          .where((m) =>
-              m.id != messageId && !_deletedForMeIds.contains(m.id))
+          .where((m) => m.id != messageId && !_deletedForMeIds.contains(m.id))
           .toList()
         ..sort(compareChatMessages);
       next[index] = previous.isEmpty
@@ -3823,21 +3859,18 @@ class ChatService {
     const chunkSize = 500;
     for (var i = 0; i < ids.length; i += chunkSize) {
       final chunk = ids.skip(i).take(chunkSize).toList();
-      await _client
-          .from('message_deletions')
-          .upsert(
-            [
-              for (final id in chunk)
-                {
-                  'message_id': id,
-                  'conversation_id': conversationId,
-                  'user_id': uid,
-                },
-            ],
-            onConflict: 'message_id,user_id',
-            ignoreDuplicates: true,
-          )
-          .timeout(const Duration(seconds: 15));
+      await _client.from('message_deletions').upsert(
+        [
+          for (final id in chunk)
+            {
+              'message_id': id,
+              'conversation_id': conversationId,
+              'user_id': uid,
+            },
+        ],
+        onConflict: 'message_id,user_id',
+        ignoreDuplicates: true,
+      ).timeout(const Duration(seconds: 15));
       // Verifye sèvè a kenbe tout pakè a anvan retire lokalman:
       // si yon liy manke, erè klè, mesaj yo rete.
       final kept = await _client
@@ -3850,6 +3883,10 @@ class ChatService {
         throw StateError(AppSettings.instance.t('deleteRefused'));
       }
     }
+    try {
+      await _setChatFlag(conversationId,
+          {'cleared_at': DateTime.now().toUtc().toIso8601String()});
+    } catch (_) {}
     _deletedForMeIds.addAll(ids);
     // Retire sa ki nan kach la touswit: diskisyon an vid, aperçu a
     // vid tou, anvan kach la sove. Lòt moun lan pa afekte.
@@ -3968,8 +4005,7 @@ class ChatService {
     try {
       await _client.storage
           .from('chat-media')
-          .remove([path])
-          .timeout(const Duration(seconds: 15));
+          .remove([path]).timeout(const Duration(seconds: 15));
     } catch (e) {
       logError('wallpaperDeleteOld', e);
     }
@@ -4393,8 +4429,7 @@ class ChatPresence {
       await channel.track({
         'user_id': myId,
         'typing': _typing && settings['privacy_show_typing'] != false,
-        'recording':
-            _recording && settings['privacy_show_recording'] != false,
+        'recording': _recording && settings['privacy_show_recording'] != false,
         'ts': DateTime.now().millisecondsSinceEpoch,
       });
     } catch (_) {

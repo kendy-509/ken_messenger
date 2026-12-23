@@ -42,6 +42,8 @@ import 'emoji_panel.dart';
 import 'streak_service.dart';
 import 'vag3_widgets.dart';
 import 'souvenir_page.dart';
+import 'vag4_service.dart';
+import 'vag4_widgets.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -1521,6 +1523,42 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       } else {
                         _confirmBlock();
                       }
+                    },
+                  ),
+                if (!widget.support && _conversationId != null)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.timer_outlined,
+                    color: const Color(0xFF8B7CF0),
+                    title: 'Messages éphémères',
+                    onTap: () async {
+                      if (!safePop(sheetContext)) return;
+                      final convId = _conversationId!;
+                      final current = await EphemeralService.instance
+                          .fetchDurationSec(convId);
+                      if (!mounted) return;
+                      final choice = await showEphemeralSheet(context,
+                          conversationId: convId, currentDurationSec: current);
+                      if (choice != null) {
+                        try {
+                          await EphemeralService.instance
+                              .setDurationSec(convId, choice.durationSec);
+                        } catch (_) {
+                          _showError();
+                        }
+                      }
+                    },
+                  ),
+                if (!widget.support)
+                  _SheetOption(
+                    dark: widget.dark,
+                    icon: Icons.notifications_active_rounded,
+                    color: const Color(0xFF2F7CF6),
+                    title: 'Son de notification',
+                    onTap: () {
+                      if (!safePop(sheetContext)) return;
+                      showContactSoundSheet(context,
+                          contactId: widget.otherId, contactName: widget.name);
                     },
                   ),
                 if (_conversationId != null)
@@ -3099,6 +3137,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           snapshot.data ?? const <ChatMessage>[],
         )..sort(compareChatMessages);
         _lastMessages = messages;
+        VoicePlayerService.instance.setQueue([
+          for (final m in messages
+              .where((m) => m.kind == 'voice' && !m.deletedForEveryone))
+            (
+              id: m.id,
+              url: m.mediaUrl,
+              localPath: m.localMediaPath,
+              durationMs: m.durationMs,
+              conversationId: m.conversationId,
+              label:
+                  m.isMine(_myId) ? AppSettings.instance.t('you') : widget.name,
+              photoUrl: m.isMine(_myId) ? null : widget.photoUrl
+            ),
+        ]);
+        unawaited(EphemeralService.instance.fetchDurationSec(convId));
+        unawaited(WeakNetworkService.instance.load());
+        unawaited(VoiceSpeedService.instance.load());
         // Vag 2 eksplozyon: nouvo mesaj 1 emoji sèlman, pa istorik la.
         if (!_burstPrimed) {
           _burstPrimed = true;
@@ -3677,6 +3732,11 @@ class ChatBubble extends StatelessWidget {
                                     color: metaColor,
                                   ),
                                 ),
+                                const SizedBox(width: 4),
+                              ],
+                              if (message.expiresAt != null) ...[
+                                EphemeralRemainingChip(
+                                    expiresAt: message.expiresAt),
                                 const SizedBox(width: 4),
                               ],
                               Text(
@@ -4383,7 +4443,9 @@ class _ComposerBarState extends State<_ComposerBar> {
       if (mounted) {
         setState(() => _recording = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppSettings.instance.t('error'))),
+          SnackBar(
+              content:
+                  Text(AppSettings.instance.t('error'))),
         );
       }
     } finally {
@@ -4768,6 +4830,7 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
       builder: (context, playback, _) {
         final isThis = playback.messageId == widget.message.id;
         final playing = isThis && playback.playing;
+        final loading = isThis && playback.loading;
         final progress = isThis ? playback.progress : 0.0;
         return SizedBox(
           width: 210,
@@ -4784,11 +4847,20 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
                         : _blue.withValues(alpha: 0.12),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    size: 24,
-                    color: widget.mine ? Colors.white : _blue,
-                  ),
+                  child: loading
+                      ? SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: widget.mine ? Colors.white : _blue))
+                      : Icon(
+                          playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 24,
+                          color: widget.mine ? Colors.white : _blue,
+                        ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -4820,13 +4892,26 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
                       },
                     ),
                     const SizedBox(height: 5),
-                    Text(
-                      _durationLabel(progress),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: fg.withValues(alpha: 0.75),
+                    Row(children: [
+                      Text(
+                        _durationLabel(progress),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: fg.withValues(alpha: 0.75),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      ValueListenableBuilder<double>(
+                        valueListenable: VoiceSpeedService.instance.speed,
+                        builder: (context, speed, _) => VoiceSpeedPill(
+                          speed: speed,
+                          onTap: () async {
+                            await VoiceSpeedService.instance.cycle();
+                            await _service.applySpeed();
+                          },
+                        ),
+                      ),
+                    ]),
                   ],
                 ),
               ),
@@ -4949,10 +5034,12 @@ class _VideoBubbleState extends State<_VideoBubble> {
   bool _initializing = false;
   Timer? _thumbTimer;
   bool _error = false;
+  bool _weakLoaded = false;
 
   @override
   void initState() {
     super.initState();
+    unawaited(WeakNetworkService.instance.load());
     // Thumbnail: prepare premye frame la an poz apre yon ti delè
     // (defile rapid pa inisyalize tout videyo yo). San plugin
     // thumbnail lou; limit: se video_player ki chaje kòmansman
@@ -5036,57 +5123,6 @@ class _VideoBubbleState extends State<_VideoBubble> {
     }
   }
 
-  Future<void> _toggle() async {
-    final url = widget.message.mediaUrl;
-    final localPath = widget.message.localMediaPath;
-    if (((url == null || url.isEmpty) &&
-            (localPath == null || localPath.isEmpty)) ||
-        _initializing) {
-      return;
-    }
-    // Yon sèl videyo jwe alafwa.
-    final previous = _activeVideo;
-    if (previous != null && !identical(previous, this)) {
-      unawaited(previous._pauseFromOutside());
-    }
-    _activeVideo = this;
-    try {
-      if (_controller == null) {
-        await _prepare();
-        if (!mounted || _controller == null) return;
-      }
-      final controller = _controller!;
-      if (_playing) {
-        await controller.pause();
-        if (mounted) setState(() => _playing = false);
-      } else {
-        await controller.play();
-        if (mounted) {
-          setState(() {
-            _playing = true;
-            _error = false;
-          });
-        }
-      }
-    } catch (_) {
-      // Controller kase a retire: pwochen tap la re-eseye pwòp.
-      final broken = _controller;
-      _controller = null;
-      _ready = false;
-      broken?.removeListener(_onTick);
-      unawaited(broken?.dispose() ?? Future<void>.value());
-      if (identical(_activeVideo, this)) _activeVideo = null;
-      if (mounted) {
-        setState(() {
-          _playing = false;
-          _error = true;
-        });
-      }
-    } finally {
-      _initializing = false;
-    }
-  }
-
   String get _durationLabel {
     final seconds = (widget.message.durationMs / 1000).round();
     final shown = seconds <= 0 ? 15 : seconds;
@@ -5096,8 +5132,31 @@ class _VideoBubbleState extends State<_VideoBubble> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+    final weak = WeakNetworkService.instance.enabled.value;
+    final hasLocal = widget.message.localMediaPath != null &&
+        widget.message.localMediaPath!.isNotEmpty;
+    if (weak && !_weakLoaded && !hasLocal) {
+      return WeakVideoPreviewCard(
+        sizeBytes: WeakNetworkLogic.estimateVideoBytes(
+            durationMs: widget.message.durationMs, weakNetwork: true),
+        durationLabel: _durationLabel,
+        loading: _initializing,
+        onLoad: () {
+          setState(() => _weakLoaded = true);
+          unawaited(_prepare());
+        },
+      );
+    }
     return GestureDetector(
-      onTap: _toggle,
+      onTap: () {
+        unawaited(_pauseFromOutside());
+        safePush(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => _VideoViewerPage(message: widget.message),
+          ),
+        );
+      },
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
         child: Container(
@@ -5126,7 +5185,10 @@ class _VideoBubbleState extends State<_VideoBubble> {
                     color: Colors.white54,
                   ),
                 ),
-              if (!_playing)
+              if (_initializing)
+                const Center(
+                    child: CircularProgressIndicator(color: Colors.white))
+              else if (!_playing)
                 Center(
                   child: Container(
                     width: 60,
@@ -5155,7 +5217,7 @@ class _VideoBubbleState extends State<_VideoBubble> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    _durationLabel,
+                    '$_durationLabel · ${WeakNetworkLogic.formatBytes(WeakNetworkLogic.estimateVideoBytes(durationMs: widget.message.durationMs, weakNetwork: WeakNetworkService.instance.enabled.value))}',
                     style: const TextStyle(fontSize: 12, color: Colors.white),
                   ),
                 ),
@@ -5163,6 +5225,106 @@ class _VideoBubbleState extends State<_VideoBubble> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Videyo an gran plan, menm jan ak foto: tap sou bul la louvri l
+/// plen ekran, jwe touswit, tap ankò mete poz, X fèmen.
+class _VideoViewerPage extends StatefulWidget {
+  const _VideoViewerPage({required this.message});
+  final ChatMessage message;
+  @override
+  State<_VideoViewerPage> createState() => _VideoViewerPageState();
+}
+
+class _VideoViewerPageState extends State<_VideoViewerPage> {
+  VideoPlayerController? _controller;
+  bool _ready = false;
+  bool _error = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_prepare());
+  }
+
+  Future<void> _prepare() async {
+    try {
+      final localPath = widget.message.localMediaPath;
+      VideoPlayerController controller;
+      if (localPath != null && localPath.isNotEmpty) {
+        controller = VideoPlayerController.file(File(localPath));
+      } else {
+        var url =
+            await R2MediaService.instance.resolve(widget.message.mediaUrl);
+        if (url == null || url.isEmpty) {
+          url = await R2MediaService.instance
+              .resolve(widget.message.mediaUrl, forceRefresh: true);
+        }
+        if (url == null || url.isEmpty) throw StateError('no_url');
+        controller = VideoPlayerController.networkUrl(Uri.parse(url));
+      }
+      _controller = controller;
+      await controller.initialize().timeout(const Duration(seconds: 15));
+      await controller
+          .seekTo(Duration(milliseconds: widget.message.mediaStartMs));
+      controller.setLooping(true);
+      await controller.play();
+      if (mounted) setState(() => _ready = true);
+    } catch (_) {
+      if (mounted) setState(() => _error = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        foregroundColor: Colors.white,
+        leading: IconButton(
+          onPressed: () => safePop(context),
+          icon: const Icon(Icons.close_rounded, color: Colors.white),
+        ),
+      ),
+      body: Center(
+        child: _error
+            ? const Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.error_outline_rounded,
+                    color: Colors.white54, size: 52),
+                SizedBox(height: 10),
+                Text('Connexion requise pour regarder cette vidéo.',
+                    style: TextStyle(color: Colors.white70)),
+              ])
+            : (!_ready || controller == null)
+                ? const CircularProgressIndicator(color: Colors.white)
+                : GestureDetector(
+                    onTap: () {
+                      if (controller.value.isPlaying) {
+                        controller.pause();
+                      } else {
+                        controller.play();
+                      }
+                      setState(() {});
+                    },
+                    child: AspectRatio(
+                      aspectRatio: controller.value.aspectRatio == 0
+                          ? 16 / 9
+                          : controller.value.aspectRatio,
+                      child: VideoPlayer(controller),
+                    ),
+                  ),
       ),
     );
   }

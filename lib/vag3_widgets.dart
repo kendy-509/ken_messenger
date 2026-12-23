@@ -26,6 +26,14 @@ String _fmtLeft(Duration d) {
   return '${d.inSeconds} s';
 }
 
+/// #16: tèks trajè a toujou nwa/fonse epi gra sou fond klè,
+/// blan gra sou fond fonse — toude bò (moun k ap vwayaje a ak
+/// kontak la), nan banyè a, kat la ak sheet la. Pa janm tèks
+/// gri fèb sou fond vèt/klè a.
+Color _safeFg(bool dark) => dark ? Colors.white : const Color(0xFF111114);
+Color _safeSub(bool dark) =>
+    dark ? const Color(0xFFE7E7EC) : const Color(0xFF2B2B30);
+
 // ---------- #16 Mwen Rive Byen ----------
 
 Future<bool?> showSafeCheckinSheet(
@@ -35,117 +43,316 @@ Future<bool?> showSafeCheckinSheet(
   final labelCtrl = TextEditingController();
   final customCtrl = TextEditingController();
   int minutes = 20;
+  bool busy = false;
   return safeShowModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (sheetContext) => StatefulBuilder(
-      builder: (context, setState) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            0,
-            18,
-            14 + MediaQuery.of(context).viewInsets.bottom,
-          ),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF17171B)
-                  : Colors.white,
-              borderRadius: BorderRadius.circular(26),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  const Icon(Icons.shield_rounded,
-                      color: Color(0xFF22C55E), size: 28),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(_t('safeTitle'),
-                        style: const TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w800)),
+      builder: (context, setState) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final fg = _safeFg(dark);
+        final sub = _safeSub(dark);
+
+        Future<void> doStart(bool shareLocation) async {
+          if (busy) return;
+          setState(() => busy = true);
+          try {
+            await SafeCheckinService.instance.start(
+              conversationId: conversationId,
+              label: labelCtrl.text,
+              deadlineAt: DateTime.now().add(Duration(minutes: minutes)),
+              shareLocation: shareLocation,
+            );
+            if (sheetContext.mounted) safePop(sheetContext, true);
+          } catch (_) {
+            if (sheetContext.mounted) {
+              setState(() => busy = false);
+              ScaffoldMessenger.of(sheetContext).showSnackBar(
+                SnackBar(content: Text(_t('error'))),
+              );
+            }
+          }
+        }
+
+        // #16: pèmisyon pozisyon an mande klè ANVAN start la:
+        // eksplikasyon anvan demann sistèm lan, mesaj klè si
+        // refize oswa GPS fèmen, san crash — epi chwa pou
+        // kòmanse san pozisyon an rete la.
+        Future<void> askThenStart() async {
+          if (busy) return;
+          final service = SafeCheckinService.instance;
+          final status = await service.checkLocation();
+          if (!sheetContext.mounted) return;
+          if (status == SafeLocationStatus.ok) {
+            await doStart(true);
+            return;
+          }
+          final choice = await safeShowDialog<String>(
+            context: sheetContext,
+            guardKey: 'safe-location',
+            builder: (dialogContext) => AlertDialog(
+              title: Text(
+                status == SafeLocationStatus.gpsOff
+                    ? _t('gpsOff')
+                    : 'Partager votre position ?',
+                style: TextStyle(
+                  color: _safeFg(
+                    Theme.of(dialogContext).brightness == Brightness.dark,
                   ),
-                ]),
-                const SizedBox(height: 6),
-                Text(_t('safeSub'),
-                    style: const TextStyle(fontSize: 13.5, height: 1.35)),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: labelCtrl,
-                  maxLength: Vag3Logic.maxLabel,
-                  decoration: InputDecoration(
-                    hintText: _t('safeLabelHint'),
-                    counterText: '',
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16)),
-                  ),
+                  fontWeight: FontWeight.w800,
                 ),
-                const SizedBox(height: 12),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final m in [10, 20, 30, 60])
-                    ChoiceChip(
-                      label: Text(m == 60 ? '1 h' : '$m min'),
-                      selected: minutes == m,
-                      onSelected: (_) => setState(() => minutes = m),
-                    ),
-                ]),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: customCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    hintText: _t('safeCustomHint'),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16)),
-                  ),
-                  onChanged: (v) {
-                    final n = int.tryParse(v.trim());
-                    if (n != null && n >= 1 && n <= 1440) {
-                      setState(() => minutes = n);
-                    }
-                  },
+              ),
+              content: Text(
+                status == SafeLocationStatus.gpsOff
+                    ? 'Activez le GPS pour partager votre position '
+                        'pendant le trajet, ou démarrez sans position.'
+                    : 'Votre contact verra votre dernière position '
+                        'seulement si l’alerte se déclenche. '
+                        'Autorisez la localisation pour l’activer.',
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  height: 1.35,
+                  fontWeight: FontWeight.w600,
                 ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF22C55E),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(26)),
-                    ),
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(_t('safeStart')),
-                    onPressed: () async {
-                      try {
-                        await SafeCheckinService.instance.start(
-                          conversationId: conversationId,
-                          label: labelCtrl.text,
-                          deadlineAt:
-                              DateTime.now().add(Duration(minutes: minutes)),
-                        );
-                        if (sheetContext.mounted) {
-                          safePop(sheetContext, true);
-                        }
-                      } catch (_) {
-                        if (sheetContext.mounted) {
-                          ScaffoldMessenger.of(sheetContext).showSnackBar(
-                              SnackBar(content: Text(_t('error'))));
-                        }
-                      }
-                    },
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => safePop(dialogContext, 'cancel'),
+                  child: Text(_t('cancel')),
+                ),
+                TextButton(
+                  onPressed: () => safePop(dialogContext, 'without'),
+                  child: const Text('Sans position'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => safePop(
+                    dialogContext,
+                    status == SafeLocationStatus.gpsOff
+                        ? 'gpsSettings'
+                        : 'authorize',
+                  ),
+                  child: Text(
+                    status == SafeLocationStatus.gpsOff
+                        ? _t('openLocationSettings')
+                        : 'Autoriser',
                   ),
                 ),
               ],
             ),
+          );
+          if (!sheetContext.mounted) return;
+          switch (choice) {
+            case 'without':
+              await doStart(false);
+            case 'gpsSettings':
+              await service.openLocationSettings();
+            case 'authorize':
+              final result = await service.requestLocation();
+              if (!sheetContext.mounted) return;
+              if (result == SafeLocationStatus.ok) {
+                await doStart(true);
+              } else {
+                // Refize / GPS fèmen: mesaj klè, pa crash, epi
+                // trajè a ka toujou kòmanse san pozisyon.
+                final retry = await safeShowDialog<String>(
+                  context: sheetContext,
+                  guardKey: 'safe-location-refused',
+                  builder: (dialogContext) => AlertDialog(
+                    title: Text(
+                      result == SafeLocationStatus.gpsOff
+                          ? _t('gpsOff')
+                          : 'Position non partagée',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    content: Text(
+                      result == SafeLocationStatus.gpsOff
+                          ? 'Le GPS est désactivé : l’alerte partira '
+                              'sans position.'
+                          : _t('locationPermissionDenied'),
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => safePop(dialogContext, 'cancel'),
+                        child: Text(_t('cancel')),
+                      ),
+                      if (result == SafeLocationStatus.deniedForever)
+                        TextButton(
+                          onPressed: () =>
+                              safePop(dialogContext, 'appSettings'),
+                          child: Text(_t('openPhoneSettings')),
+                        ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => safePop(dialogContext, 'without'),
+                        child: const Text('Démarrer sans position'),
+                      ),
+                    ],
+                  ),
+                );
+                if (!sheetContext.mounted) return;
+                if (retry == 'without') {
+                  await doStart(false);
+                } else if (retry == 'appSettings') {
+                  await service.openAppSettings();
+                }
+              }
+            default:
+              break;
+          }
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              0,
+              18,
+              14 + MediaQuery.of(context).viewInsets.bottom,
+            ),
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xFF17171B) : Colors.white,
+                borderRadius: BorderRadius.circular(26),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    const Icon(Icons.shield_rounded,
+                        color: Color(0xFF16A34A), size: 28),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _t('safeTitle'),
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    _t('safeSub'),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.35,
+                      fontWeight: FontWeight.w600,
+                      color: sub,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: labelCtrl,
+                    maxLength: Vag3Logic.maxLabel,
+                    style: TextStyle(
+                      color: fg,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15.5,
+                    ),
+                    cursorColor: fg,
+                    decoration: InputDecoration(
+                      hintText: _t('safeLabelHint'),
+                      hintStyle: TextStyle(
+                        color: sub,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      counterText: '',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final m in [10, 20, 30, 60])
+                      ChoiceChip(
+                        label: Text(m == 60 ? '1 h' : '$m min'),
+                        labelStyle: TextStyle(
+                          color: minutes == m ? Colors.white : fg,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        selectedColor: const Color(0xFF16A34A),
+                        backgroundColor: dark
+                            ? const Color(0xFF232329)
+                            : const Color(0xFFF1F1F4),
+                        selected: minutes == m,
+                        onSelected: (_) => setState(() => minutes = m),
+                      ),
+                  ]),
+                  const SizedBox(height: 12),
+                  // Minit lib: moun lan ekri kantite li vle a
+                  // (1 a 1440), chip yo se rakousi sèlman.
+                  TextField(
+                    controller: customCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    style: TextStyle(
+                      color: fg,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15.5,
+                    ),
+                    cursorColor: fg,
+                    decoration: InputDecoration(
+                      hintText: _t('safeCustomHint'),
+                      hintStyle: TextStyle(
+                        color: sub,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onChanged: (v) {
+                      final n = int.tryParse(v.trim());
+                      if (n != null && n >= 1 && n <= 1440) {
+                        setState(() => minutes = n);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                        foregroundColor: Colors.white,
+                        textStyle: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(_t('safeStart')),
+                      onPressed: busy ? null : askThenStart,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
 }
@@ -176,6 +383,10 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Fond solid (pa transparan sou wallpaper a): tèks nwa gra
+    // sou vèt klè, blan gra sou vèt fonse — lizib toude bò.
+    final fg = dark ? Colors.white : const Color(0xFF052E16);
     return StreamBuilder<List<SafeCheckin>>(
       stream:
           SafeCheckinService.instance.watchConversation(widget.conversationId),
@@ -188,29 +399,42 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
           margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFF22C55E).withValues(alpha: 0.14),
+            color: dark ? const Color(0xFF14532D) : const Color(0xFFDCFCE7),
             borderRadius: BorderRadius.circular(18),
           ),
           child: Row(children: [
-            const Icon(Icons.shield_rounded,
-                color: Color(0xFF16A34A), size: 22),
+            Icon(
+              Icons.shield_rounded,
+              color: dark ? const Color(0xFF86EFAC) : const Color(0xFF15803D),
+              size: 22,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 '${_t('safeInProgress')} · ${_fmtLeft(c.remaining())}'
                 '${c.label.isEmpty ? '' : ' · ${c.label}'}',
-                style: const TextStyle(
-                    fontSize: 13.5, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                ),
               ),
             ),
             if (mine) ...[
               TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: fg,
+                  textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                ),
                 onPressed: () => SafeCheckinService.instance.cancel(c.id),
                 child: Text(_t('cancel')),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF22C55E)),
+                  backgroundColor: const Color(0xFF16A34A),
+                  foregroundColor: Colors.white,
+                  textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                ),
                 onPressed: () => SafeCheckinService.instance.arrived(c.id),
                 child: Text(_t('safeArrived')),
               ),
@@ -223,6 +447,9 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
 }
 
 /// Kat mesaj safe_checkin / safe_alert nan chat la.
+/// Alèt la se yon kat swen dou (anb klè, kè, Appeler + Localiser),
+/// pa yon gwo kat wouj ki fè moun pè: kontak la dwe pran nouvèl
+/// moun lan, pa panike.
 class SafeMessageCard extends StatelessWidget {
   const SafeMessageCard({
     super.key,
@@ -239,11 +466,19 @@ class SafeMessageCard extends StatelessWidget {
     final label = '${data['label'] ?? ''}';
     final lat = (data['lat'] as num?)?.toDouble();
     final lng = (data['lng'] as num?)?.toDouble();
-    final color = isAlert ? const Color(0xFFDC2626) : const Color(0xFF16A34A);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fg = _safeFg(dark);
+    final bg = isAlert
+        ? (dark ? const Color(0xFF3A2A10) : const Color(0xFFFFF7E0))
+        : (dark ? const Color(0xFF14532D) : const Color(0xFFDCFCE7));
+    final accent = isAlert
+        ? (dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309))
+        : (dark ? const Color(0xFF86EFAC) : const Color(0xFF15803D));
+    final hasPosition = lat != null && lng != null;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: bg,
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -251,37 +486,74 @@ class SafeMessageCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(isAlert ? Icons.warning_rounded : Icons.shield_rounded,
-                color: color, size: 22),
+            Icon(
+              isAlert ? Icons.favorite_rounded : Icons.shield_rounded,
+              color: accent,
+              size: 22,
+            ),
             const SizedBox(width: 8),
             Flexible(
               child: Text(
                 isAlert ? _t('safeAlertTitle') : _t('safeInProgress'),
                 style: TextStyle(
-                    fontWeight: FontWeight.w800, color: color, fontSize: 15),
+                  fontWeight: FontWeight.w800,
+                  color: fg,
+                  fontSize: 15,
+                ),
               ),
             ),
           ]),
+          if (isAlert) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Votre contact n’a pas confirmé son arrivée. '
+              'Prenez de ses nouvelles.',
+              style: TextStyle(
+                fontSize: 13.5,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+                color: _safeSub(dark),
+              ),
+            ),
+          ],
           if (label.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Text(label, style: const TextStyle(fontSize: 13.5)),
-          ],
-          if (lat != null && lng != null) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.map_rounded, size: 18),
-                label: Text(_t('openMaps')),
-                onPressed: () => launchUrl(
-                  Uri.parse('geo:$lat,$lng?q=$lat,$lng'),
-                  mode: LaunchMode.externalApplication,
-                ),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: _safeSub(dark),
               ),
+            ),
+          ],
+          if (isAlert || hasPosition) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
               if (isAlert && otherPhone.isNotEmpty)
-                OutlinedButton.icon(
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
                   icon: const Icon(Icons.call_rounded, size: 18),
-                  label: Text(_t('call')),
+                  label: const Text('Appeler'),
                   onPressed: () => launchUrl(Uri.parse('tel:$otherPhone')),
+                ),
+              if (hasPosition)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: fg,
+                    side: BorderSide(color: accent, width: 1.4),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  icon: const Icon(Icons.location_on_rounded, size: 18),
+                  label: const Text('Localiser'),
+                  onPressed: () => launchUrl(
+                    Uri.parse('geo:$lat,$lng?q=$lat,$lng'),
+                    mode: LaunchMode.externalApplication,
+                  ),
                 ),
             ]),
           ],
@@ -326,6 +598,198 @@ class VaultPin {
   }
 }
 
+/// #5: preferans notifikasyon kof la, estoke LOKAL sou telefòn
+/// lan sèlman (menm dosye prive ak PIN la). Defò: mesaj + apèl
+/// sonnen, aperçu a kache (diskisyon kache a pa dwe parèt sou
+/// ekran blokaj la).
+class VaultNotifPrefs {
+  const VaultNotifPrefs({
+    this.messages = true,
+    this.calls = true,
+    this.preview = false,
+  });
+  final bool messages;
+  final bool calls;
+  final bool preview;
+
+  VaultNotifPrefs copyWith({bool? messages, bool? calls, bool? preview}) =>
+      VaultNotifPrefs(
+        messages: messages ?? this.messages,
+        calls: calls ?? this.calls,
+        preview: preview ?? this.preview,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'messages': messages,
+        'calls': calls,
+        'preview': preview,
+      };
+
+  static VaultNotifPrefs fromJson(Object? raw) {
+    if (raw is! Map) return const VaultNotifPrefs();
+    return VaultNotifPrefs(
+      messages: raw['messages'] != false,
+      calls: raw['calls'] != false,
+      preview: raw['preview'] == true,
+    );
+  }
+}
+
+class VaultNotifStore {
+  static final ValueNotifier<VaultNotifPrefs> prefs =
+      ValueNotifier<VaultNotifPrefs>(const VaultNotifPrefs());
+  static bool _loaded = false;
+
+  static Future<File> _file() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/ken_vault_notif.json');
+  }
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final file = await _file();
+      if (await file.exists()) {
+        prefs.value = VaultNotifPrefs.fromJson(
+          jsonDecode(await file.readAsString()),
+        );
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> save(VaultNotifPrefs next) async {
+    prefs.value = next;
+    try {
+      await (await _file()).writeAsString(jsonEncode(next.toJson()));
+    } catch (_) {}
+  }
+}
+
+/// #5: kreye PIN kof la touswit apre yon hide san PIN — sinon
+/// chat la kache san okenn kadna. Retounen true si PIN la kreye
+/// (oswa te deja la), false si moun lan anile (li ka kreye l
+/// pita nan paj kof la menm).
+Future<bool> showVaultCreatePinDialog(
+  BuildContext context, {
+  required bool dark,
+}) async {
+  if (await VaultPin.isSet()) return true;
+  if (!context.mounted) return false;
+  final pinCtrl = TextEditingController();
+  final confirmCtrl = TextEditingController();
+  String? error;
+  final fg = _safeFg(dark);
+  final result = await safeShowDialog<bool>(
+    context: context,
+    guardKey: 'vault-create-pin',
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setState) {
+        Widget pinField(TextEditingController ctrl, String hint) => TextField(
+              controller: ctrl,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              maxLength: 8,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: fg,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 6,
+              ),
+              cursorColor: fg,
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: hint,
+                hintStyle: TextStyle(
+                  color: _safeSub(dark),
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 2,
+                ),
+                filled: true,
+                fillColor:
+                    dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            );
+        return AlertDialog(
+          backgroundColor: dark ? const Color(0xFF17171B) : Colors.white,
+          title: Text(
+            _t('vaultCreatePin'),
+            style: TextStyle(color: fg, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'La discussion est masquée. Créez le PIN du coffre '
+                'pour la protéger.',
+                style: TextStyle(
+                  color: _safeSub(dark),
+                  fontSize: 14,
+                  height: 1.35,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 14),
+              pinField(pinCtrl, 'PIN'),
+              const SizedBox(height: 10),
+              pinField(confirmCtrl, 'PIN'),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFFDC2626),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => safePop(dialogContext, false),
+              child: Text(_t('cancel')),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: dark ? Colors.white : Colors.black,
+                foregroundColor: dark ? Colors.black : Colors.white,
+                textStyle: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              onPressed: () async {
+                final pin = pinCtrl.text.trim();
+                if (pin.length < 4) {
+                  setState(() => error = _t('vaultPinShort'));
+                  return;
+                }
+                if (pin != confirmCtrl.text.trim()) {
+                  setState(
+                    () => error = 'Les deux PIN ne correspondent pas.',
+                  );
+                  return;
+                }
+                await VaultPin.setPin(pin);
+                if (dialogContext.mounted) safePop(dialogContext, true);
+              },
+              child: Text(_t('save')),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  pinCtrl.dispose();
+  confirmCtrl.dispose();
+  return result == true;
+}
+
 class VaultPage extends StatefulWidget {
   const VaultPage({super.key, required this.dark});
   final bool dark;
@@ -350,6 +814,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
       if (mounted) setState(() => _pinSet = v);
     });
     unawaited(VaultService.instance.load());
+    unawaited(VaultNotifStore.load());
   }
 
   Future<void> _secure(bool on) async {
@@ -409,7 +874,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.lock_rounded, size: 54),
+            Icon(Icons.lock_rounded, size: 54, color: fg),
             const SizedBox(height: 14),
             Text(
               _pinSet == false ? _t('vaultCreatePin') : _t('vaultEnterPin'),
@@ -418,18 +883,38 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
+            // Chif PIN yo: nwa gra sou fond klè, blan gra sou
+            // fond fonse — kontras klè toude tèm.
             TextField(
               controller: _pinCtrl,
               obscureText: true,
               keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               maxLength: 8,
               textAlign: TextAlign.center,
+              style: TextStyle(
+                color: fg,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 8,
+              ),
+              cursorColor: fg,
               decoration: InputDecoration(
                 counterText: '',
                 hintText: 'PIN',
+                hintStyle: TextStyle(
+                  color: _safeSub(dark),
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 3,
+                ),
                 errorText: _error,
-                border:
-                    OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                filled: true,
+                fillColor:
+                    dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
               ),
               onSubmitted: (_) => _submit(),
             ),
@@ -438,6 +923,14 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
               width: double.infinity,
               height: 52,
               child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: dark ? Colors.white : Colors.black,
+                  foregroundColor: dark ? Colors.black : Colors.white,
+                  textStyle: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
                 onPressed: _submit,
                 child: Text(_t('vaultOpen')),
               ),
@@ -446,60 +939,173 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
         ),
       );
     } else {
-      body = StreamBuilder<List<ConversationSummary>>(
-        stream: ChatService.instance.summariesStream(),
-        builder: (context, snap) {
-          return ValueListenableBuilder<Set<String>>(
-            valueListenable: VaultService.instance.hiddenIds,
-            builder: (context, hidden, _) {
-              final list = (snap.data ?? const <ConversationSummary>[])
-                  .where((s) => hidden.contains(s.conversationId) && !s.deleted)
-                  .toList();
-              if (list.isEmpty) {
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_t('vaultEmpty'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: fg)),
-                  ),
-                );
-              }
-              return ListView.builder(
-                itemCount: list.length,
-                itemBuilder: (context, i) {
-                  final s = list[i];
-                  return ListTile(
-                    leading: const CircleAvatar(
-                        child: Icon(Icons.lock_rounded, size: 20)),
-                    title: Text(s.otherName,
-                        style:
-                            TextStyle(color: fg, fontWeight: FontWeight.w700)),
-                    subtitle: Text(s.otherPhone),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.lock_open_rounded),
-                      tooltip: _t('vaultRemove'),
-                      onPressed: () =>
-                          VaultService.instance.unhide(s.conversationId),
-                    ),
-                    onTap: () => safePush(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => ChatPage(
-                          dark: dark,
-                          otherId: s.otherId,
-                          name: s.otherName,
-                          phone: s.otherPhone,
-                          photoUrl: s.otherPhotoUrl,
+      body = Column(
+        children: [
+          // #5: switch notifikasyon kof la (mesaj / apèl /
+          // aperçu), estoke lokal sou telefòn lan.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 4),
+            child: Container(
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xFF17171B) : const Color(0xFFF6F6F8),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: ValueListenableBuilder<VaultNotifPrefs>(
+                valueListenable: VaultNotifStore.prefs,
+                builder: (context, prefs, _) {
+                  Widget tile({
+                    required IconData icon,
+                    required String title,
+                    required String subtitle,
+                    required bool value,
+                    required ValueChanged<bool> onChanged,
+                  }) =>
+                      SwitchListTile(
+                        secondary: Icon(icon, color: fg),
+                        title: Text(
+                          title,
+                          style: TextStyle(
+                            color: fg,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        subtitle: Text(
+                          subtitle,
+                          style: TextStyle(
+                            color: _safeSub(dark),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        value: value,
+                        activeThumbColor: dark ? Colors.black : Colors.white,
+                        activeTrackColor: dark ? Colors.white : Colors.black,
+                        onChanged: onChanged,
+                      );
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      tile(
+                        icon: Icons.chat_bubble_rounded,
+                        title: 'Notifications des messages',
+                        subtitle: 'Sonner pour les messages des discussions '
+                            'cachées',
+                        value: prefs.messages,
+                        onChanged: (v) => VaultNotifStore.save(
+                          prefs.copyWith(messages: v),
                         ),
                       ),
-                    ),
+                      tile(
+                        icon: Icons.call_rounded,
+                        title: 'Notifications des appels',
+                        subtitle: 'Sonner pour les appels des discussions '
+                            'cachées',
+                        value: prefs.calls,
+                        onChanged: (v) => VaultNotifStore.save(
+                          prefs.copyWith(calls: v),
+                        ),
+                      ),
+                      tile(
+                        icon: Icons.visibility_rounded,
+                        title: 'Aperçu des messages',
+                        subtitle: 'Afficher le texte des messages cachés '
+                            'dans les notifications',
+                        value: prefs.preview,
+                        onChanged: (v) => VaultNotifStore.save(
+                          prefs.copyWith(preview: v),
+                        ),
+                      ),
+                    ],
                   );
                 },
-              );
-            },
-          );
-        },
+              ),
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<ConversationSummary>>(
+              stream: ChatService.instance.summariesStream(),
+              builder: (context, snap) {
+                return ValueListenableBuilder<Set<String>>(
+                  valueListenable: VaultService.instance.hiddenIds,
+                  builder: (context, hidden, _) {
+                    final list = (snap.data ?? const <ConversationSummary>[])
+                        .where(
+                          (s) =>
+                              hidden.contains(s.conversationId) && !s.deleted,
+                        )
+                        .toList();
+                    if (list.isEmpty) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            _t('vaultEmpty'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: fg,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      itemCount: list.length,
+                      itemBuilder: (context, i) {
+                        final s = list[i];
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: dark
+                                ? const Color(0xFF232329)
+                                : const Color(0xFFF1F1F4),
+                            child: Icon(
+                              Icons.lock_rounded,
+                              size: 20,
+                              color: fg,
+                            ),
+                          ),
+                          title: Text(
+                            s.otherName,
+                            style: TextStyle(
+                              color: fg,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          subtitle: Text(
+                            s.otherPhone,
+                            style: TextStyle(
+                              color: _safeSub(dark),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          trailing: IconButton(
+                            icon: Icon(Icons.lock_open_rounded, color: fg),
+                            tooltip: _t('vaultRemove'),
+                            onPressed: () => VaultService.instance.unhide(
+                              s.conversationId,
+                              otherId: s.otherId,
+                            ),
+                          ),
+                          onTap: () => safePush(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatPage(
+                                dark: dark,
+                                otherId: s.otherId,
+                                name: s.otherName,
+                                phone: s.otherPhone,
+                                photoUrl: s.otherPhotoUrl,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       );
     }
     return Scaffold(

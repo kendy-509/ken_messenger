@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'r2_media_service.dart';
+import 'vag4_service.dart';
 
 /// Eta lekti vokal la: ki mesaj, èske l ap jwe, pwogrè 0..1.
 class VoicePlaybackState {
   const VoicePlaybackState({
     this.messageId,
     this.playing = false,
+    this.loading = false,
     this.progress = 0,
     this.conversationId,
     this.label = '',
@@ -20,6 +24,7 @@ class VoicePlaybackState {
 
   final String? messageId;
   final bool playing;
+  final bool loading;
   final double progress;
 
   /// Pwen 1: bul voice anlè a konnen ki diskisyon, ki moun, foto a.
@@ -30,10 +35,12 @@ class VoicePlaybackState {
   final String? url;
   final String? localPath;
 
-  VoicePlaybackState copyWith({bool? playing, double? progress}) =>
+  VoicePlaybackState copyWith(
+          {bool? playing, double? progress, bool? loading}) =>
       VoicePlaybackState(
         messageId: messageId,
         playing: playing ?? this.playing,
+        loading: loading ?? this.loading,
         progress: progress ?? this.progress,
         conversationId: conversationId,
         label: label,
@@ -65,6 +72,44 @@ class VoicePlayerService {
   String? _startedId;
   int _durationMs = 0;
   double? _pendingSeek;
+  String? lastError;
+  List<
+      ({
+        String id,
+        String? url,
+        String? localPath,
+        int durationMs,
+        String? conversationId,
+        String label,
+        String? photoUrl
+      })> _queue = const [];
+  void setQueue(
+          List<
+                  ({
+                    String id,
+                    String? url,
+                    String? localPath,
+                    int durationMs,
+                    String? conversationId,
+                    String label,
+                    String? photoUrl
+                  })>
+              q) =>
+      _queue = q;
+  Future<File> _cacheFile(String id) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final d = Directory('${dir.path}/voice_cache');
+    await d.create(recursive: true);
+    return File('${d.path}/$id.m4a');
+  }
+
+  Future<String?> _resolveRetry(String? url) async {
+    var r = await R2MediaService.instance.resolve(url);
+    if (r == null || r.isEmpty) {
+      r = await R2MediaService.instance.resolve(url, forceRefresh: true);
+    }
+    return r;
+  }
 
   AudioPlayer get _ensurePlayer {
     final existing = _player;
@@ -80,9 +125,22 @@ class VoicePlayerService {
       );
     });
     player.onPlayerComplete.listen((_) {
+      final doneId = state.value.messageId;
       _startedId = null;
       _pendingSeek = null;
       state.value = const VoicePlaybackState();
+      final idx = _queue.indexWhere((e) => e.id == doneId);
+      if (idx >= 0 && idx + 1 < _queue.length) {
+        final n = _queue[idx + 1];
+        unawaited(toggle(
+            messageId: n.id,
+            url: n.url,
+            localPath: n.localPath,
+            durationMs: n.durationMs,
+            conversationId: n.conversationId,
+            label: n.label,
+            photoUrl: n.photoUrl));
+      }
     });
     return player;
   }
@@ -107,21 +165,55 @@ class VoicePlayerService {
         return true;
       }
       _durationMs = durationMs;
+      lastError = null;
+      state.value = VoicePlaybackState(
+          messageId: messageId,
+          playing: false,
+          loading: true,
+          progress: isThis ? current.progress : 0,
+          conversationId: conversationId ?? current.conversationId,
+          label: label.isNotEmpty ? label : current.label,
+          photoUrl: photoUrl ?? current.photoUrl,
+          durationMs: durationMs,
+          url: url,
+          localPath: localPath);
       if (isThis && _startedId == messageId) {
         await _ensurePlayer.resume();
       } else {
         _startedId = messageId;
-        final resolvedUrl =
-            url != null ? await R2MediaService.instance.resolve(url) : null;
-        if (url != null && (resolvedUrl == null || resolvedUrl.isEmpty)) {
-          return false;
+        String? playPath = localPath;
+        String? resolvedUrl;
+        final cache = await _cacheFile(messageId);
+        if ((playPath == null || playPath.isEmpty) &&
+            await cache.exists() &&
+            await cache.length() > 0) {
+          playPath = cache.path;
+        }
+        if (playPath == null || playPath.isEmpty) {
+          resolvedUrl = url != null ? await _resolveRetry(url) : null;
+          if (url != null && (resolvedUrl == null || resolvedUrl.isEmpty)) {
+            lastError = 'Connexion requise pour écouter ce vocal.';
+            state.value = state.value.copyWith(loading: false);
+            return false;
+          }
+          // Telechaje an cache pou offline pwochen fwa (san bloke lekti a).
+          if (resolvedUrl != null) {
+            unawaited(() async {
+              try {
+                final req = await HttpClient().getUrl(Uri.parse(resolvedUrl!));
+                final res = await req.close();
+                if (res.statusCode == 200) await res.pipe(cache.openWrite());
+              } catch (_) {}
+            }());
+          }
         }
         await _ensurePlayer.play(
-          resolvedUrl != null
-              ? UrlSource(resolvedUrl)
-              : DeviceFileSource(localPath!),
+          playPath != null && playPath.isNotEmpty
+              ? DeviceFileSource(playPath)
+              : UrlSource(resolvedUrl!),
         );
       }
+      await VoiceSpeedService.instance.applyTo(_ensurePlayer);
       final pendingSeek = _pendingSeek;
       if (pendingSeek != null && durationMs > 0) {
         _pendingSeek = null;
@@ -132,6 +224,7 @@ class VoicePlayerService {
       state.value = VoicePlaybackState(
         messageId: messageId,
         playing: true,
+        loading: false,
         progress: isThis ? current.progress : (pendingSeek ?? 0),
         conversationId: conversationId ?? current.conversationId,
         label: label.isNotEmpty ? label : current.label,
@@ -142,6 +235,7 @@ class VoicePlayerService {
       );
       return true;
     } catch (_) {
+      lastError = 'Connexion requise pour écouter ce vocal.';
       if (_startedId == messageId) _startedId = null;
       state.value = VoicePlaybackState(
         messageId: messageId,
@@ -189,6 +283,10 @@ class VoicePlayerService {
   }
 
   /// Pwen 1: X anba bul la femen voice la net.
+  Future<void> applySpeed() async {
+    if (_player != null) await VoiceSpeedService.instance.applyTo(_player!);
+  }
+
   Future<void> stop() async {
     _startedId = null;
     _pendingSeek = null;

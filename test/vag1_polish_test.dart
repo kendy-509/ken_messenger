@@ -115,6 +115,32 @@ void main() {
       expect(find.text('+50912345678'), findsOneWidget);
       expect(find.text('Numéro non enregistré'), findsOneWidget);
     });
+
+    testWidgets('nimewo sèlman: avatar person, pa +', (tester) async {
+      await pumpTile(tester, name: '+50912345678');
+      expect(find.byIcon(Icons.person_rounded), findsOneWidget);
+      expect(find.text('+'), findsNothing);
+    });
+
+    testWidgets('badj poko li pa kole sou aperçu a', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: PersonTile(
+              dark: false,
+              name: 'Marcelin Anavel',
+              phone: '+50912345678',
+              subtitle: 'Message vocal',
+              trailingTime: '8h44',
+              badgeCount: 3,
+            ),
+          ),
+        ),
+      );
+      final subtitleRight = tester.getTopRight(find.text('Message vocal')).dx;
+      final badgeLeft = tester.getTopLeft(find.text('3')).dx;
+      expect(badgeLeft - subtitleRight, greaterThanOrEqualTo(8));
+    });
   });
 
   group('ListTopFade (Vag 1 #1 Polish)', () {

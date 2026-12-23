@@ -13,6 +13,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
 import 'cached_image.dart';
+import 'vag3_service.dart';
 import 'vag3_widgets.dart';
 import 'skeleton.dart';
 import 'chat_page.dart';
@@ -371,6 +372,7 @@ class PersonAvatar extends StatelessWidget {
     required this.radius,
     this.photoUrl,
     this.openOnTap = false,
+    this.showPersonIcon = false,
   });
 
   final String name;
@@ -382,16 +384,29 @@ class PersonAvatar extends StatelessWidget {
   /// gade statut la), ekran apèl la ak ekran verrouillage la.
   final bool openOnTap;
 
+  /// Kontak san non (nimewo sèlman): ikòn moun olye premye
+  /// karaktè nimewo a (« + »).
+  final bool showPersonIcon;
+
   @override
   Widget build(BuildContext context) {
-    final initial = Text(
-      (name.trim().isEmpty ? 'K' : name.trim()).characters.first.toUpperCase(),
-      style: TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.w700,
-        fontSize: radius * 0.72,
-      ),
-    );
+    final Widget initial = showPersonIcon
+        ? Icon(
+            Icons.person_rounded,
+            color: Colors.white,
+            size: radius * 1.05,
+          )
+        : Text(
+            (name.trim().isEmpty ? 'K' : name.trim())
+                .characters
+                .first
+                .toUpperCase(),
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: radius * 0.72,
+            ),
+          );
     // Kach disk + dekodaj limite (avatar ~120px): relouvri app la
     // pa re-telechaje foto a, defile a pa dekode plen gwosè.
     final avatar = CircleAvatar(
@@ -518,20 +533,19 @@ class PersonTile extends StatelessWidget {
         : (isSameAsPhone ? t('unsavedContact') : phone);
     return GestureDetector(
       onLongPress: onTileLongPress,
-      onTap:
-          onTileTap ??
+      onTap: onTileTap ??
           () => safePush(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => PersonProfilePage(
-                dark: dark,
-                name: cleanName,
-                phone: phone,
-                photoUrl: photoUrl,
-                calleeId: calleeId,
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => PersonProfilePage(
+                    dark: dark,
+                    name: cleanName,
+                    phone: phone,
+                    photoUrl: photoUrl,
+                    calleeId: calleeId,
+                  ),
+                ),
               ),
-            ),
-          ),
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -573,6 +587,7 @@ class PersonTile extends StatelessWidget {
                 radius: 27,
                 photoUrl: photoUrl,
                 openOnTap: true,
+                showPersonIcon: isSameAsPhone,
               ),
             ),
             const SizedBox(width: 14),
@@ -641,6 +656,7 @@ class PersonTile extends StatelessWidget {
               ),
             ),
             if (trailingTime != null || badgeCount > 0) ...[
+              const SizedBox(width: 8),
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -675,8 +691,8 @@ class PersonTile extends StatelessWidget {
                         shape: BoxShape.circle,
                         boxShadow: [
                           BoxShadow(
-                            color: const Color(0xFF2F7CF6)
-                                .withValues(alpha: 0.45),
+                            color:
+                                const Color(0xFF2F7CF6).withValues(alpha: 0.45),
                             blurRadius: 10,
                             offset: const Offset(0, 3),
                           ),
@@ -798,7 +814,8 @@ class _SectionTitle extends StatelessWidget {
 /// fraz la rete egzakteman. Lè moun lan otorize, kat la
 /// disparèt epi lis kontak telefòn yo parèt.
 class PhoneContactsCard extends StatelessWidget {
-  const PhoneContactsCard({super.key, required this.dark, required this.permission});
+  const PhoneContactsCard(
+      {super.key, required this.dark, required this.permission});
   final bool dark;
   final PhoneContactsPermission permission;
 
@@ -806,8 +823,7 @@ class PhoneContactsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final p = _Palette(dark);
-    final denied =
-        permission == PhoneContactsPermission.permanentlyDenied;
+    final denied = permission == PhoneContactsPermission.permanentlyDenied;
     return Container(
       margin: const EdgeInsets.only(top: 10, bottom: 6),
       padding: const EdgeInsets.all(14),
@@ -857,9 +873,7 @@ class PhoneContactsCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      denied
-                          ? t('contactsDeniedText')
-                          : t('phoneContactsText'),
+                      denied ? t('contactsDeniedText') : t('phoneContactsText'),
                       style: TextStyle(
                         fontSize: 13,
                         height: 1.35,
@@ -955,8 +969,7 @@ class _InviteTile extends StatelessWidget {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(22),
               ),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
             ),
             child: Text(
               t('inviteAction'),
@@ -986,9 +999,8 @@ class _NewChatPageState extends State<NewChatPage> {
   List<Map<String, dynamic>> _serverResults = const [];
   String _query = '';
   int _searchSeq = 0;
-  late final Stream<List<Map<String, dynamic>>> _contactsStream = AuthService
-      .instance
-      .contactsStream();
+  late final Stream<List<Map<String, dynamic>>> _contactsStream =
+      AuthService.instance.contactsStream();
 
   @override
   void initState() {
@@ -997,6 +1009,9 @@ class _NewChatPageState extends State<NewChatPage> {
     // mande l (eksplikasyon anvan), senkronizasyon background
     // si pèmisyon an deja akòde.
     PhoneContactsService.instance.init();
+    // #5: chaje kof la pou moun chat kache yo pa parèt nan
+    // Rechercher a (yon peze ta relouvri chat kache a).
+    VaultService.instance.load();
   }
 
   @override
@@ -1172,8 +1187,7 @@ class _NewChatPageState extends State<NewChatPage> {
           ValueListenableBuilder<PhoneContactsState>(
             valueListenable: PhoneContactsService.instance.state,
             builder: (context, phoneState, _) {
-              if (phoneState.permission !=
-                  PhoneContactsPermission.granted) {
+              if (phoneState.permission != PhoneContactsPermission.granted) {
                 return const SizedBox.shrink();
               }
               return IconButton(
@@ -1189,8 +1203,7 @@ class _NewChatPageState extends State<NewChatPage> {
             onPressed: () => safePush(
               context,
               MaterialPageRoute<void>(
-                builder: (_) =>
-                    QrProfilePage(dark: widget.dark, initialTab: 1),
+                builder: (_) => QrProfilePage(dark: widget.dark, initialTab: 1),
               ),
             ),
             tooltip: t('scanQr'),
@@ -1236,219 +1249,235 @@ class _NewChatPageState extends State<NewChatPage> {
             ),
           ),
           Expanded(
-            child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: _contactsStream,
-              builder: (context, snapshot) {
-                final contacts = snapshot.data ?? const [];
-                final filtered = q.isEmpty
-                    ? contacts
-                    : contacts.where((c) {
-                        final name = (c['contact_name'] as String? ?? '')
-                            .toLowerCase();
-                        final phone = c['contact_phone'] as String? ?? '';
-                        return name.contains(q) ||
-                            (digits.isNotEmpty &&
-                                phone.replaceAll('+', '').contains(digits));
-                      }).toList();
-                final contactPhones = contacts
-                    .map((c) => c['contact_phone'])
-                    .toSet();
-                final serverOnly = _serverResults
-                    .where((r) => !contactPhones.contains(r['phone']))
-                    .toList();
-                final sectionLabel = filtered.isEmpty
-                    ? t('myContacts')
-                    : '${t('myContacts')} (${filtered.length})';
-                return ListView(
-                  // Padding anba pwoteje dènye eleman an kont
-                  // tab bar flotant lan.
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
-                  children: [
-                    // Kat otorizasyon kontak la anlè, anba ba
-                    // rechèch la: moun ki poko otorize wè l
-                    // touswit san defile. Otorize = kat la
-                    // disparèt, lis la parèt anba. Pandan
-                    // rechèch li kache.
-                    if (q.isEmpty)
-                      ValueListenableBuilder<PhoneContactsState>(
-                        valueListenable:
-                            PhoneContactsService.instance.state,
-                        builder: (context, phoneState, _) {
-                          if (!phoneState.loaded ||
-                              phoneState.permission ==
-                                  PhoneContactsPermission.granted) {
-                            return const SizedBox.shrink();
-                          }
-                          return PhoneContactsCard(
-                            dark: widget.dark,
-                            permission: phoneState.permission,
-                          );
-                        },
-                      ),
-                    _SectionTitle(dark: widget.dark, text: sectionLabel),
-                    if (snapshot.connectionState == ConnectionState.waiting &&
-                        contacts.isEmpty)
-                      SkeletonRows(dark: widget.dark)
-                    else if (filtered.isEmpty)
-                      Container(
-                        margin: const EdgeInsets.only(top: 6),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 24,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.card,
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.contacts_outlined,
-                              size: 38,
-                              color: p.sub,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              q.isEmpty ? t('noContacts') : t('noResults'),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 15, color: p.sub),
-                            ),
-                            if (q.isEmpty) ...[
-                              const SizedBox(height: 14),
-                              FilledButton.icon(
-                                onPressed: () => safePush(
-                                  context,
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        NewContactPage(dark: widget.dark),
-                                  ),
-                                ),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Colors.black,
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                ),
-                                icon: const Icon(
-                                  Icons.person_add_alt_1_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(t('newContact')),
-                              ),
-                            ],
-                          ],
-                        ),
+            child: ValueListenableBuilder<Set<String>>(
+              valueListenable: VaultService.instance.hiddenOtherIds,
+              builder: (context, hiddenOthers, _) =>
+                  StreamBuilder<List<Map<String, dynamic>>>(
+                stream: _contactsStream,
+                builder: (context, snapshot) {
+                  // #5: moun chat kache yo deyò Rechercher a nèt
+                  // (kontak anrejistre, rezilta sèvè, kontak
+                  // telefòn sou Ken Messenger).
+                  final contacts = (snapshot.data ?? const [])
+                      .where(
+                        (c) => !hiddenOthers.contains(c['profile_id']),
                       )
-                    else
-                      for (final c in filtered)
-                        PersonTile(
-                          dark: widget.dark,
-                          name: (c['contact_name'] as String?) ?? '',
-                          phone: (c['contact_phone'] as String?) ?? '',
-                          photoUrl: c['photo_url'] as String?,
-                          calleeId: c['profile_id'] as String?,
-                          onTileLongPress: () => _showContactOptions(
-                            name: (c['contact_name'] as String?) ?? '',
-                            phone: (c['contact_phone'] as String?) ?? '',
-                          ),
+                      .toList();
+                  final filtered = q.isEmpty
+                      ? contacts
+                      : contacts.where((c) {
+                          final name = (c['contact_name'] as String? ?? '')
+                              .toLowerCase();
+                          final phone = c['contact_phone'] as String? ?? '';
+                          return name.contains(q) ||
+                              (digits.isNotEmpty &&
+                                  phone.replaceAll('+', '').contains(digits));
+                        }).toList();
+                  final contactPhones =
+                      contacts.map((c) => c['contact_phone']).toSet();
+                  final serverOnly = _serverResults
+                      .where(
+                        (r) =>
+                            !contactPhones.contains(r['phone']) &&
+                            !hiddenOthers.contains(r['id']),
+                      )
+                      .toList();
+                  final sectionLabel = filtered.isEmpty
+                      ? t('myContacts')
+                      : '${t('myContacts')} (${filtered.length})';
+                  return ListView(
+                    // Padding anba pwoteje dènye eleman an kont
+                    // tab bar flotant lan.
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
+                    children: [
+                      // Kat otorizasyon kontak la anlè, anba ba
+                      // rechèch la: moun ki poko otorize wè l
+                      // touswit san defile. Otorize = kat la
+                      // disparèt, lis la parèt anba. Pandan
+                      // rechèch li kache.
+                      if (q.isEmpty)
+                        ValueListenableBuilder<PhoneContactsState>(
+                          valueListenable: PhoneContactsService.instance.state,
+                          builder: (context, phoneState, _) {
+                            if (!phoneState.loaded ||
+                                phoneState.permission ==
+                                    PhoneContactsPermission.granted) {
+                              return const SizedBox.shrink();
+                            }
+                            return PhoneContactsCard(
+                              dark: widget.dark,
+                              permission: phoneState.permission,
+                            );
+                          },
                         ),
-                    if (serverOnly.isNotEmpty) ...[
-                      _SectionTitle(dark: widget.dark, text: t('results')),
-                      for (final r in serverOnly)
-                        PersonTile(
-                          dark: widget.dark,
-                          // Règle WhatsApp : un utilisateur non enregistré
-                          // s'affiche par son numéro, jamais son display_name public.
-                          name: (r['phone'] as String?) ?? '',
-                          phone: (r['phone'] as String?) ?? '',
-                          photoUrl: r['photo_url'] as String?,
-                          calleeId: r['id'] as String?,
-                          onQuickSave: () => safePush(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => NewContactPage(
-                                dark: widget.dark,
-                                initialPhone: (r['phone'] as String?) ?? '',
-                              ),
-                            ),
+                      _SectionTitle(dark: widget.dark, text: sectionLabel),
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          contacts.isEmpty)
+                        SkeletonRows(dark: widget.dark)
+                      else if (filtered.isEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(top: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 24,
                           ),
-                        ),
-                    ],
-                    // Kontak telefòn yo, jan WhatsApp: sa ki sou
-                    // Ken Messenger anwo (ekri nòmalman, san
-                    // anrejistre anvan), sa ki pa sou li anba
-                    // ak Envite bò chak. Kontak anrejistre yo
-                    // pa double, statut yo pa louvri pou yo.
-                    ValueListenableBuilder<PhoneContactsState>(
-                      valueListenable: PhoneContactsService.instance.state,
-                      builder: (context, phoneState, _) {
-                        if (!phoneState.loaded) {
-                          return const SizedBox.shrink();
-                        }
-                        if (phoneState.permission !=
-                            PhoneContactsPermission.granted) {
-                          // Kat otorizasyon an anlè, anba rechèch la.
-                          return const SizedBox.shrink();
-                        }
-                        final savedPhones = contacts
-                            .map((c) =>
-                                c['contact_phone']?.toString() ?? '')
-                            .where((phone) => phone.isNotEmpty)
-                            .toSet();
-                        final visible = filterPhoneContacts(
-                          phoneState.entries,
-                          _query,
-                        );
-                        final sections =
-                            splitPhoneContacts(visible, savedPhones);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (sections.onKen.isNotEmpty) ...[
-                              _SectionTitle(
-                                dark: widget.dark,
-                                text:
-                                    '${t('onKenMessenger')} (${sections.onKen.length})',
+                          decoration: BoxDecoration(
+                            color: p.card,
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.contacts_outlined,
+                                size: 38,
+                                color: p.sub,
                               ),
-                              for (final entry in sections.onKen)
-                                PersonTile(
-                                  dark: widget.dark,
-                                  name: entry.name,
-                                  phone: entry.phone,
-                                  photoUrl: entry.photoUrl,
-                                  calleeId: entry.profileId,
-                                  onQuickSave: () => safePush(
+                              const SizedBox(height: 10),
+                              Text(
+                                q.isEmpty ? t('noContacts') : t('noResults'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 15, color: p.sub),
+                              ),
+                              if (q.isEmpty) ...[
+                                const SizedBox(height: 14),
+                                FilledButton.icon(
+                                  onPressed: () => safePush(
                                     context,
                                     MaterialPageRoute<void>(
-                                      builder: (_) => NewContactPage(
-                                        dark: widget.dark,
-                                        initialPhone: entry.phone,
-                                        initialName: entry.name,
+                                      builder: (_) =>
+                                          NewContactPage(dark: widget.dark),
+                                    ),
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.black,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.person_add_alt_1_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(t('newContact')),
+                                ),
+                              ],
+                            ],
+                          ),
+                        )
+                      else
+                        for (final c in filtered)
+                          PersonTile(
+                            dark: widget.dark,
+                            name: (c['contact_name'] as String?) ?? '',
+                            phone: (c['contact_phone'] as String?) ?? '',
+                            photoUrl: c['photo_url'] as String?,
+                            calleeId: c['profile_id'] as String?,
+                            onTileLongPress: () => _showContactOptions(
+                              name: (c['contact_name'] as String?) ?? '',
+                              phone: (c['contact_phone'] as String?) ?? '',
+                            ),
+                          ),
+                      if (serverOnly.isNotEmpty) ...[
+                        _SectionTitle(dark: widget.dark, text: t('results')),
+                        for (final r in serverOnly)
+                          PersonTile(
+                            dark: widget.dark,
+                            // Règle WhatsApp : un utilisateur non enregistré
+                            // s'affiche par son numéro, jamais son display_name public.
+                            name: (r['phone'] as String?) ?? '',
+                            phone: (r['phone'] as String?) ?? '',
+                            photoUrl: r['photo_url'] as String?,
+                            calleeId: r['id'] as String?,
+                            onQuickSave: () => safePush(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => NewContactPage(
+                                  dark: widget.dark,
+                                  initialPhone: (r['phone'] as String?) ?? '',
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                      // Kontak telefòn yo, jan WhatsApp: sa ki sou
+                      // Ken Messenger anwo (ekri nòmalman, san
+                      // anrejistre anvan), sa ki pa sou li anba
+                      // ak Envite bò chak. Kontak anrejistre yo
+                      // pa double, statut yo pa louvri pou yo.
+                      ValueListenableBuilder<PhoneContactsState>(
+                        valueListenable: PhoneContactsService.instance.state,
+                        builder: (context, phoneState, _) {
+                          if (!phoneState.loaded) {
+                            return const SizedBox.shrink();
+                          }
+                          if (phoneState.permission !=
+                              PhoneContactsPermission.granted) {
+                            // Kat otorizasyon an anlè, anba rechèch la.
+                            return const SizedBox.shrink();
+                          }
+                          final savedPhones = contacts
+                              .map((c) => c['contact_phone']?.toString() ?? '')
+                              .where((phone) => phone.isNotEmpty)
+                              .toSet();
+                          final visible = filterPhoneContacts(
+                            phoneState.entries,
+                            _query,
+                          )
+                              .where(
+                                (e) => !hiddenOthers.contains(e.profileId),
+                              )
+                              .toList();
+                          final sections =
+                              splitPhoneContacts(visible, savedPhones);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (sections.onKen.isNotEmpty) ...[
+                                _SectionTitle(
+                                  dark: widget.dark,
+                                  text:
+                                      '${t('onKenMessenger')} (${sections.onKen.length})',
+                                ),
+                                for (final entry in sections.onKen)
+                                  PersonTile(
+                                    dark: widget.dark,
+                                    name: entry.name,
+                                    phone: entry.phone,
+                                    photoUrl: entry.photoUrl,
+                                    calleeId: entry.profileId,
+                                    onQuickSave: () => safePush(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => NewContactPage(
+                                          dark: widget.dark,
+                                          initialPhone: entry.phone,
+                                          initialName: entry.name,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
-                            if (sections.invite.isNotEmpty) ...[
-                              _SectionTitle(
-                                dark: widget.dark,
-                                text:
-                                    '${t('inviteOnKenMessenger')} (${sections.invite.length})',
-                              ),
-                              for (final entry in sections.invite)
-                                _InviteTile(
+                              ],
+                              if (sections.invite.isNotEmpty) ...[
+                                _SectionTitle(
                                   dark: widget.dark,
-                                  entry: entry,
+                                  text:
+                                      '${t('inviteOnKenMessenger')} (${sections.invite.length})',
                                 ),
+                                for (final entry in sections.invite)
+                                  _InviteTile(
+                                    dark: widget.dark,
+                                    entry: entry,
+                                  ),
+                              ],
                             ],
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                );
-              },
+                          );
+                        },
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ],
@@ -1885,331 +1914,334 @@ class PersonProfilePage extends StatelessWidget {
             ? (profileRow['photo_url']?.toString() ?? photoUrl)
             : photoUrl;
         return ValueListenableBuilder<Map<String, String>>(
-      valueListenable: AuthService.instance.contactNamesNotifier,
-      builder: (context, _, __) {
-        final savedName = AuthService.instance.savedContactNameFor(
-          phone: phone,
-          profileId: calleeId,
-        );
-        final bool hasSaved = isSavedContactName(savedName);
-        final String displayName;
-        if (hasSaved) {
-          displayName = savedName!.trim();
-        } else if (calleeId == null && name.trim().isNotEmpty) {
-          displayName = name.trim();
-        } else {
-          displayName = AuthService.instance.resolveCachedDisplayName(
-            phone: phone,
-            profileId: calleeId,
-          );
-        }
-        final subtitle = displayName == phone.trim()
-            ? t('unsavedContact')
-            : phone;
-        void openEdit() => safePush(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) => NewContactPage(
-              dark: dark,
-              initialPhone: phone,
-              initialName: hasSaved ? displayName : null,
-              popOnSave: true,
-              editing: hasSaved,
-            ),
-          ),
-        );
-        return Scaffold(
-          backgroundColor: p.bg,
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            foregroundColor: p.fg,
-            leading: IconButton(
-              onPressed: () => safePop(context),
-              icon: Icon(Icons.arrow_back_rounded, color: p.fg, size: 26),
-            ),
-            title: Text(
-              t('profile'),
-              style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
-            ),
-            actions: [
-              // Modifier anlè, jan Kendy mande a.
-              Padding(
-                padding: const EdgeInsets.only(right: 14),
-                child: _BounceTap(
-                  child: Material(
-                    color: p.card,
-                    shape: const CircleBorder(),
-                    child: IconButton(
-                      onPressed: openEdit,
-                      tooltip: hasSaved
-                          ? t('editContactAction')
-                          : t('saveContactAction'),
-                      icon: Icon(
-                        hasSaved
-                            ? Icons.edit_outlined
-                            : Icons.person_add_alt_1_outlined,
-                        color: p.fg,
-                        size: 20,
-                      ),
-                      constraints: const BoxConstraints.tightFor(
-                        width: 40,
-                        height: 40,
-                      ),
-                      padding: EdgeInsets.zero,
+          valueListenable: AuthService.instance.contactNamesNotifier,
+          builder: (context, _, __) {
+            final savedName = AuthService.instance.savedContactNameFor(
+              phone: phone,
+              profileId: calleeId,
+            );
+            final bool hasSaved = isSavedContactName(savedName);
+            final String displayName;
+            if (hasSaved) {
+              displayName = savedName!.trim();
+            } else if (calleeId == null && name.trim().isNotEmpty) {
+              displayName = name.trim();
+            } else {
+              displayName = AuthService.instance.resolveCachedDisplayName(
+                phone: phone,
+                profileId: calleeId,
+              );
+            }
+            final subtitle =
+                displayName == phone.trim() ? t('unsavedContact') : phone;
+            void openEdit() => safePush(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => NewContactPage(
+                      dark: dark,
+                      initialPhone: phone,
+                      initialName: hasSaved ? displayName : null,
+                      popOnSave: true,
+                      editing: hasSaved,
                     ),
                   ),
+                );
+            return Scaffold(
+              backgroundColor: p.bg,
+              appBar: AppBar(
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                foregroundColor: p.fg,
+                leading: IconButton(
+                  onPressed: () => safePop(context),
+                  icon: Icon(Icons.arrow_back_rounded, color: p.fg, size: 26),
                 ),
-              ),
-            ],
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            children: [
-              // Kat idantite: foto, non, nimewo — gwoupe, san espas initil.
-              _Rise(
-                index: 0,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 22,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.card,
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                  child: Column(
-                    children: [
-                      GestureDetector(
-                        onTap: livePhoto == null
-                            ? null
-                            : () => safePush(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) => FullPhotoPage(
-                                    dark: dark,
-                                    name: displayName,
-                                    photoUrl: livePhoto,
-                                  ),
-                                ),
-                              ),
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                          ),
-                          child: PersonAvatar(
-                            name: displayName,
-                            radius: 46,
-                            photoUrl: livePhoto,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      LiveAdminNameRow(
-                        userId: calleeId,
-                        name: displayName,
-                        alignment: MainAxisAlignment.center,
-                        badgeSize: 22,
-                        style: TextStyle(
-                          fontSize: 23,
-                          fontWeight: FontWeight.w800,
-                          color: p.fg,
-                        ),
-                      ),
-                      ValueListenableBuilder<Set<String>>(
-                        valueListenable: AdminService.instance.adminIdsNotifier,
-                        builder: (context, adminIds, _) =>
-                            calleeId != null && adminIds.contains(calleeId)
-                            ? Padding(
-                                padding: const EdgeInsets.only(top: 3),
-                                child: Text(
-                                  t('founderAdmin'),
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: adminBlue,
-                                  ),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      if (calleeId != null) IntroPill(userId: calleeId!),
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.bg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.phone_outlined,
-                              size: 15,
-                              color: p.sub,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              subtitle,
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                                color: p.sub,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                title: Text(
+                  t('profile'),
+                  style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
                 ),
-              ),
-              const SizedBox(height: 14),
-              // Aksyon yo gwoupe nan yon sèl kat.
-              _Rise(
-                index: 1,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  decoration: BoxDecoration(
-                    color: p.card,
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _ProfileAction(
-                          dark: dark,
-                          icon: Icons.chat_bubble_rounded,
-                          label: t('message'),
-                          color: const Color(0xFF8B7CF0),
-                          onTap: () => openChat(
-                            context,
-                            dark: dark,
-                            name: displayName,
-                            phone: phone,
-                            photoUrl: livePhoto,
-                            otherId: calleeId,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: _ProfileAction(
-                          dark: dark,
-                          icon: Icons.call_rounded,
-                          label: t('call'),
-                          color: const Color(0xFF22C55E),
-                          onTap: () => CallService.instance.startCall(
-                            context: context,
-                            callType: CallType.audio,
-                            phone: phone,
-                            calleeId: calleeId,
-                            displayName: displayName,
-                            photoUrl: livePhoto,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: _ProfileAction(
-                          dark: dark,
-                          icon: Icons.videocam_rounded,
-                          label: t('video'),
-                          color: const Color(0xFF2F7CF6),
-                          onTap: () => CallService.instance.startCall(
-                            context: context,
-                            callType: CallType.video,
-                            phone: phone,
-                            calleeId: calleeId,
-                            displayName: displayName,
-                            photoUrl: livePhoto,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              ...[
-                const SizedBox(height: 14),
-                // Opsyon yo klase nan yon lis pwòp, pa gwo bouton.
-                _Rise(
-                  index: 2,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: p.card,
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                    child: Column(
-                      children: [
-                        _OptionRow(
-                          dark: dark,
-                          icon: hasSaved
-                              ? Icons.edit_outlined
-                              : Icons.person_add_alt_1_outlined,
-                          label: hasSaved
+                actions: [
+                  // Modifier anlè, jan Kendy mande a.
+                  Padding(
+                    padding: const EdgeInsets.only(right: 14),
+                    child: _BounceTap(
+                      child: Material(
+                        color: p.card,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          onPressed: openEdit,
+                          tooltip: hasSaved
                               ? t('editContactAction')
                               : t('saveContactAction'),
-                          color: const Color(0xFF2F7CF6),
-                          onTap: openEdit,
-                        ),
-                        if (hasSaved)
-                          Divider(
-                            height: 1,
-                            indent: 68,
-                            color: darkDivider(dark),
+                          icon: Icon(
+                            hasSaved
+                                ? Icons.edit_outlined
+                                : Icons.person_add_alt_1_outlined,
+                            color: p.fg,
+                            size: 20,
                           ),
-                        if (hasSaved)
-                          _OptionRow(
-                            dark: dark,
-                            icon: Icons.delete_outline_rounded,
-                            label: t('deleteContact'),
-                            color: const Color(0xFFE5484D),
-                            onTap: () async {
-                              final deleted = await confirmDeleteContact(
+                          constraints: const BoxConstraints.tightFor(
+                            width: 40,
+                            height: 40,
+                          ),
+                          padding: EdgeInsets.zero,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              body: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                children: [
+                  // Kat idantite: foto, non, nimewo — gwoupe, san espas initil.
+                  _Rise(
+                    index: 0,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 22,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.card,
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: Column(
+                        children: [
+                          GestureDetector(
+                            onTap: livePhoto == null
+                                ? null
+                                : () => safePush(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => FullPhotoPage(
+                                          dark: dark,
+                                          name: displayName,
+                                          photoUrl: livePhoto,
+                                        ),
+                                      ),
+                                    ),
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Color(0xFF2F7CF6),
+                                    Color(0xFF8B7CF0)
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                              ),
+                              child: PersonAvatar(
+                                name: displayName,
+                                radius: 46,
+                                photoUrl: livePhoto,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          LiveAdminNameRow(
+                            userId: calleeId,
+                            name: displayName,
+                            alignment: MainAxisAlignment.center,
+                            badgeSize: 22,
+                            style: TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.w800,
+                              color: p.fg,
+                            ),
+                          ),
+                          ValueListenableBuilder<Set<String>>(
+                            valueListenable:
+                                AdminService.instance.adminIdsNotifier,
+                            builder: (context, adminIds, _) =>
+                                calleeId != null && adminIds.contains(calleeId)
+                                    ? Padding(
+                                        padding: const EdgeInsets.only(top: 3),
+                                        child: Text(
+                                          t('founderAdmin'),
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: adminBlue,
+                                          ),
+                                        ),
+                                      )
+                                    : const SizedBox.shrink(),
+                          ),
+                          if (calleeId != null) IntroPill(userId: calleeId!),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.bg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.phone_outlined,
+                                  size: 15,
+                                  color: p.sub,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  subtitle,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.sub,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Aksyon yo gwoupe nan yon sèl kat.
+                  _Rise(
+                    index: 1,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      decoration: BoxDecoration(
+                        color: p.card,
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _ProfileAction(
+                              dark: dark,
+                              icon: Icons.chat_bubble_rounded,
+                              label: t('message'),
+                              color: const Color(0xFF8B7CF0),
+                              onTap: () => openChat(
                                 context,
                                 dark: dark,
                                 name: displayName,
                                 phone: phone,
-                              );
-                              if (deleted && context.mounted) {
-                                safePop(context);
-                              }
-                            },
+                                photoUrl: livePhoto,
+                                otherId: calleeId,
+                              ),
+                            ),
                           ),
-                        if (calleeId != null &&
-                            calleeId != AdminService.instance.myId)
-                          Divider(
-                            height: 1,
-                            indent: 68,
-                            color: darkDivider(dark),
+                          Expanded(
+                            child: _ProfileAction(
+                              dark: dark,
+                              icon: Icons.call_rounded,
+                              label: t('call'),
+                              color: const Color(0xFF22C55E),
+                              onTap: () => CallService.instance.startCall(
+                                context: context,
+                                callType: CallType.audio,
+                                phone: phone,
+                                calleeId: calleeId,
+                                displayName: displayName,
+                                photoUrl: livePhoto,
+                              ),
+                            ),
                           ),
-                        if (calleeId != null &&
-                            calleeId != AdminService.instance.myId)
-                          _OptionRow(
-                            dark: dark,
-                            icon: Icons.flag_outlined,
-                            label: t('report'),
-                            color: const Color(0xFFE5484D),
-                            onTap: () => _reportPerson(context, calleeId!),
+                          Expanded(
+                            child: _ProfileAction(
+                              dark: dark,
+                              icon: Icons.videocam_rounded,
+                              label: t('video'),
+                              color: const Color(0xFF2F7CF6),
+                              onTap: () => CallService.instance.startCall(
+                                context: context,
+                                callType: CallType.video,
+                                phone: phone,
+                                calleeId: calleeId,
+                                displayName: displayName,
+                                photoUrl: livePhoto,
+                              ),
+                            ),
                           ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ],
-          ),
-        );
-      },
+                  ...[
+                    const SizedBox(height: 14),
+                    // Opsyon yo klase nan yon lis pwòp, pa gwo bouton.
+                    _Rise(
+                      index: 2,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: p.card,
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                        child: Column(
+                          children: [
+                            _OptionRow(
+                              dark: dark,
+                              icon: hasSaved
+                                  ? Icons.edit_outlined
+                                  : Icons.person_add_alt_1_outlined,
+                              label: hasSaved
+                                  ? t('editContactAction')
+                                  : t('saveContactAction'),
+                              color: const Color(0xFF2F7CF6),
+                              onTap: openEdit,
+                            ),
+                            if (hasSaved)
+                              Divider(
+                                height: 1,
+                                indent: 68,
+                                color: darkDivider(dark),
+                              ),
+                            if (hasSaved)
+                              _OptionRow(
+                                dark: dark,
+                                icon: Icons.delete_outline_rounded,
+                                label: t('deleteContact'),
+                                color: const Color(0xFFE5484D),
+                                onTap: () async {
+                                  final deleted = await confirmDeleteContact(
+                                    context,
+                                    dark: dark,
+                                    name: displayName,
+                                    phone: phone,
+                                  );
+                                  if (deleted && context.mounted) {
+                                    safePop(context);
+                                  }
+                                },
+                              ),
+                            if (calleeId != null &&
+                                calleeId != AdminService.instance.myId)
+                              Divider(
+                                height: 1,
+                                indent: 68,
+                                color: darkDivider(dark),
+                              ),
+                            if (calleeId != null &&
+                                calleeId != AdminService.instance.myId)
+                              _OptionRow(
+                                dark: dark,
+                                icon: Icons.flag_outlined,
+                                label: t('report'),
+                                color: const Color(0xFFE5484D),
+                                onTap: () => _reportPerson(context, calleeId!),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
         );
       },
     );
@@ -2281,7 +2313,6 @@ class PersonProfilePage extends StatelessWidget {
 
 /// Foto pwofil an gran plan, lè moun lan peze foto a.
 
-
 class FullPhotoPage extends StatelessWidget {
   const FullPhotoPage({
     required this.dark,
@@ -2320,7 +2351,6 @@ class FullPhotoPage extends StatelessWidget {
     );
   }
 }
-
 
 /// Antre Motion: kat yo monte dousman youn apre lòt.
 class _Rise extends StatelessWidget {
@@ -2471,14 +2501,14 @@ class _ProfileAction extends StatelessWidget {
       children: [
         _BounceTap(
           child: Material(
-          color: color,
-          shape: const CircleBorder(),
-          child: IconButton(
-            onPressed: onTap,
-            icon: Icon(icon, color: Colors.white, size: 23),
-            constraints: const BoxConstraints.tightFor(width: 52, height: 52),
-            padding: EdgeInsets.zero,
-          ),
+            color: color,
+            shape: const CircleBorder(),
+            child: IconButton(
+              onPressed: onTap,
+              icon: Icon(icon, color: Colors.white, size: 23),
+              constraints: const BoxConstraints.tightFor(width: 52, height: 52),
+              padding: EdgeInsets.zero,
+            ),
           ),
         ),
         const SizedBox(height: 7),
@@ -2742,21 +2772,22 @@ class _DialerPageState extends State<DialerPage> {
                                 ),
                               )
                             : _found != null
-                            ? Text(
-                                '${t('found')} : ${_resolvedFoundName()}',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF22C55E),
-                                ),
-                              )
-                            : digits.length >= 8
-                            ? Text(
-                                t('notFound'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 14, color: p.sub),
-                              )
-                            : const SizedBox.shrink(),
+                                ? Text(
+                                    '${t('found')} : ${_resolvedFoundName()}',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF22C55E),
+                                    ),
+                                  )
+                                : digits.length >= 8
+                                    ? Text(
+                                        t('notFound'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                            fontSize: 14, color: p.sub),
+                                      )
+                                    : const SizedBox.shrink(),
                       ),
               ),
               Column(
@@ -2850,19 +2881,18 @@ class _DialButtonState extends State<_DialButton> {
           child: FilledButton.icon(
             onPressed: widget.onTap,
             onHover: (_) {},
-            style:
-                FilledButton.styleFrom(
-                  backgroundColor: widget.color,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ).copyWith(
-                  overlayColor: WidgetStatePropertyAll(
-                    Colors.white.withValues(alpha: 0.18),
-                  ),
-                ),
+            style: FilledButton.styleFrom(
+              backgroundColor: widget.color,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(28),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ).copyWith(
+              overlayColor: WidgetStatePropertyAll(
+                Colors.white.withValues(alpha: 0.18),
+              ),
+            ),
             icon: Icon(widget.icon, size: 20),
             label: Text(
               widget.label,

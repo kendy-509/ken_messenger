@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
+import 'vag3_service.dart';
+import 'vag4_service.dart';
 
 /// Notifikasyon Firebase (FCM) Ken Messenger: mesaj + apèl lè app la
 /// fèmen/background, ak son. Token an sou sèvè a (tab push_tokens),
@@ -152,10 +156,8 @@ class PushService {
         } catch (_) {}
       },
     );
-    final android = _local
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >();
+    final android = _local.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
     await android?.createNotificationChannel(
       AndroidNotificationChannel(
         messagesChannelId,
@@ -192,10 +194,8 @@ class PushService {
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       ),
     );
-    final android = local
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >();
+    final android = local.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
     await android?.createNotificationChannel(
       AndroidNotificationChannel(
         callsChannelId,
@@ -211,7 +211,9 @@ class PushService {
     await local.show(
       id: incomingCallNotificationId,
       title: (data['title'] ?? '').isEmpty ? 'Ken Messenger' : data['title'],
-      body: (data['body'] ?? '').isEmpty ? AppSettings.instance.t('incomingCall') : data['body'],
+      body: (data['body'] ?? '').isEmpty
+          ? AppSettings.instance.t('incomingCall')
+          : data['body'],
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           callsChannelId,
@@ -306,20 +308,37 @@ class PushService {
     final notification = message.notification;
     if (notification == null) return;
     try {
+      await VaultService.instance.load();
+      final hidden = VaultService.instance.hiddenIds.value
+          .contains(data['conversation_id']);
+      var body = notification.body;
+      if (hidden) {
+        // Prefs kof la (fichye lokal, menm foma ak VaultNotifStore).
+        try {
+          final dir = await getApplicationDocumentsDirectory();
+          final f = File('${dir.path}/ken_vault_notif.json');
+          final prefs = await f.exists()
+              ? jsonDecode(await f.readAsString()) as Map<String, dynamic>
+              : const <String, dynamic>{};
+          if (prefs['messages'] == false) return;
+          if (prefs['preview'] != true) body = 'Nouveau message';
+        } catch (_) {}
+      }
+      await ContactSoundService.instance.load();
+      final senderId = data['sender_id'] ?? data['other_id'] ?? '';
+      final details = senderId.isNotEmpty
+          ? await ContactSoundService.instance.notificationDetailsFor(senderId)
+          : const NotificationDetails(
+              android: AndroidNotificationDetails(messagesChannelId, 'Messages',
+                  importance: Importance.high,
+                  priority: Priority.high,
+                  playSound: true,
+                  enableVibration: true));
       await _local.show(
         id: message.messageId.hashCode,
         title: notification.title,
-        body: notification.body,
-        notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(
-            messagesChannelId,
-            AppSettings.instance.t('notifMessages'),
-            importance: Importance.high,
-            priority: Priority.high,
-            playSound: true,
-            enableVibration: true,
-          ),
-        ),
+        body: body,
+        notificationDetails: details,
         payload: jsonEncode(data),
       );
     } catch (_) {}
@@ -343,15 +362,13 @@ class PushService {
     try {
       // Yon token = yon sèl kont: RPC sèvè a retire liy ansyen kont
       // lan sou telefòn sa a epi anrejistre pa mwen an.
-      await _client
-          .rpc(
-            'claim_push_token',
-            params: {
-              'p_token': token,
-              'p_platform': defaultTargetPlatform.name,
-            },
-          )
-          .timeout(const Duration(seconds: 15));
+      await _client.rpc(
+        'claim_push_token',
+        params: {
+          'p_token': token,
+          'p_platform': defaultTargetPlatform.name,
+        },
+      ).timeout(const Duration(seconds: 15));
       _savedTokenKey = key;
       return;
     } catch (_) {
@@ -365,15 +382,12 @@ class PushService {
           .neq('user_id', user.id);
     } catch (_) {}
     try {
-      await _client
-          .from('push_tokens')
-          .upsert({
-            'user_id': user.id,
-            'token': token,
-            'platform': defaultTargetPlatform.name,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          }, onConflict: 'user_id,token')
-          .timeout(const Duration(seconds: 15));
+      await _client.from('push_tokens').upsert({
+        'user_id': user.id,
+        'token': token,
+        'platform': defaultTargetPlatform.name,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, onConflict: 'user_id,token').timeout(const Duration(seconds: 15));
       _savedTokenKey = key;
     } catch (_) {}
   }

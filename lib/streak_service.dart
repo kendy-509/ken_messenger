@@ -141,15 +141,23 @@ class SouvenirMedia {
   /// Retounen null si liy lan pa dwe parèt nan souvni an:
   /// lòt kind (kapsil enkli), mesaj efase pou tout moun, vue-unique
   /// (pa janm resisite yon foto/vokal vue-unique), oswa san medya.
-  static SouvenirMedia? fromRow(Map<String, dynamic> row) {
+  static SouvenirMedia? fromRow(
+    Map<String, dynamic> row, {
+    DateTime? clearedAt,
+    Set<String> deletedForMeIds = const {},
+  }) {
     final kind = row['kind']?.toString() ?? '';
     if (kind != 'photo' && kind != 'voice') return null;
     if (row['deleted_for_everyone_at'] != null) return null;
+    if (deletedForMeIds.contains(row['id']?.toString())) return null;
     if (row['view_once'] == true) return null;
     final mediaUrl = row['media_url']?.toString() ?? '';
     if (mediaUrl.isEmpty) return null;
     final created = DateTime.tryParse(row['created_at']?.toString() ?? '');
     if (created == null) return null;
+    // #9: apre « Effacer toute la discussion », ansyen medya yo pa
+    // janm reparèt nan Kat Souvni an (created_at > cleared_at).
+    if (!StreakLogic.afterCleared(created, clearedAt)) return null;
     return SouvenirMedia(
       id: row['id']?.toString() ?? '',
       senderId: row['sender_id']?.toString() ?? '',
@@ -170,11 +178,19 @@ class SouvenirGallery {
 
   bool get isEmpty => photos.isEmpty && voices.isEmpty;
 
-  factory SouvenirGallery.fromRows(List<Map<String, dynamic>> rows) {
+  factory SouvenirGallery.fromRows(
+    List<Map<String, dynamic>> rows, {
+    DateTime? clearedAt,
+    Set<String> deletedForMeIds = const {},
+  }) {
     final photos = <SouvenirMedia>[];
     final voices = <SouvenirMedia>[];
     for (final row in rows) {
-      final media = SouvenirMedia.fromRow(row);
+      final media = SouvenirMedia.fromRow(
+        row,
+        clearedAt: clearedAt,
+        deletedForMeIds: deletedForMeIds,
+      );
       if (media == null) continue;
       (media.isPhoto ? photos : voices).add(media);
     }
@@ -329,6 +345,54 @@ class StreakLogic {
     final local = date.toLocal();
     String two(int v) => v.toString().padLeft(2, '0');
     return '${two(local.day)}/${two(local.month)}/${local.year}';
+  }
+
+  /// #9: yon mesaj rete nan souvni an sèlman si l kreye APRE
+  /// efasman diskisyon an (cleared_at). San cleared_at, tout rete.
+  static bool afterCleared(DateTime createdAt, DateTime? clearedAt) =>
+      clearedAt == null || createdAt.isAfter(clearedAt);
+
+  /// Parse cleared_at sèvè a (timestamp ISO oswa null).
+  static DateTime? parseClearedAt(Object? raw) {
+    if (raw == null) return null;
+    return DateTime.tryParse(raw.toString());
+  }
+
+  /// Kontè Kat Souvni yo kalkile lokalman apati liy mesaj yo, ak
+  /// menm règ RPC a (kind capsule/theme/missed_call deyò,
+  /// deleted_for_everyone_at null) PLIS filtre cleared_at la ak
+  /// mesaj efase pou mwen yo. Sèvi lè cleared_at la la: RPC a pa
+  /// konnen efasman an, kidonk chif li yo ta resisite ansyen yo.
+  static ConversationMemories countMemories(
+    List<Map<String, dynamic>> rows, {
+    DateTime? clearedAt,
+    Set<String> deletedForMeIds = const {},
+  }) {
+    DateTime? first;
+    var total = 0;
+    var voice = 0;
+    var photos = 0;
+    for (final row in rows) {
+      final kind = row['kind']?.toString() ?? '';
+      if (kind == 'capsule' || kind == 'theme' || kind == 'missed_call') {
+        continue;
+      }
+      if (row['deleted_for_everyone_at'] != null) continue;
+      if (deletedForMeIds.contains(row['id']?.toString())) continue;
+      final created = DateTime.tryParse(row['created_at']?.toString() ?? '');
+      if (created == null) continue;
+      if (!afterCleared(created, clearedAt)) continue;
+      total++;
+      if (kind == 'voice') voice++;
+      if (kind == 'photo') photos++;
+      if (first == null || created.isBefore(first)) first = created;
+    }
+    return ConversationMemories(
+      firstMessageAt: first?.toLocal(),
+      totalMessages: total,
+      totalVoice: voice,
+      totalPhotos: photos,
+    );
   }
 
   /// Kantite jou depi premye mesaj la (jou premye a = 1), an jou
@@ -487,18 +551,104 @@ class StreakService {
     return controller.stream;
   }
 
-  /// Chif Kat Souvni an via RPC sèvè a. Null si RPC a poko la oswa
-  /// li echwe: paj la montre galri a kanmenm, san chif yo.
+  /// #9: lè mwen te efase tout diskisyon an (chat_settings.cleared_at),
+  /// si kolòn la la sou sèvè a. Kolòn poko la / lekti echwe = null,
+  /// san crash: galri ak kontè yo kontinye jan yo te ye a, ak
+  /// filtre message_deletions la anba a kòm pwoteksyon anplis.
+  Future<DateTime?> clearedAt(String conversationId) async {
+    final uid = _uid;
+    if (uid == null || conversationId.isEmpty) return null;
+    try {
+      final rows = await _client
+          .from('chat_settings')
+          .select('cleared_at')
+          .eq('user_id', uid)
+          .eq('conversation_id', conversationId)
+          .limit(1)
+          .timeout(const Duration(seconds: 8));
+      if (rows.isEmpty) return null;
+      return StreakLogic.parseClearedAt(rows.first['cleared_at']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Id mesaj mwen efase pou mwen sèlman nan diskisyon sa a
+  /// (message_deletions: se mekanis « Effacer toute la discussion »
+  /// aktyèl la). Yo pa dwe reparèt nan souvni an. Echèk = vid.
+  Future<Set<String>> _deletedForMeIds(String conversationId) async {
+    final uid = _uid;
+    if (uid == null) return const {};
+    try {
+      final ids = <String>{};
+      const pageSize = 1000;
+      for (var from = 0;; from += pageSize) {
+        final rows = await _client
+            .from('message_deletions')
+            .select('message_id')
+            .eq('user_id', uid)
+            .eq('conversation_id', conversationId)
+            .range(from, from + pageSize - 1)
+            .timeout(const Duration(seconds: 10));
+        ids.addAll(rows.map((r) => r['message_id'].toString()));
+        if (rows.length < pageSize) break;
+      }
+      return ids;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Chif Kat Souvni an. San efasman: RPC sèvè a jan l ye a.
+  /// Apre yon efasman (cleared_at la, oswa mesaj efase pou mwen):
+  /// kontè yo rekalkile sou mesaj ki rete yo sèlman
+  /// (created_at > cleared_at, deleted_for_everyone_at null),
+  /// sinon ansyen chif yo ta reparèt. Null si tout echwe: paj la
+  /// montre galri a kanmenm, san chif yo.
   Future<ConversationMemories?> memories(String conversationId) async {
     if (_uid == null || conversationId.isEmpty) return null;
+    final cleared = await clearedAt(conversationId);
+    final deletedForMe = await _deletedForMeIds(conversationId);
+    if (cleared == null && deletedForMe.isEmpty) {
+      try {
+        final raw = await _client
+            .rpc(
+              'conversation_memories',
+              params: {'p_conversation_id': conversationId},
+            )
+            .timeout(const Duration(seconds: 12));
+        return ConversationMemories.fromRpc(raw);
+      } catch (_) {
+        return null;
+      }
+    }
     try {
-      final raw = await _client
-          .rpc(
-            'conversation_memories',
-            params: {'p_conversation_id': conversationId},
-          )
-          .timeout(const Duration(seconds: 12));
-      return ConversationMemories.fromRpc(raw);
+      final rows = <Map<String, dynamic>>[];
+      const pageSize = 1000;
+      for (var from = 0;; from += pageSize) {
+        var query = _client
+            .from('messages')
+            .select('id, kind, created_at, deleted_for_everyone_at')
+            .eq('conversation_id', conversationId)
+            .isFilter('deleted_for_everyone_at', null);
+        if (cleared != null) {
+          query = query.gt(
+            'created_at',
+            cleared.toUtc().toIso8601String(),
+          );
+        }
+        final page = await query
+            .order('created_at', ascending: true)
+            .range(from, from + pageSize - 1)
+            .timeout(const Duration(seconds: 12));
+        rows.addAll(page);
+        if (page.length < pageSize) break;
+      }
+      return StreakLogic.countMemories(
+        rows,
+        clearedAt: cleared,
+        deletedForMeIds: deletedForMe,
+      );
     } catch (_) {
       return null;
     }
@@ -515,7 +665,9 @@ class StreakService {
       return const SouvenirGallery();
     }
     try {
-      final rows = await _client
+      final cleared = await clearedAt(conversationId);
+      final deletedForMe = await _deletedForMeIds(conversationId);
+      var query = _client
           .from('messages')
           .select(
             'id, sender_id, kind, media_url, duration_ms, '
@@ -523,11 +675,20 @@ class StreakService {
           )
           .eq('conversation_id', conversationId)
           .inFilter('kind', const ['photo', 'voice'])
-          .isFilter('deleted_for_everyone_at', null)
+          .isFilter('deleted_for_everyone_at', null);
+      // #9: sèlman medya apre efasman an (si cleared_at la la).
+      if (cleared != null) {
+        query = query.gt('created_at', cleared.toUtc().toIso8601String());
+      }
+      final rows = await query
           .order('created_at', ascending: false)
           .limit(limit)
           .timeout(const Duration(seconds: 12));
-      return SouvenirGallery.fromRows(rows);
+      return SouvenirGallery.fromRows(
+        rows,
+        clearedAt: cleared,
+        deletedForMeIds: deletedForMe,
+      );
     } catch (_) {
       return const SouvenirGallery();
     }

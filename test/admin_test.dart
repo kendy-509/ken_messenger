@@ -41,7 +41,7 @@ void main() {
       expect(find.text('Admin'), findsNothing);
     });
 
-    testWidgets('Support la parèt san chif lè pa gen mesaj', (tester) async {
+    testWidgets('Support la se sèk blan plat 42 san etikèt', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -50,15 +50,19 @@ void main() {
         ),
       );
       await tester.pump();
-      // Kas ekoutè a + etikèt kout la: moun konnen se la yo ekri admin.
-      expect(find.byIcon(Icons.headset_mic_rounded), findsOneWidget);
-      expect(find.text('Support'), findsOneWidget);
-      expect(find.text("Écrire à l'admin"), findsNothing);
-      // Etikèt la chita anlè ikon an.
-      final labelY = tester.getTopLeft(find.text('Support')).dy;
-      final iconY =
-          tester.getTopLeft(find.byIcon(Icons.headset_mic_rounded)).dy;
-      expect(labelY, lessThan(iconY));
+      expect(find.byIcon(Icons.support_agent_rounded), findsOneWidget);
+      expect(find.text('Support'), findsNothing);
+      final icon = tester.widget<Icon>(
+        find.byIcon(Icons.support_agent_rounded),
+      );
+      expect(icon.color, Colors.black);
+      final circle = find
+          .ancestor(
+            of: find.byIcon(Icons.support_agent_rounded),
+            matching: find.byType(Container),
+          )
+          .first;
+      expect(tester.getSize(circle), const Size(42, 42));
     });
   });
 

@@ -16,11 +16,11 @@ import 'contacts_page.dart';
 import 'nav.dart';
 import 'profile_page.dart';
 import 'push_service.dart';
-import 'search_icon.dart';
 import 'status_page.dart';
 import 'status_service.dart';
 import 'vibe_service.dart';
 import 'vag3_service.dart';
+import 'vag3_widgets.dart';
 import 'welcome_page.dart';
 
 /// Anndan app la: tab bar idantik ak modèl la (kay agòch, bouton nwa won
@@ -837,64 +837,32 @@ class _HomeTabState extends State<_HomeTab> {
     );
   }
 
-  // Bouton rechèch la: SAN bul/kat. Menm jan ak Support la: ti
-  // etikèt ble anlè (tèks blan, menm koulè ak Support), ikon foto
-  // Kendy a anba l. Li chita sou menm liy ak Support la, separe
-  // byen, pa kole. Li louvri menm paj rechèch kontak la.
+  // Bouton rechèch la: sèk blan plat 42×42, ikòn nwa, menm liy
+  // ak tit la ak Support la. Klik la pa chanje.
   Widget _searchButton(
     BuildContext context,
     bool dark,
     String Function(String) t,
   ) {
-    return GestureDetector(
-      onTap: () => safePush(
-        context,
-        MaterialPageRoute<void>(builder: (_) => NewChatPage(dark: dark)),
-      ),
-      child: SizedBox(
-        width: 64,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1565D8),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.9),
-                  width: 1.5,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF1D7BF0).withValues(alpha: 0.45),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Text(
-                t('search'),
-                softWrap: false,
-                style: const TextStyle(
-                  fontSize: 8.5,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                  height: 1,
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.memory(
-                searchIconBytes,
-                width: 34,
-                height: 34,
-                fit: BoxFit.cover,
-              ),
-            ),
-          ],
+    return Tooltip(
+      message: t('search'),
+      child: GestureDetector(
+        onTap: () => safePush(
+          context,
+          MaterialPageRoute<void>(builder: (_) => NewChatPage(dark: dark)),
+        ),
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.search_rounded,
+            size: 24,
+            color: Colors.black,
+          ),
         ),
       ),
     );
@@ -922,9 +890,8 @@ class _HomeTabState extends State<_HomeTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Antèt la: « Ken Messenger » reprann plas li agòch,
-                // ti sèk Support admin lan adwat, separe byen ak
-                // rechèch la, etikèt kout « Support » anlè l.
+                // Antèt la: « Ken Messenger », rechèch ak Support
+                // sou menm liy orizontal la, 2 sèk blan plat 42×42.
                 Row(
                   children: [
                     Expanded(
@@ -940,7 +907,7 @@ class _HomeTabState extends State<_HomeTab> {
                       ),
                     ),
                     _searchButton(context, dark, t),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 8),
                     SupportButton(
                       dark: dark,
                       onTap: () => _openAdminChannel(context),
@@ -990,95 +957,122 @@ class _HomeTabState extends State<_HomeTab> {
                   },
                 ),
                 Expanded(
-                  child: StreamBuilder<List<ConversationSummary>>(
-                    stream: _summariesStream,
-                    builder: (context, summarySnap) {
-                      final allRaw = summarySnap.data ?? const [];
-                      // Vag 3 #5: chat kache yo pa parèt nan lis
-                      // nòmal la ni nan Archivées (kof la sèlman).
-                      final hidden = VaultService.instance.hiddenIds.value;
-                      final all = allRaw
-                          .where((s) => !hidden.contains(s.conversationId))
-                          .toList();
-                      final summaries =
-                          all.where((s) => !s.archived && !s.deleted).toList();
-                      final archived =
-                          all.where((s) => s.archived && !s.deleted).toList();
-                      return StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: _contactsStream,
-                        builder: (context, contactSnap) {
-                          final contacts = contactSnap.data ?? const [];
-                          final inChatIds = all.map((s) => s.otherId).toSet();
-                          final otherContacts = contacts
+                  child: ValueListenableBuilder<Set<String>>(
+                    valueListenable: VaultService.instance.hiddenIds,
+                    builder: (context, hidden, _) =>
+                        ValueListenableBuilder<Set<String>>(
+                      valueListenable: VaultService.instance.hiddenOtherIds,
+                      builder: (context, hiddenOthers, _) =>
+                          StreamBuilder<List<ConversationSummary>>(
+                        stream: _summariesStream,
+                        builder: (context, summarySnap) {
+                          final allRaw = summarySnap.data ?? const [];
+                          // Vag 3 #5: chat kache yo pa parèt nan lis
+                          // nòmal la ni nan Archivées (kof la sèlman),
+                          // epi hide/unhide la parèt touswit san
+                          // tann yon nouvo emisyon summaries.
+                          final all = allRaw
                               .where(
-                                (c) => !inChatIds.contains(c['profile_id']),
+                                (s) => !Vag3Logic.isHidden(
+                                  conversationId: s.conversationId,
+                                  otherId: s.otherId,
+                                  hiddenIds: hidden,
+                                  hiddenOtherIds: hiddenOthers,
+                                ),
                               )
                               .toList();
-                          if (!summarySnap.hasData) {
-                            // Kach la parèt enstantane; pandan premye
-                            // senkronizasyon an, pa montre splash vid la.
-                            return const SizedBox.shrink();
-                          }
-                          if (summaries.isEmpty &&
-                              archived.isEmpty &&
-                              otherContacts.isEmpty &&
-                              contactSnap.hasData &&
-                              ChatService.instance.summariesSynced) {
-                            return _emptyHomeCard(context, dark, t);
-                          }
-                          final archivedCount = archived.isEmpty ? 0 : 1;
-                          // Fade dou 20 px anlè lis la, anba tit
-                          // Discussions la: kat yo fonn dousman
-                          // lè yo defile monte anba tit la.
-                          return ListTopFade(
-                            height: 20,
-                            child: ListView.builder(
-                              padding: const EdgeInsets.only(bottom: 116),
-                              itemCount: archivedCount +
-                                  summaries.length +
-                                  otherContacts.length,
-                              itemBuilder: (context, index) {
-                                if (archivedCount == 1 && index == 0) {
-                                  return _ArchivedTile(
-                                    dark: dark,
-                                    count: archived.length,
-                                    onTap: () => safePush(
-                                      context,
-                                      MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            _ArchivedPage(dark: dark),
-                                      ),
-                                    ),
-                                  );
-                                }
-                                final i = index - archivedCount;
-                                if (i < summaries.length) {
-                                  final summary = summaries[i];
-                                  return KeyedSubtree(
-                                    key: ValueKey(summary.conversationId),
-                                    child: _summaryTile(context, summary),
-                                  );
-                                }
-                                final c = otherContacts[i - summaries.length];
-                                return PersonTile(
-                                  key:
-                                      ValueKey('contact-${c['contact_phone']}'),
-                                  dark: dark,
-                                  name: (c['contact_name'] as String?) ?? '',
-                                  phone: (c['contact_phone'] as String?) ?? '',
-                                  photoUrl: c['photo_url'] as String?,
-                                  calleeId: c['profile_id'] as String?,
-                                  // Kontak san diskisyon: aksyon an anba
-                                  // non an, pa nimewo a.
-                                  subtitle: t('sendMessageAction'),
-                                  isAdmin: c['is_admin'] == true,
-                                );
-                              },
-                            ),
+                          final summaries = all
+                              .where((s) => !s.archived && !s.deleted)
+                              .toList();
+                          final archived = all
+                              .where((s) => s.archived && !s.deleted)
+                              .toList();
+                          return StreamBuilder<List<Map<String, dynamic>>>(
+                            stream: _contactsStream,
+                            builder: (context, contactSnap) {
+                              final contacts = contactSnap.data ?? const [];
+                              // #5: inChatIds soti nan allRaw (kache yo
+                              // ladan l tou), sinon moun kache a ta
+                              // reparèt anba kòm kontak san diskisyon.
+                              final inChatIds =
+                                  allRaw.map((s) => s.otherId).toSet();
+                              final otherContacts = contacts
+                                  .where(
+                                    (c) =>
+                                        !inChatIds.contains(c['profile_id']) &&
+                                        !hiddenOthers.contains(c['profile_id']),
+                                  )
+                                  .toList();
+                              if (!summarySnap.hasData) {
+                                // Kach la parèt enstantane; pandan premye
+                                // senkronizasyon an, pa montre splash vid la.
+                                return const SizedBox.shrink();
+                              }
+                              if (summaries.isEmpty &&
+                                  archived.isEmpty &&
+                                  otherContacts.isEmpty &&
+                                  contactSnap.hasData &&
+                                  ChatService.instance.summariesSynced) {
+                                return _emptyHomeCard(context, dark, t);
+                              }
+                              final archivedCount = archived.isEmpty ? 0 : 1;
+                              // Fade dou 20 px anlè lis la, anba tit
+                              // Discussions la: kat yo fonn dousman
+                              // lè yo defile monte anba tit la.
+                              return ListTopFade(
+                                height: 20,
+                                child: ListView.builder(
+                                  padding: const EdgeInsets.only(bottom: 116),
+                                  itemCount: archivedCount +
+                                      summaries.length +
+                                      otherContacts.length,
+                                  itemBuilder: (context, index) {
+                                    if (archivedCount == 1 && index == 0) {
+                                      return _ArchivedTile(
+                                        dark: dark,
+                                        count: archived.length,
+                                        onTap: () => safePush(
+                                          context,
+                                          MaterialPageRoute<void>(
+                                            builder: (_) =>
+                                                _ArchivedPage(dark: dark),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    final i = index - archivedCount;
+                                    if (i < summaries.length) {
+                                      final summary = summaries[i];
+                                      return KeyedSubtree(
+                                        key: ValueKey(summary.conversationId),
+                                        child: _summaryTile(context, summary),
+                                      );
+                                    }
+                                    final c =
+                                        otherContacts[i - summaries.length];
+                                    return PersonTile(
+                                      key: ValueKey(
+                                          'contact-${c['contact_phone']}'),
+                                      dark: dark,
+                                      name:
+                                          (c['contact_name'] as String?) ?? '',
+                                      phone:
+                                          (c['contact_phone'] as String?) ?? '',
+                                      photoUrl: c['photo_url'] as String?,
+                                      calleeId: c['profile_id'] as String?,
+                                      // Kontak san diskisyon: aksyon an anba
+                                      // non an, pa nimewo a.
+                                      subtitle: t('sendMessageAction'),
+                                      isAdmin: c['is_admin'] == true,
+                                    );
+                                  },
+                                ),
+                              );
+                            },
                           );
                         },
-                      );
-                    },
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -1349,65 +1343,89 @@ class _ArchivedPageState extends State<_ArchivedPage> {
               ),
               const SizedBox(height: 10),
               Expanded(
-                child: StreamBuilder<List<ConversationSummary>>(
-                  stream: _summariesStream,
-                  builder: (context, snapshot) {
-                    if (!snapshot.hasData) return const SizedBox.shrink();
-                    final archived = (snapshot.data ?? const [])
-                        .where((s) => s.archived && !s.deleted)
-                        .toList();
-                    if (archived.isEmpty) {
-                      return Center(
-                        child: Text(
-                          t('emptyTitle'),
-                          style: TextStyle(fontSize: 15, color: fg),
-                        ),
-                      );
-                    }
-                    return ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 24),
-                      itemCount: archived.length,
-                      itemBuilder: (context, index) {
-                        final summary = archived[index];
-                        return PersonTile(
-                          key: ValueKey(summary.conversationId),
-                          dark: dark,
-                          name: summary.otherName,
-                          phone: summary.otherPhone,
-                          photoUrl: summary.otherPhotoUrl,
-                          calleeId: summary.otherId,
-                          subtitle: chatPreview(summary),
-                          subtitleDeleted:
-                              summary.lastMessage?.deletedForEveryone ?? false,
-                          subtitleMasked: summary.lastMessage != null &&
-                              ChatService.instance.summariesPreviewMasked,
-                          trailingTime: summary.lastMessage == null
-                              ? null
-                              : formatChatTime(summary.lastMessage!.createdAt),
-                          badgeCount: summary.unreadCount,
-                          pinned: summary.pinned,
-                          isAdmin: summary.otherIsAdmin,
-                          onTileTap: () => safePush(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => ChatPage(
-                                dark: dark,
-                                otherId: summary.otherId,
-                                name: summary.otherName,
-                                phone: summary.otherPhone,
-                                photoUrl: summary.otherPhotoUrl,
-                              ),
+                child: ValueListenableBuilder<Set<String>>(
+                  valueListenable: VaultService.instance.hiddenIds,
+                  builder: (context, hidden, _) =>
+                      ValueListenableBuilder<Set<String>>(
+                    valueListenable: VaultService.instance.hiddenOtherIds,
+                    builder: (context, hiddenOthers, _) =>
+                        StreamBuilder<List<ConversationSummary>>(
+                      stream: _summariesStream,
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData) {
+                          return const SizedBox.shrink();
+                        }
+                        // #5: chat kache a pa parèt nan Archivées
+                        // non plis (kof la sèlman).
+                        final archived = (snapshot.data ?? const [])
+                            .where(
+                              (s) =>
+                                  s.archived &&
+                                  !s.deleted &&
+                                  !Vag3Logic.isHidden(
+                                    conversationId: s.conversationId,
+                                    otherId: s.otherId,
+                                    hiddenIds: hidden,
+                                    hiddenOtherIds: hiddenOthers,
+                                  ),
+                            )
+                            .toList();
+                        if (archived.isEmpty) {
+                          return Center(
+                            child: Text(
+                              t('emptyTitle'),
+                              style: TextStyle(fontSize: 15, color: fg),
                             ),
-                          ),
-                          onTileLongPress: () => showDiscussionOptions(
-                            context,
-                            dark: dark,
-                            summary: summary,
-                          ),
+                          );
+                        }
+                        return ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 24),
+                          itemCount: archived.length,
+                          itemBuilder: (context, index) {
+                            final summary = archived[index];
+                            return PersonTile(
+                              key: ValueKey(summary.conversationId),
+                              dark: dark,
+                              name: summary.otherName,
+                              phone: summary.otherPhone,
+                              photoUrl: summary.otherPhotoUrl,
+                              calleeId: summary.otherId,
+                              subtitle: chatPreview(summary),
+                              subtitleDeleted:
+                                  summary.lastMessage?.deletedForEveryone ??
+                                      false,
+                              subtitleMasked: summary.lastMessage != null &&
+                                  ChatService.instance.summariesPreviewMasked,
+                              trailingTime: summary.lastMessage == null
+                                  ? null
+                                  : formatChatTime(
+                                      summary.lastMessage!.createdAt),
+                              badgeCount: summary.unreadCount,
+                              pinned: summary.pinned,
+                              isAdmin: summary.otherIsAdmin,
+                              onTileTap: () => safePush(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => ChatPage(
+                                    dark: dark,
+                                    otherId: summary.otherId,
+                                    name: summary.otherName,
+                                    phone: summary.otherPhone,
+                                    photoUrl: summary.otherPhotoUrl,
+                                  ),
+                                ),
+                              ),
+                              onTileLongPress: () => showDiscussionOptions(
+                                context,
+                                dark: dark,
+                                summary: summary,
+                              ),
+                            );
+                          },
                         );
                       },
-                    );
-                  },
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1570,8 +1588,22 @@ void showDiscussionOptions(
                               onTap: () async {
                                 if (!safePop(dialogContext)) return;
                                 try {
-                                  await VaultService.instance
-                                      .hide(summary.conversationId);
+                                  await VaultService.instance.hide(
+                                    summary.conversationId,
+                                    otherId: summary.otherId,
+                                  );
+                                  // #5: hide san PIN = kreye PIN
+                                  // kof la otomatikman touswit apre,
+                                  // sinon chat la kache san kadna.
+                                  if (context.mounted &&
+                                      !await VaultPin.isSet()) {
+                                    if (context.mounted) {
+                                      await showVaultCreatePinDialog(
+                                        context,
+                                        dark: dark,
+                                      );
+                                    }
+                                  }
                                 } catch (_) {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(

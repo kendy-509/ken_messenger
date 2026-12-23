@@ -15,6 +15,11 @@ import 'r2_media_service.dart';
 const String safeCheckinKind = 'safe_checkin';
 const String safeAlertKind = 'safe_alert';
 
+/// #16: eta pèmisyon pozisyon an, klè anvan trajè a kòmanse.
+/// UI a montre mesaj ki koresponn lan (refize / GPS fèmen),
+/// san crash, epi moun lan ka kòmanse san pozisyon si l vle.
+enum SafeLocationStatus { ok, gpsOff, denied, deniedForever, unavailable }
+
 class SafeCheckin {
   const SafeCheckin({
     required this.id,
@@ -77,6 +82,35 @@ class Vag3Logic {
         if (c.lastLat != null) 'lat': c.lastLat,
         if (c.lastLng != null) 'lng': c.lastLng,
       });
+
+  /// Map eta GPS + pèmisyon an sou yon sèl rezilta testab.
+  static SafeLocationStatus locationStatus({
+    required bool serviceEnabled,
+    required LocationPermission permission,
+  }) {
+    if (!serviceEnabled) return SafeLocationStatus.gpsOff;
+    return switch (permission) {
+      LocationPermission.always ||
+      LocationPermission.whileInUse =>
+        SafeLocationStatus.ok,
+      LocationPermission.deniedForever => SafeLocationStatus.deniedForever,
+      LocationPermission.unableToDetermine => SafeLocationStatus.unavailable,
+      LocationPermission.denied => SafeLocationStatus.denied,
+    };
+  }
+
+  /// #5: èske diskisyon/moun sa a kache nan kof la?
+  static bool isHidden({
+    String? conversationId,
+    String? otherId,
+    required Set<String> hiddenIds,
+    required Set<String> hiddenOtherIds,
+  }) =>
+      (conversationId != null && hiddenIds.contains(conversationId)) ||
+      (otherId != null &&
+          otherId.isNotEmpty &&
+          hiddenOtherIds.contains(otherId));
+
   static Map<String, dynamic>? decodeSafeBody(String body) {
     try {
       final v = jsonDecode(body);
@@ -91,7 +125,14 @@ class SafeCheckinService {
   SafeCheckinService._();
   static final SafeCheckinService instance = SafeCheckinService._();
   SupabaseClient get _client => Supabase.instance.client;
-  String? get myId => _client.auth.currentUser?.id;
+  String? get myId {
+    try {
+      return _client.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
   StreamSubscription<Position>? _gpsSub;
   String? _gpsCheckinId;
   DateTime _lastGpsSent = DateTime.fromMillisecondsSinceEpoch(0);
@@ -109,10 +150,58 @@ class SafeCheckinService {
             .toList());
   }
 
+  /// Verifye GPS + pèmisyon SAN mande yo (pou eksplikasyon an
+  /// anvan demann sistèm lan). Pa janm voye erè.
+  Future<SafeLocationStatus> checkLocation() async {
+    try {
+      final serviceOn = await Geolocator.isLocationServiceEnabled();
+      final permission = await Geolocator.checkPermission();
+      return Vag3Logic.locationStatus(
+        serviceEnabled: serviceOn,
+        permission: permission,
+      );
+    } catch (_) {
+      return SafeLocationStatus.unavailable;
+    }
+  }
+
+  /// Mande pèmisyon pozisyon an klèman (demann sistèm Android la).
+  /// Refize / GPS fèmen = rezilta klè, san crash.
+  Future<SafeLocationStatus> requestLocation() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        return SafeLocationStatus.gpsOff;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      return Vag3Logic.locationStatus(
+        serviceEnabled: true,
+        permission: permission,
+      );
+    } catch (_) {
+      return SafeLocationStatus.unavailable;
+    }
+  }
+
+  Future<void> openLocationSettings() async {
+    try {
+      await Geolocator.openLocationSettings();
+    } catch (_) {}
+  }
+
+  Future<void> openAppSettings() async {
+    try {
+      await Geolocator.openAppSettings();
+    } catch (_) {}
+  }
+
   Future<SafeCheckin> start({
     required String conversationId,
     required String label,
     required DateTime deadlineAt,
+    bool shareLocation = true,
   }) async {
     final uid = myId;
     if (uid == null) throw StateError('not_signed_in');
@@ -138,7 +227,9 @@ class SafeCheckinService {
       'kind': safeCheckinKind,
       'body': Vag3Logic.encodeSafeBody(checkin),
     });
-    unawaited(_startGps(checkin));
+    // shareLocation=false: moun lan chwazi kòmanse san pozisyon
+    // apre mesaj refi/GPS la — pa mande pèmisyon an ankò.
+    if (shareLocation) unawaited(_startGps(checkin));
     return checkin;
   }
 
@@ -211,19 +302,35 @@ class VaultService {
   SupabaseClient get _client => Supabase.instance.client;
   final ValueNotifier<Set<String>> hiddenIds =
       ValueNotifier<Set<String>>(<String>{});
+
+  /// Id lòt moun yo nan chat kache yo: Discussions (kontak san
+  /// diskisyon) ak Rechercher filtre sou li, sinon moun kache a
+  /// reparèt kòm kontak epi yon peze relouvri chat kache a.
+  final ValueNotifier<Set<String>> hiddenOtherIds =
+      ValueNotifier<Set<String>>(<String>{});
   RealtimeChannel? _channel;
 
   Future<void> load() async {
-    final uid = _client.auth.currentUser?.id;
+    // San crash si Supabase poko inisyalize (tès / demaraj).
+    String? uid;
+    try {
+      uid = _client.auth.currentUser?.id;
+    } catch (_) {
+      return;
+    }
     if (uid == null) return;
     try {
       final rows = await _client
           .from('hidden_conversations')
           .select('conversation_id')
           .eq('user_id', uid);
-      hiddenIds.value = {
+      final ids = {
         for (final r in rows) '${r['conversation_id']}',
       };
+      // Rezoud lòt moun yo anvan pibliye id yo: yon sèl rebuild
+      // wè toude lis yo ajou.
+      hiddenOtherIds.value = await _resolveOtherIds(uid, ids);
+      hiddenIds.value = ids;
     } catch (_) {}
     _channel ??= _client
         .channel('ken-vault-$uid')
@@ -241,25 +348,64 @@ class VaultService {
         .subscribe();
   }
 
-  Future<void> hide(String conversationId) async {
-    final uid = _client.auth.currentUser?.id;
+  /// Lòt patisipan chak diskisyon kache (RLS patisipan sèlman).
+  /// Echèk = ansyen lis la rete, san crash.
+  Future<Set<String>> _resolveOtherIds(String uid, Set<String> ids) async {
+    if (ids.isEmpty) return <String>{};
+    try {
+      final rows = await _client
+          .from('conversations')
+          .select('id, user_low, user_high')
+          .inFilter('id', ids.toList());
+      return {
+        for (final r in rows)
+          if ('${r['user_low']}' == uid)
+            '${r['user_high']}'
+          else
+            '${r['user_low']}',
+      };
+    } catch (_) {
+      return hiddenOtherIds.value;
+    }
+  }
+
+  Future<void> hide(String conversationId, {String? otherId}) async {
+    String? uid;
+    try {
+      uid = _client.auth.currentUser?.id;
+    } catch (_) {
+      return;
+    }
     if (uid == null) return;
     await _client.from('hidden_conversations').upsert({
       'user_id': uid,
       'conversation_id': conversationId,
     });
+    if (otherId != null && otherId.isNotEmpty) {
+      hiddenOtherIds.value = {...hiddenOtherIds.value, otherId};
+    }
     hiddenIds.value = {...hiddenIds.value, conversationId};
+    if (otherId == null) unawaited(load());
   }
 
-  Future<void> unhide(String conversationId) async {
-    final uid = _client.auth.currentUser?.id;
+  Future<void> unhide(String conversationId, {String? otherId}) async {
+    String? uid;
+    try {
+      uid = _client.auth.currentUser?.id;
+    } catch (_) {
+      return;
+    }
     if (uid == null) return;
     await _client
         .from('hidden_conversations')
         .delete()
         .eq('user_id', uid)
         .eq('conversation_id', conversationId);
+    if (otherId != null && otherId.isNotEmpty) {
+      hiddenOtherIds.value = {...hiddenOtherIds.value}..remove(otherId);
+    }
     hiddenIds.value = {...hiddenIds.value}..remove(conversationId);
+    if (otherId == null) unawaited(load());
   }
 }
 

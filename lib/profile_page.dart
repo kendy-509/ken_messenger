@@ -15,6 +15,8 @@ import 'nav.dart';
 import 'qr_profile_page.dart';
 import 'vibe_widgets.dart';
 import 'vag3_widgets.dart';
+import 'vag4_widgets.dart';
+import 'voice_room_page.dart';
 import 'security_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
@@ -262,6 +264,12 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                       _Row(
                         dark: dark,
+                        icon: Icons.headset_mic_rounded,
+                        label: 'Salon vocal',
+                        onTap: () => _push(context, VoiceRoomsPage()),
+                      ),
+                      _Row(
+                        dark: dark,
                         icon: Icons.lock_rounded,
                         label: t('vaultTitle'),
                         onTap: () => _push(context, VaultPage(dark: dark)),
@@ -328,6 +336,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         trailing: dark ? t('dark') : t('light'),
                         onTap: () => _push(context, ThemePage(dark: dark)),
                       ),
+                      const WeakNetworkSwitchTile(),
                       _Row(
                         dark: dark,
                         icon: Icons.info_outline_rounded,
