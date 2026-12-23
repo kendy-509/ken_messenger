@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'ken_log.dart';
+
 /// Vag 4 — #14 Salon Vwa (LiveKit, odyo sèlman).
 ///
 /// Kreye yon salon (non + 2 a 5 zanmi), antre, mute, soti,
@@ -190,11 +192,20 @@ class VoiceRoomService {
         'Choisissez entre 2 et 5 amis pour le salon.',
       );
     }
-    final roomRows = await _client
-        .from('voice_rooms')
-        .insert({'name': clean, 'created_by': uid})
-        .select()
-        .timeout(const Duration(seconds: 15));
+    final List<dynamic> roomRows;
+    try {
+      roomRows = await _client
+          .from('voice_rooms')
+          .insert({'name': clean, 'created_by': uid})
+          .select()
+          .timeout(const Duration(seconds: 15));
+    } on PostgrestException catch (e) {
+      logError('voice-room-create', e);
+      throw VoiceRoomException(
+        'Création du salon impossible (${e.code ?? 'serveur'}). '
+        'Vérifiez la connexion puis réessayez.',
+      );
+    }
     if (roomRows.isEmpty) {
       throw const VoiceRoomException('Création du salon refusée.');
     }
@@ -208,17 +219,36 @@ class VoiceRoomService {
         for (final id in friends)
           {'room_id': room.id, 'user_id': id, 'role': 'member'},
       ]).timeout(const Duration(seconds: 15));
-    } catch (_) {
+    } on PostgrestException catch (e) {
+      logError('voice-room-create-members', e);
       try {
         await _client.from('voice_rooms').delete().eq('id', room.id);
       } catch (_) {}
-      rethrow;
+      throw VoiceRoomException(
+        'Création du salon impossible (${e.code ?? 'serveur'}). '
+        'Vérifiez la connexion puis réessayez.',
+      );
+    } catch (e) {
+      logError('voice-room-create-members', e);
+      try {
+        await _client.from('voice_rooms').delete().eq('id', room.id);
+      } catch (_) {}
+      throw const VoiceRoomException(
+        'Création du salon impossible. Vérifiez la connexion puis réessayez.',
+      );
     }
-    final summaries = await myRooms();
-    return summaries.firstWhere(
-      (s) => s.room.id == room.id,
-      orElse: () => VoiceRoomSummary(room: room, members: const []),
-    );
+    // Salon an deja kreye: yon echèk re-lekti pa dwe rapòte
+    // kreyasyon an kòm echwe (retry ta kreye doublon).
+    try {
+      final summaries = await myRooms();
+      return summaries.firstWhere(
+        (s) => s.room.id == room.id,
+        orElse: () => VoiceRoomSummary(room: room, members: const []),
+      );
+    } catch (e) {
+      logError('voice-room-create-reread', e);
+      return VoiceRoomSummary(room: room, members: const []);
+    }
   }
 
   /// Salon aktif kote mwen manm, ak manm yo + pwofil yo.

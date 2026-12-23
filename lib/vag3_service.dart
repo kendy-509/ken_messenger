@@ -323,7 +323,8 @@ class VaultService {
       final rows = await _client
           .from('hidden_conversations')
           .select('conversation_id')
-          .eq('user_id', uid);
+          .eq('user_id', uid)
+          .timeout(const Duration(seconds: 6));
       final ids = {
         for (final r in rows) '${r['conversation_id']}',
       };
@@ -356,7 +357,8 @@ class VaultService {
       final rows = await _client
           .from('conversations')
           .select('id, user_low, user_high')
-          .inFilter('id', ids.toList());
+          .inFilter('id', ids.toList())
+          .timeout(const Duration(seconds: 6));
       return {
         for (final r in rows)
           if ('${r['user_low']}' == uid)

@@ -1033,6 +1033,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final p = _Palette(widget.dark);
     safeShowModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -1049,6 +1050,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+              ),
+              child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1142,6 +1148,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ],
             ),
           ),
+        ),
+      ),
         ),
       ),
     );
@@ -1420,6 +1428,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     safeShowModalBottomSheet<void>(
       context: context,
       guardKey: 'chat-settings',
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -1436,6 +1445,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
+              ),
+              child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1538,7 +1552,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           .fetchDurationSec(convId);
                       if (!mounted) return;
                       final choice = await showEphemeralSheet(context,
-                          conversationId: convId, currentDurationSec: current);
+                              conversationId: convId,
+                              currentDurationSec: current);
                       if (choice != null) {
                         try {
                           await EphemeralService.instance
@@ -1558,7 +1573,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     onTap: () {
                       if (!safePop(sheetContext)) return;
                       showContactSoundSheet(context,
-                          contactId: widget.otherId, contactName: widget.name);
+                              contactId: widget.otherId,
+                              contactName: widget.name);
                     },
                   ),
                 if (_conversationId != null)
@@ -1575,6 +1591,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ],
             ),
           ),
+        ),
+      ),
         ),
       ),
     );
@@ -2393,6 +2411,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 children: [
                   if (_searching) _searchBar(t, p),
                   _protectedBanner(t, p),
+                  if (!widget.support && convId != null)
+                    StreamBuilder<ConversationStreak?>(
+                      stream: _streakFor(convId),
+                      builder: (context, snap) {
+                        final count = snap.data?.displayCount ?? 0;
+                        if (!StreakLogic.badgeVisible(count, inHeader: true)) {
+                          return const SizedBox.shrink();
+                        }
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                            child: StreakBadge(
+                              count: count,
+                              onTap: _openSouvenir,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   if (widget.support) _supportWelcomeBanner(t, p),
                   if (!widget.support && convId != null)
                     _gameInviteBanner(convId, t, p),
@@ -2850,22 +2888,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
-                      if (!widget.support && _conversationId != null)
-                        StreamBuilder<ConversationStreak?>(
-                          stream: _streakFor(_conversationId!),
-                          builder: (context, snap) {
-                            final count = snap.data?.displayCount ?? 0;
-                            if (!StreakLogic.badgeVisible(count,
-                                inHeader: true)) {
-                              return const SizedBox.shrink();
-                            }
-                            return Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: StreakBadge(
-                                  count: count, onTap: _openSouvenir),
-                            );
-                          },
-                        ),
                     ],
                   ),
                   StreamBuilder<({bool typing, bool recording})>(
@@ -4330,13 +4352,17 @@ class _SheetOption extends StatelessWidget {
                 child: Icon(icon, size: 21, color: color),
               ),
               const SizedBox(width: 14),
-              Text(
+              Expanded(
+                child: Text(
                 title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
                   color: p.fg,
                 ),
+              ),
               ),
             ],
           ),
@@ -4443,9 +4469,7 @@ class _ComposerBarState extends State<_ComposerBar> {
       if (mounted) {
         setState(() => _recording = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content:
-                  Text(AppSettings.instance.t('error'))),
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
         );
       }
     } finally {

@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'cached_image.dart';
+import 'auth_service.dart';
 import 'chat_service.dart';
 import 'voice_room_service.dart';
 
@@ -282,6 +283,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
   List<ConversationSummary> _contacts = const [];
   bool _loading = true;
   bool _creating = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -296,26 +298,63 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
   }
 
   Future<void> _loadContacts() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    final myId = VoiceRoomService.instance.myId;
+    final byId = <String, ConversationSummary>{};
+    Object? firstError;
+    // Sous 1: diskisyon yo. Sous 2: kontak anrejistre yo (zanmi
+    // san diskisyon dwe parèt tou). Yon sous ki echwe pa efase
+    // lòt la; erè a parèt klè sèlman si toude vid.
     try {
       final summaries = await ChatService.instance
           .summariesStream()
           .first
           .timeout(const Duration(seconds: 15));
-      final seen = <String>{};
-      final contacts = <ConversationSummary>[];
       for (final s in summaries) {
-        if (s.otherId.isEmpty || !seen.add(s.otherId)) continue;
-        contacts.add(s);
+        if (s.otherId.isEmpty || s.otherId == myId || s.deleted) continue;
+        byId[s.otherId] = s;
       }
-      if (!mounted) return;
-      setState(() {
-        _contacts = contacts;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+    } catch (e) {
+      firstError = e;
     }
+    try {
+      final rows = await AuthService.instance
+          .contactsStream()
+          .first
+          .timeout(const Duration(seconds: 15));
+      for (final c in rows) {
+        final id = '${c['profile_id'] ?? ''}';
+        if (id.isEmpty || id == myId || byId.containsKey(id)) continue;
+        byId[id] = ConversationSummary(
+          conversationId: '',
+          otherId: id,
+          otherName: '${c['contact_name'] ?? ''}',
+          otherPhone: '${c['contact_phone'] ?? ''}',
+          otherPhotoUrl: c['photo_url']?.toString(),
+          lastMessage: null,
+          unreadCount: 0,
+          lastMessageAt: DateTime.fromMillisecondsSinceEpoch(0),
+        );
+      }
+    } catch (e) {
+      firstError ??= e;
+    }
+    if (!mounted) return;
+    final contacts = byId.values.toList()
+      ..sort((a, b) => (a.otherName.isNotEmpty ? a.otherName : a.otherPhone)
+          .toLowerCase()
+          .compareTo((b.otherName.isNotEmpty ? b.otherName : b.otherPhone)
+              .toLowerCase()));
+    setState(() {
+      _contacts = contacts;
+      _loading = false;
+      _loadError = contacts.isEmpty && firstError != null
+          ? 'Impossible de charger vos amis. Vérifiez la connexion.'
+          : null;
+    });
   }
 
   bool get _canCreate =>
@@ -379,8 +418,12 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                'Choisissez 2 à 5 amis (${_selected.length} choisi'
-                '${_selected.length > 1 ? 's' : ''})',
+                _contacts.length < 2 && !_loading
+                    ? 'Il faut au moins 2 amis pour créer un salon '
+                        '(${_contacts.length} disponible'
+                        '${_contacts.length > 1 ? 's' : ''}).'
+                    : 'Choisissez 2 à 5 amis (${_selected.length} choisi'
+                        '${_selected.length > 1 ? 's' : ''})',
                 style: const TextStyle(color: Colors.white70),
               ),
             ),
@@ -391,15 +434,28 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
                     child: CircularProgressIndicator(color: _accent),
                   )
                 : _contacts.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Padding(
-                          padding: EdgeInsets.all(32),
-                          child: Text(
-                            'Aucun contact pour le moment.\n'
-                            'Discutez d\'abord avec vos amis, puis '
-                            'créez le salon.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.white70),
+                          padding: const EdgeInsets.all(32),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _loadError ??
+                                    'Aucun ami disponible pour le moment.\n'
+                                        'Ajoutez au moins 2 contacts, puis '
+                                        'créez le salon.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                              if (_loadError != null) ...[
+                                const SizedBox(height: 16),
+                                OutlinedButton(
+                                  onPressed: _loadContacts,
+                                  child: const Text('Réessayer'),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       )
@@ -432,11 +488,20 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
                               c.otherPhone,
                               style: const TextStyle(color: Colors.white54),
                             ),
-                            trailing: Icon(
-                              chosen
-                                  ? Icons.check_circle_rounded
-                                  : Icons.circle_outlined,
-                              color: chosen ? _accent : Colors.white38,
+                            trailing: Checkbox(
+                              value: chosen,
+                              activeColor: _accent,
+                              checkColor: Colors.white,
+                              side: const BorderSide(color: Colors.white54),
+                              onChanged: full
+                                  ? null
+                                  : (_) => setState(() {
+                                        if (chosen) {
+                                          _selected.remove(c.otherId);
+                                        } else {
+                                          _selected.add(c.otherId);
+                                        }
+                                      }),
                             ),
                             onTap: full
                                 ? null
@@ -549,7 +614,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
       builder: (ctx) => AlertDialog(
         backgroundColor: _card,
         title: const Text(
-          'Fermer le salon ?',
+          'Terminer le salon ?',
           style: TextStyle(color: Colors.white),
         ),
         content: const Text(
@@ -564,7 +629,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text(
-              'Fermer',
+              'Terminer',
               style: TextStyle(color: _danger),
             ),
           ),
@@ -594,7 +659,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
         actions: [
           if (_isHost)
             IconButton(
-              tooltip: 'Fermer le salon',
+              tooltip: 'Terminer le salon',
               onPressed: _endRoom,
               icon: const Icon(Icons.close_rounded),
             ),
@@ -724,9 +789,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   )
                                 : const Icon(Icons.mic_rounded),
                             label: Text(
-                              connecting
-                                  ? 'Connexion…'
-                                  : 'Entrer dans le salon',
+                              connecting ? 'Connexion…' : 'Rejoindre',
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,

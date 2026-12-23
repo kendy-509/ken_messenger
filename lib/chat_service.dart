@@ -1161,10 +1161,12 @@ class ChatService {
     await _ensurePersistedLoaded(uid);
     // Avatar lis la an background: premye afichaj la enstantane
     // depi kach disk la (sèlman sa ki poko telechaje yo ale sou rezo).
-    for (final summary
-        in (_cachedSummaries ?? const <ConversationSummary>[]).take(60)) {
-      CachedImageCache.warm(summary.otherPhotoUrl);
-    }
+    await Future.wait([
+      for (final summary
+          in (_cachedSummaries ?? const <ConversationSummary>[]).take(60))
+        if (summary.otherPhotoUrl != null && summary.otherPhotoUrl!.isNotEmpty)
+          CachedImageCache.cachedFile(summary.otherPhotoUrl!),
+    ]);
   }
 
   /// Dekoneksyon: mesaj yo efase nèt (memwa + fichye telefòn lan),
@@ -2002,7 +2004,7 @@ class ChatService {
         // mesaj pa diskisyon (pa gen bug limit 400 la ankò).
         try {
           final rows = await _client.rpc('ken_summaries',
-              params: {'p_kind': kind}).timeout(const Duration(seconds: 15));
+              params: {'p_kind': kind}).timeout(const Duration(seconds: 8));
           if (closed) return;
           final list = (rows as List)
               .map((e) => Map<String, dynamic>.from(e as Map))
@@ -2016,8 +2018,11 @@ class ChatService {
           if (isDirect) _summariesSynced = true;
           emit(summaries, force: firstSync);
           return;
-        } catch (_) {
-          // RPC a poko la (SQL poko kouri): ansyen chemen an anba a.
+        } catch (e) {
+          // Offline/rezo fèb: kach la rete afiche, pa lanse 4 lòt
+          // requête ki pral timeout youn apre lòt (lentè 30-45s).
+          // Fallback la se sèlman si RPC a pa egziste sou sèvè a.
+          if (isNetworkError(e)) rethrow;
         }
         final initial = await Future.wait<List<dynamic>>([
           _client

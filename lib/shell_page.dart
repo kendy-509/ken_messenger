@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'admin_page.dart';
 import 'app_background.dart';
@@ -686,7 +687,7 @@ class _HomeTabState extends State<_HomeTab> {
       children: [
         Container(
           width: 4,
-          height: 18,
+          height: 15,
           decoration: BoxDecoration(
             gradient: const LinearGradient(
               begin: Alignment.topCenter,
@@ -700,11 +701,11 @@ class _HomeTabState extends State<_HomeTab> {
         Text(
           text,
           style: TextStyle(
-            fontSize: 17.5,
+            fontSize: 14.5,
             height: 1.1,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
             color: fg,
-            letterSpacing: 0.6,
+            letterSpacing: 0.2,
           ),
         ),
       ],
@@ -875,7 +876,9 @@ class _HomeTabState extends State<_HomeTab> {
     final fg = dark ? Colors.white : const Color(0xFF111114);
     // Background Akèy la, epi kontak sove yo parèt la menm:
     // Akèy la se lis kontak/diskisyon an.
-    return Stack(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: Stack(
       fit: StackFit.expand,
       children: [
         AppBackground(
@@ -895,8 +898,10 @@ class _HomeTabState extends State<_HomeTab> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'Ken Messenger',
+                        child: RichText(
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          text: TextSpan(
                         style: TextStyle(
                           fontSize: 25,
                           height: 1.05,
@@ -904,6 +909,14 @@ class _HomeTabState extends State<_HomeTab> {
                           color: fg,
                           letterSpacing: -0.5,
                         ),
+                            children: const [
+                              TextSpan(text: 'Ken '),
+                              TextSpan(
+                                text: 'Messenger',
+                                style: TextStyle(color: Color(0xFF2563EB)),
+                              ),
+                            ],
+                          ),
                       ),
                     ),
                     _searchButton(context, dark, t),
@@ -914,7 +927,7 @@ class _HomeTabState extends State<_HomeTab> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 2),
+                  const SizedBox(height: 12),
                 _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
                 const SizedBox(height: 2),
                 StatusRow(dark: dark),
@@ -939,7 +952,8 @@ class _HomeTabState extends State<_HomeTab> {
                           alignment: Alignment.topCenter,
                           child: hasBanner
                               ? Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                   children: [
                                     AnnouncementBanner(dark: dark),
                                     const SizedBox(height: 6),
@@ -999,8 +1013,10 @@ class _HomeTabState extends State<_HomeTab> {
                               final otherContacts = contacts
                                   .where(
                                     (c) =>
-                                        !inChatIds.contains(c['profile_id']) &&
-                                        !hiddenOthers.contains(c['profile_id']),
+                                          !inChatIds
+                                              .contains(c['profile_id']) &&
+                                          !hiddenOthers
+                                              .contains(c['profile_id']),
                                   )
                                   .toList();
                               if (!summarySnap.hasData) {
@@ -1054,10 +1070,11 @@ class _HomeTabState extends State<_HomeTab> {
                                       key: ValueKey(
                                           'contact-${c['contact_phone']}'),
                                       dark: dark,
-                                      name:
-                                          (c['contact_name'] as String?) ?? '',
+                                        name: (c['contact_name'] as String?) ??
+                                            '',
                                       phone:
-                                          (c['contact_phone'] as String?) ?? '',
+                                            (c['contact_phone'] as String?) ??
+                                                '',
                                       photoUrl: c['photo_url'] as String?,
                                       calleeId: c['profile_id'] as String?,
                                       // Kontak san diskisyon: aksyon an anba
@@ -1080,6 +1097,7 @@ class _HomeTabState extends State<_HomeTab> {
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -1255,7 +1273,7 @@ class _ArchivedTile extends StatelessWidget {
               child: Text(
                 t('archived'),
                 style: TextStyle(
-                  fontSize: 17.5,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w800,
                   color: fg,
                 ),

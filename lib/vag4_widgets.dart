@@ -483,12 +483,21 @@ class _WeakNetworkSwitchTileState extends State<WeakNetworkSwitchTile> {
     return ValueListenableBuilder<bool>(
       valueListenable: WeakNetworkService.instance.enabled,
       builder: (context, enabled, _) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final fg = dark ? Colors.white : const Color(0xFF111114);
         return SwitchListTile(
-          secondary: const Icon(Icons.signal_cellular_alt_rounded),
-          title: const Text('Réseau faible'),
-          subtitle: const Text(
+          secondary: Icon(Icons.signal_cellular_alt_rounded, color: fg),
+          title: Text(
+            'Réseau faible',
+            style: TextStyle(color: fg, fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(
             'Priorité au texte et aux vocaux. Les vidéos '
             's\'affichent en aperçu, à charger manuellement.',
+            style: TextStyle(
+              color: dark ? Colors.white : const Color(0xFF2B2B30),
+              fontWeight: FontWeight.w600,
+            ),
           ),
           value: enabled,
           activeThumbColor: _accent,

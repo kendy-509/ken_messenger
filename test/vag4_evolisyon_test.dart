@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ken_messenger/vag4_service.dart';
+import 'package:ken_messenger/cached_image.dart';
 import 'package:ken_messenger/voice_room_service.dart';
 
 void main() {
@@ -60,6 +61,49 @@ void main() {
       expect(VoiceRoomLogic.validFriendCount(2), isTrue);
       expect(VoiceRoomLogic.validFriendCount(5), isTrue);
       expect(VoiceRoomLogic.validFriendCount(6), isFalse);
+    });
+  });
+
+  group('Vag4 final +14', () {
+    test('document san 10 Mo nan etikèt, limit rete nan kòd', () {
+      final settings = File('lib/app_settings.dart').readAsStringSync();
+      final service = File('lib/chat_service.dart').readAsStringSync();
+      expect(settings, contains("'sendDocument': 'Envoyer un document'"));
+      expect(settings, isNot(contains('Envoyer un document (10 Mo')));
+      expect(service, contains('maxDocumentBytes = 10 * 1024 * 1024'));
+    });
+    test('menu chat + trajet scroll, streak anba banyè', () {
+      final chat = File('lib/chat_page.dart').readAsStringSync();
+      final vag3 = File('lib/vag3_widgets.dart').readAsStringSync();
+      expect(chat, contains("guardKey: 'chat-settings'"));
+      expect(chat, contains('isScrollControlled: true'));
+      expect(chat, contains('SingleChildScrollView'));
+      expect(vag3, contains('SingleChildScrollView'));
+      expect(chat.indexOf('_protectedBanner(t, p)'),
+          lessThan(chat.indexOf('StreakBadge(')));
+    });
+    test('offline: RPC rezo pa lanse fallback, kach rete', () {
+      final service = File('lib/chat_service.dart').readAsStringSync();
+      expect(service, contains('if (isNetworkError(e)) rethrow;'));
+      expect(service, contains('CachedImageCache.cachedFile'));
+    });
+    test('imaj kach disk parèt san rezo', () async {
+      final dir = await Directory.systemTemp.createTemp('ken-cache-test');
+      addTearDown(() async {
+        CachedImageCache.resetForTest();
+        CachedImageCache.overrideDirectory = null;
+        await dir.delete(recursive: true);
+      });
+      CachedImageCache.resetForTest();
+      CachedImageCache.overrideDirectory = dir;
+      const url = 'r2://avatar/u1/photo.jpg?v=2';
+      final cacheDir = Directory('${dir.path}/ken_image_cache');
+      await cacheDir.create(recursive: true);
+      final stable =
+          File('${cacheDir.path}/${CachedImageCache.stableFileNameFor(url)}');
+      await stable.writeAsBytes([1, 2, 3]);
+      expect(await CachedImageCache.cachedFile(url), isNotNull);
+      expect(CachedImageCache.knownFile(url)?.path, stable.path);
     });
   });
 }

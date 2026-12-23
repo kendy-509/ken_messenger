@@ -17,7 +17,7 @@ import 'ken_log.dart';
 ///
 /// [kCurrentBuild] dwe toujou menm ak nimewo apre + nan
 /// pubspec.yaml la (1.0.5+6 -> 6).
-const int kCurrentBuild = 13;
+const int kCurrentBuild = 14;
 const String kCurrentVersion = '1.0.10';
 
 /// Lyen mise à jour valab: http/https ak yon host reyèl sèlman.
@@ -191,8 +191,7 @@ class UpdateService {
   /// Telechajman natif foreground service la (background vre,
   /// notifikasyon pwogrè); si kanal la pa la (tès/desktop),
   /// tonbe sou telechajman Dart la.
-  Stream<UpdateDownloadEvent> _downloadNativeOrDart(
-      UpdateInfo info) async* {
+  Stream<UpdateDownloadEvent> _downloadNativeOrDart(UpdateInfo info) async* {
     try {
       final support = await getApplicationSupportDirectory();
       final dir = Directory('${support.path}/updates');
@@ -351,8 +350,7 @@ class UpdateService {
   /// pou enstalasyon an pati pou kont li, san bouk paramèt.
   Future<bool> canInstall() async {
     try {
-      return await _installChannel.invokeMethod<bool>('canInstall') ??
-          false;
+      return await _installChannel.invokeMethod<bool>('canInstall') ?? false;
     } catch (e) {
       logError('updateCanInstall', e);
       return false;

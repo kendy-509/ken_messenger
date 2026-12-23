@@ -228,6 +228,11 @@ Future<bool?> showSafeCheckinSheet(
                 color: dark ? const Color(0xFF17171B) : Colors.white,
                 borderRadius: BorderRadius.circular(26),
               ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.82,
+                ),
+                child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,7 +307,9 @@ Future<bool?> showSafeCheckinSheet(
                   TextField(
                     controller: customCtrl,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly
+                        ],
                     style: TextStyle(
                       color: fg,
                       fontWeight: FontWeight.w700,
@@ -349,6 +356,8 @@ Future<bool?> showSafeCheckinSheet(
                   ),
                 ],
               ),
+            ),
+          ),
             ),
           ),
         );
@@ -402,17 +411,23 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
             color: dark ? const Color(0xFF14532D) : const Color(0xFFDCFCE7),
             borderRadius: BorderRadius.circular(18),
           ),
-          child: Row(children: [
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
             Icon(
               Icons.shield_rounded,
               color: dark ? const Color(0xFF86EFAC) : const Color(0xFF15803D),
               size: 22,
             ),
-            const SizedBox(width: 10),
-            Expanded(
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260),
               child: Text(
                 '${_t('safeInProgress')} · ${_fmtLeft(c.remaining())}'
                 '${c.label.isEmpty ? '' : ' · ${c.label}'}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w800,
@@ -439,7 +454,8 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
                 child: Text(_t('safeArrived')),
               ),
             ],
-          ]),
+            ],
+          ),
         );
       },
     );
@@ -495,6 +511,8 @@ class SafeMessageCard extends StatelessWidget {
             Flexible(
               child: Text(
                 isAlert ? _t('safeAlertTitle') : _t('safeInProgress'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontWeight: FontWeight.w800,
                   color: fg,
@@ -520,6 +538,8 @@ class SafeMessageCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w700,
