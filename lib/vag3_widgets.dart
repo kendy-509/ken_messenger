@@ -13,6 +13,7 @@ import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_settings.dart';
+import 'biometric_service.dart';
 import 'chat_page.dart';
 import 'chat_service.dart';
 import 'nav.dart';
@@ -586,8 +587,9 @@ class SafeMessageCard extends StatelessWidget {
 // ---------- #5 Kof Chat Sekre ----------
 
 /// PIN kof la: hash sha256+salt nan dosye prive app la sèlman.
-/// Pa janm an klè, pa sou sèvè. (Pa gen biyometrik pou kounya:
-/// limit onèt, okenn nouvo pake lou.)
+/// Pa janm an klè, pa sou sèvè. Pwen 3: biyometrik la (toggle
+/// OFF pa defò, biometric_service.dart) debloke kòf la tou,
+/// PIN lan rete fallback la tout tan.
 class VaultPin {
   static Future<File> _file() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -825,6 +827,13 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
   final _pinCtrl = TextEditingController();
   String? _error;
 
+  // Pwen 3: biyometrik kòf la (OFF pa defò, PIN fallback toujou).
+  bool _biometricEnabled = false;
+  BiometricAvailability _biometricAvailability =
+      BiometricAvailability.unavailable;
+  bool _biometricBusy = false;
+  bool _biometricAutoTried = false;
+
   @override
   void initState() {
     super.initState();
@@ -835,6 +844,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
     });
     unawaited(VaultService.instance.load());
     unawaited(VaultNotifStore.load());
+    unawaited(_loadBiometric());
   }
 
   Future<void> _secure(bool on) async {
@@ -856,6 +866,92 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
     unawaited(_secure(false));
     _pinCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadBiometric() async {
+    final enabled = await VaultBiometricStore.load();
+    final availability = await BiometricService.instance.availability();
+    if (!mounted) return;
+    setState(() {
+      _biometricEnabled = enabled;
+      _biometricAvailability = availability;
+    });
+    // Toggle ON + PIN deja kreye: pwopoze biyometrik la touswit,
+    // PIN lan rete vizib anba a kòm fallback.
+    if (enabled &&
+        availability == BiometricAvailability.available &&
+        !_biometricAutoTried) {
+      _biometricAutoTried = true;
+      final pinSet = await VaultPin.isSet();
+      if (pinSet && mounted && !_unlocked) {
+        await _unlockWithBiometric();
+      }
+    }
+  }
+
+  Future<bool> _authenticateBiometric() async {
+    if (_biometricBusy) return false;
+    setState(() => _biometricBusy = true);
+    try {
+      final result = await BiometricService.instance.authenticate(
+        title: _t('vaultBiometricPromptTitle'),
+        subtitle: _t('vaultBiometricPromptSub'),
+        negativeButton: _t('vaultUsePin'),
+      );
+      if (!mounted) return false;
+      if (!result.success && !result.cancelled) {
+        setState(() => _error = _t('vaultBiometricFailed'));
+      }
+      return result.success;
+    } finally {
+      if (mounted) setState(() => _biometricBusy = false);
+    }
+  }
+
+  Future<void> _unlockWithBiometric() async {
+    if (await _authenticateBiometric() && mounted) {
+      setState(() {
+        _unlocked = true;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _toggleBiometric(bool value) async {
+    if (!value) {
+      await VaultBiometricStore.save(false);
+      if (mounted) setState(() => _biometricEnabled = false);
+      return;
+    }
+    final availability = await BiometricService.instance.availability();
+    if (!mounted) return;
+    setState(() => _biometricAvailability = availability);
+    if (availability != BiometricAvailability.available) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _t(
+              availability == BiometricAvailability.noneEnrolled
+                  ? 'vaultBiometricNoneEnrolled'
+                  : 'vaultBiometricUnavailable',
+            ),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    // Aktive sèlman apre yon otantifikasyon ki reyisi: toggle la
+    // pa janm ON san prèv biyometrik la mache sou telefòn sa a.
+    if (await _authenticateBiometric()) {
+      await VaultBiometricStore.save(true);
+      if (mounted) {
+        setState(() {
+          _biometricEnabled = true;
+          _error = null;
+        });
+      }
+    }
   }
 
   Future<void> _submit() async {
@@ -955,6 +1051,32 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
                 child: Text(_t('vaultOpen')),
               ),
             ),
+            if (_biometricEnabled &&
+                _pinSet == true &&
+                _biometricAvailability ==
+                    BiometricAvailability.available) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: OutlinedButton.icon(
+                  onPressed: _biometricBusy ? null : _unlockWithBiometric,
+                  icon: const Icon(Icons.fingerprint_rounded, size: 24),
+                  label: Text(_t('vaultBiometric')),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: fg,
+                    side: BorderSide(color: fg.withValues(alpha: 0.35)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       );
@@ -1004,6 +1126,19 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      tile(
+                        icon: Icons.fingerprint_rounded,
+                        title: _t('vaultBiometric'),
+                        subtitle: _biometricAvailability ==
+                                BiometricAvailability.noneEnrolled
+                            ? _t('vaultBiometricNoneEnrolled')
+                            : _biometricAvailability ==
+                                    BiometricAvailability.available
+                                ? _t('vaultBiometricSub')
+                                : _t('vaultBiometricUnavailable'),
+                        value: _biometricEnabled,
+                        onChanged: (v) => unawaited(_toggleBiometric(v)),
+                      ),
                       tile(
                         icon: Icons.chat_bubble_rounded,
                         title: 'Notifications des messages',

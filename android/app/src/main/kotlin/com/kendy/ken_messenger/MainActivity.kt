@@ -2,6 +2,9 @@ package com.kendy.ken_messenger
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.os.Build
 import android.database.ContentObserver
 import android.os.Handler
@@ -16,8 +19,50 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
+    // Pwen 2: kaptire ekran (API 34+). Callback la estoke kòm Any
+    // pou ansyen API yo pa janm chaje tip API 34 la.
+    private var screenCaptureSink: EventChannel.EventSink? = null
+    private var screenCaptureCallback: Any? = null
+
+    override fun onResume() {
+        super.onResume()
+        registerScreenCaptureCallback()
+    }
+
+    override fun onPause() {
+        unregisterScreenCaptureCallback()
+        super.onPause()
+    }
+
+    private fun registerScreenCaptureCallback() {
+        if (Build.VERSION.SDK_INT < 34 || screenCaptureCallback != null) return
+        try {
+            val callback = android.app.Activity.ScreenCaptureCallback {
+                screenCaptureSink?.success(null)
+            }
+            registerScreenCaptureCallback(mainExecutor, callback)
+            screenCaptureCallback = callback
+        } catch (e: Exception) {
+            // OEM/pèmisyon: deteksyon an rete an silans, app la mache.
+            screenCaptureCallback = null
+        }
+    }
+
+    private fun unregisterScreenCaptureCallback() {
+        if (Build.VERSION.SDK_INT < 34) return
+        val callback = screenCaptureCallback as?
+            android.app.Activity.ScreenCaptureCallback ?: return
+        try {
+            unregisterScreenCaptureCallback(callback)
+        } catch (e: Exception) {
+            // Deja retire: anyen pou fè.
+        }
+        screenCaptureCallback = null
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/share")
@@ -119,6 +164,38 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 } else {
                     result.notImplemented()
+                }
+            }
+        // Pwen 2: evènman kaptire ekran yo vè Dart (API 34+,
+        // DETECT_SCREEN_CAPTURE). Anba API 34: silans, pa gen fo alèt.
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "ken_messenger/screen_capture"
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(
+                arguments: Any?,
+                events: EventChannel.EventSink?
+            ) {
+                screenCaptureSink = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                screenCaptureSink = null
+            }
+        })
+        // Pwen 3: biyometrik kòf la (BiometricPrompt natif, san
+        // nouvo pake). PIN kòf la rete fallback la bò Dart.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/biometric")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "availability" -> result.success(biometricAvailability())
+                    "authenticate" -> authenticateBiometric(
+                        call.argument<String>("title") ?: "Ken Messenger",
+                        call.argument<String>("subtitle") ?: "",
+                        call.argument<String>("negativeButton") ?: "PIN",
+                        result
+                    )
+                    else -> result.notImplemented()
                 }
             }
         // Vrè non/modèl telefòn lan pou lis aparèy/sesyon yo.
@@ -248,6 +325,119 @@ class MainActivity : FlutterActivity() {
             true
         } catch (e: Exception) {
             false
+        }
+    }
+
+    /// Eta biyometrik la: available / none_enrolled /
+    /// no_hardware / unavailable (Dart deside mesaj la).
+    private fun biometricAvailability(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return "unavailable"
+        }
+        return try {
+            val code = if (Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.R
+            ) {
+                val manager = getSystemService(BiometricManager::class.java)
+                manager?.canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+                ) ?: BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
+            } else if (Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.Q
+            ) {
+                val manager = getSystemService(BiometricManager::class.java)
+                @Suppress("DEPRECATION")
+                manager?.canAuthenticate()
+                    ?: BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
+            } else {
+                // API 28: sèlman anprent la verifye (figi a rete PIN).
+                @Suppress("DEPRECATION")
+                val fingerprint = getSystemService(
+                    android.hardware.fingerprint.FingerprintManager::class.java
+                )
+                when {
+                    fingerprint == null ||
+                        !fingerprint.isHardwareDetected ->
+                        BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
+                    !fingerprint.hasEnrolledFingerprints() ->
+                        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+                    else -> BiometricManager.BIOMETRIC_SUCCESS
+                }
+            }
+            when (code) {
+                BiometricManager.BIOMETRIC_SUCCESS -> "available"
+                BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                    "none_enrolled"
+                BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
+                    "no_hardware"
+                else -> "unavailable"
+            }
+        } catch (e: Exception) {
+            "unavailable"
+        }
+    }
+
+    /// Prompt biyometrik sistèm lan. Bouton negatif la = PIN
+    /// fallback la (Dart kenbe chan PIN lan vizib tout tan).
+    private fun authenticateBiometric(
+        title: String,
+        subtitle: String,
+        negativeButton: String,
+        result: MethodChannel.Result
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            result.success(mapOf("status" to "error", "code" to -1))
+            return
+        }
+        val finished = AtomicBoolean(false)
+        fun finish(status: String, code: Int) {
+            if (finished.compareAndSet(false, true)) {
+                result.success(mapOf("status" to status, "code" to code))
+            }
+        }
+        try {
+            val builder = BiometricPrompt.Builder(this)
+                .setTitle(title)
+                .setNegativeButton(
+                    negativeButton,
+                    mainExecutor
+                ) { _, _ -> finish("cancelled", 13) }
+            if (subtitle.isNotEmpty()) builder.setSubtitle(subtitle)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+                )
+            } else if (Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.Q
+            ) {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(false)
+            }
+            builder.build().authenticate(
+                CancellationSignal(),
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        authResult: BiometricPrompt.AuthenticationResult?
+                    ) {
+                        finish("success", 0)
+                    }
+
+                    override fun onAuthenticationError(
+                        errorCode: Int,
+                        errString: CharSequence?
+                    ) {
+                        val cancelled = errorCode == 5 ||
+                            errorCode == 10 || errorCode == 13
+                        finish(
+                            if (cancelled) "cancelled" else "error",
+                            errorCode
+                        )
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            finish("error", -1)
         }
     }
 

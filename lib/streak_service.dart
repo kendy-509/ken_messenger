@@ -363,7 +363,7 @@ class StreakLogic {
   }
 
   /// Kontè Kat Souvni yo kalkile lokalman apati liy mesaj yo, ak
-  /// menm règ RPC a (kind capsule/theme/missed_call deyò,
+  /// menm règ RPC a (kind capsule/theme/missed_call/screenshot deyò,
   /// deleted_for_everyone_at null) PLIS filtre cleared_at la ak
   /// mesaj efase pou mwen yo. Sèvi lè cleared_at la la: RPC a pa
   /// konnen efasman an, kidonk chif li yo ta resisite ansyen yo.
@@ -378,7 +378,10 @@ class StreakLogic {
     var photos = 0;
     for (final row in rows) {
       final kind = row['kind']?.toString() ?? '';
-      if (kind == 'capsule' || kind == 'theme' || kind == 'missed_call') {
+      if (kind == 'capsule' ||
+          kind == 'theme' ||
+          kind == 'missed_call' ||
+          kind == 'screenshot') {
         continue;
       }
       if (row['deleted_for_everyone_at'] != null) continue;

@@ -210,6 +210,22 @@ void main() {
     });
   });
 
+  group('CallAudioConfig (pwen 5 son)', () {
+    test('AEC/NS/AGC + DTX/RED aktive, speech 24-32 kbps', () {
+      expect(CallAudioConfig.echoCancellation, isTrue);
+      expect(CallAudioConfig.noiseSuppression, isTrue);
+      expect(CallAudioConfig.autoGainControl, isTrue);
+      expect(CallAudioConfig.dtx, isTrue);
+      expect(CallAudioConfig.red, isTrue);
+      expect(CallAudioConfig.speechBitrate, inInclusiveRange(24000, 32000));
+    });
+
+    test('adaptiveStream + dynacast rete aktive', () {
+      expect(CallAudioConfig.adaptiveStream, isTrue);
+      expect(CallAudioConfig.dynacast, isTrue);
+    });
+  });
+
   group('CallToneSynthesizer', () {
     test('builds valid RIFF/WAVE PCM16 ringtone and dialtone buffers', () {
       final ringtone = CallToneSynthesizer.buildRingtoneWav();

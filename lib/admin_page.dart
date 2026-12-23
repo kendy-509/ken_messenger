@@ -2097,6 +2097,7 @@ String _supportPreview(ConversationSummary summary) {
     'voice' => '$prefix🎤 ${t('voiceMessage')}',
     'contact' => '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
     'document' => '$prefix📄 ${m.body}',
+    'screenshot' => '$prefix${t('screenshotPreview')}',
     'missed_call' => '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix${m.body}',
   };

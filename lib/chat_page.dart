@@ -44,6 +44,8 @@ import 'vag3_widgets.dart';
 import 'souvenir_page.dart';
 import 'vag4_service.dart';
 import 'vag4_widgets.dart';
+import 'link_text.dart';
+import 'screen_capture_service.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -223,9 +225,34 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // Pwen 7 Kendy: seleksyon plizyè mesaj pou siprime.
   final Set<String> _selectedIds = {};
   List<ChatMessage> _lastMessages = const [];
+
+  // Pwen 2: kaptire ekran 1-1 (Android 14+), debounce 5 segond.
+  StreamSubscription<void>? _screenshotSub;
+  final ScreenshotDebouncer _screenshotDebouncer = ScreenshotDebouncer();
+
+  void _onScreenshotCaptured() {
+    if (!mounted) return;
+    final convId = _conversationId;
+    final allowed = shouldSendScreenshotAlert(
+      support: widget.support,
+      unlocked: _unlocked,
+      loading: _loading,
+      failed: _failed,
+      routeCurrent: ModalRoute.of(context)?.isCurrent ?? false,
+      resumed:
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      conversationId: convId,
+      blockedByMe: _blockedByMe,
+    );
+    if (!allowed || convId == null) return;
+    if (!_screenshotDebouncer.accept(DateTime.now())) return;
+    unawaited(ScreenCaptureService.instance.sendScreenshotAlert(convId));
+  }
   bool get _selecting => _selectedIds.isNotEmpty;
 
   void _toggleSelected(ChatMessage message) {
+    // Pil sistèm kaptire a pa seleksyone, pa siprime.
+    if (message.kind == screenshotMessageKind) return;
     setState(() {
       if (!_selectedIds.remove(message.id)) {
         _selectedIds.add(message.id);
@@ -392,6 +419,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _composer.addListener(_onComposerChanged);
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
+    if (!widget.support) {
+      _screenshotSub = ScreenCaptureService.instance.events.listen(
+        (_) => _onScreenshotCaptured(),
+        onError: (_) {},
+      );
+    }
     AdminService.instance.loadAdminIds();
     if (widget.support && widget.conversationId != null) {
       // Chan admin lan pa gen kadna: mesaj yo parèt touswit.
@@ -574,6 +607,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _screenshotSub?.cancel();
     _streak3Timer?.cancel();
     _streak3Entry?.remove();
     _streak3Entry = null;
@@ -1436,6 +1470,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'voice' => '🎤 ${t('voiceMessage')}',
       'contact' => '👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
       'document' => '📄 ${m.body}',
+      'screenshot' => t('screenshotPreview'),
       'missed_call' =>
         '📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
       _ => m.body,
@@ -1452,6 +1487,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'contact' =>
         '👤 ${decodeContactCard(message.body)?.name ?? t('contacts')}',
       'document' => '📄 ${message.body}',
+      'screenshot' => t('screenshotPreview'),
       'missed_call' =>
         '📞 ${t(missedCallIsVideo(message.body) ? 'missedVideoCall' : 'missedCall')}',
       _ => message.body,
@@ -3274,7 +3310,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         // Make li yon fwa pa dènye mesaj non-li a, sèlman lè paj la
         // devan epi vizib vre (✓✓ ble onèt).
         final unread = messages
-            .where((m) => m.senderId != _myId && m.readAt == null)
+            .where((m) =>
+                m.senderId != _myId &&
+                m.kind != screenshotMessageKind &&
+                m.readAt == null)
             .toList();
         final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
         final resumed =
@@ -3486,7 +3525,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                       Expanded(
                                         child: AbsorbPointer(
                                           absorbing: _selecting,
-                                          child: ChatBubble(
+                                          child: message.kind ==
+                                                      screenshotMessageKind &&
+                                                  !message.deletedForEveryone
+                                              ? _ScreenshotPill(
+                                                  dark: widget.dark,
+                                                  mine: mine,
+                                                  otherName: _displayName,
+                                                  createdAt: message.createdAt,
+                                                )
+                                              : ChatBubble(
                                             dark: widget.dark,
                                             message: message,
                                             mine: mine,
@@ -3569,6 +3617,65 @@ class _DateChip extends StatelessWidget {
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
             color: dark ? const Color(0xFF9A9AA2) : const Color(0xFF6E6E76),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pwen 2: pil sistèm kaptire ekran an, santre, san bul, san tik,
+/// san aksyon (pa reyaji, pa reponn, pa siprime).
+class _ScreenshotPill extends StatelessWidget {
+  const _ScreenshotPill({
+    required this.dark,
+    required this.mine,
+    required this.otherName,
+    required this.createdAt,
+  });
+
+  final bool dark;
+  final bool mine;
+  final String otherName;
+  final DateTime createdAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final label = mine
+        ? t('screenshotMine')
+        : t('screenshotOther').replaceAll('{name}', otherName);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xFF232329) : const Color(0xFFE9E9EE),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.screenshot_rounded,
+                size: 15,
+                color: dark ? const Color(0xFF9A9AA2) : const Color(0xFF6E6E76),
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  '$label · ${formatChatTime(createdAt)}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color:
+                        dark ? const Color(0xFF9A9AA2) : const Color(0xFF6E6E76),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -3851,32 +3958,13 @@ class ChatBubble extends StatelessWidget {
   }
 
   Widget _highlightedText(String body, Color textColor) {
-    final style = TextStyle(fontSize: 16, height: 1.25, color: textColor);
-    final q = highlight.trim();
-    if (q.isEmpty) return Text(body, style: style);
-    final lower = body.toLowerCase();
-    final needle = q.toLowerCase();
-    final spans = <TextSpan>[];
-    var start = 0;
-    while (true) {
-      final index = lower.indexOf(needle, start);
-      if (index < 0) {
-        spans.add(TextSpan(text: body.substring(start)));
-        break;
-      }
-      if (index > start)
-        spans.add(TextSpan(text: body.substring(start, index)));
-      spans.add(TextSpan(
-        text: body.substring(index, index + needle.length),
-        style: const TextStyle(
-          backgroundColor: Color(0xFFFFE082),
-          color: Color(0xFF111114),
-          fontWeight: FontWeight.w800,
-        ),
-      ));
-      start = index + needle.length;
-    }
-    return Text.rich(TextSpan(children: spans), style: style);
+    // Pwen 1: lyen klikab/sispèk + long-press kopye, ak
+    // surlignage rechèch la an menm tan (link_text.dart).
+    return LinkifiedText(
+      text: body,
+      style: TextStyle(fontSize: 16, height: 1.25, color: textColor),
+      highlight: highlight,
+    );
   }
 
   Widget _bubbleContent(BuildContext context, Color textColor) {
@@ -4063,9 +4151,10 @@ class ChatBubble extends StatelessWidget {
             if (message.body.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 7, 10, 0),
-                child: Text(
-                  message.body,
+                child: LinkifiedText(
+                  text: message.body,
                   style: TextStyle(fontSize: 15.5, color: textColor),
+                  highlight: highlight,
                 ),
               ),
           ],
@@ -4079,9 +4168,10 @@ class ChatBubble extends StatelessWidget {
             if (message.body.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 7, 10, 0),
-                child: Text(
-                  message.body,
+                child: LinkifiedText(
+                  text: message.body,
                   style: TextStyle(fontSize: 15.5, color: textColor),
+                  highlight: highlight,
                 ),
               ),
           ],

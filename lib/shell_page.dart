@@ -1222,6 +1222,7 @@ String chatPreview(ConversationSummary summary) {
     'safe_checkin' => '$prefix🛡️ ${t('safeInProgress')}',
     'safe_alert' => '$prefix🚨 ${t('safeAlertTitle')}',
     'theme' => '$prefix🎨 ${t('themeChatTitle')}',
+    'screenshot' => '$prefix${t('screenshotPreview')}',
     'missed_call' =>
       '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix${m.body}',

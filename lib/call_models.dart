@@ -35,6 +35,27 @@ class CallVideoTrackSelection<T> {
   final T? screen;
 }
 
+/// Konfigirasyon son apèl la (pwen 5): vwa klè, ti band.
+/// AEC/NS/AGC nan kaptasyon an; Opus speech 32 kbps max
+/// (ranje 24-32) ak DTX + RED nan piblikasyon an, si SDK a
+/// sipòte yo (livekit_client 2.15: wi, toude). Adaptive
+/// stream + dynacast rete aktive pou videyo a.
+class CallAudioConfig {
+  CallAudioConfig._();
+
+  static const bool echoCancellation = true;
+  static const bool noiseSuppression = true;
+  static const bool autoGainControl = true;
+
+  /// Bitrate max Opus pou vwa a (speech 24-32 kbps).
+  static const int speechBitrate = 32000;
+  static const bool dtx = true;
+  static const bool red = true;
+
+  static const bool adaptiveStream = true;
+  static const bool dynacast = true;
+}
+
 enum CallEndReason {
   none,
   hangup,

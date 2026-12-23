@@ -88,6 +88,16 @@ class CallService {
   int? _prefetchSeq;
   Future<LiveKitCredentials?>? _prefetchFuture;
 
+  /// Room prechaje pandan sonri a (caller + receiver):
+  /// token deja pran, `prepareConnection` deja chofe DNS/TLS
+  /// (ak pi bon edge LiveKit Cloud la), konsa koneksyon an
+  /// demare touswit lè yo reponn. Adopte pa
+  /// [_connectLiveKitRoom] si seq/callId matche; sinon li
+  /// detwi nan [_disposeLiveKitResources].
+  lk.Room? _preloadedRoom;
+  String? _preloadedCallId;
+  int? _preloadedSeq;
+
   Timer? _ringTimeoutTimer;
   Timer? _connectingTimer;
   Timer? _pollTimer;
@@ -267,6 +277,11 @@ class CallService {
     );
 
     unawaited(_refreshIncomingCallerName(seq, callerId, callerPhone, peer));
+    // Receiver prechaje: token + prepareConnection pandan
+    // sonri a, an paralèl ak abònman yo — repons lan pa tann
+    // rezo a ankò. Si prechaj la echwe, answerCall re-pran
+    // token an jan anvan.
+    _startLiveKitTokenPrefetch(callId, seq);
     await Future.wait([
       _subscribeToCallUpdates(callId, seq),
       _subscribeToSignalChannel(callId, user.id, seq),
@@ -349,11 +364,16 @@ class CallService {
       );
       if (!granted || !context.mounted) return;
 
+      // Caller paralèl: non afiche, verifikasyon busy ak
+      // pwofil mwen demare an menm tan (pa youn apre lòt).
       // Nom affiché strictement selon les contacts enregistrés (sinon numéro uniquement).
-      final targetName = await AuthService.instance.resolveContactNameAsync(
+      final nameFuture = AuthService.instance.resolveContactNameAsync(
         phone: targetPhone,
         profileId: targetId,
       );
+      final busyFuture = _checkUserBusy(targetId);
+      final profileFuture = _loadMyProfile(user);
+      final targetName = await nameFuture;
 
       final seq = ++_sessionSeq;
       final peer = CallPeerInfo(
@@ -372,9 +392,6 @@ class CallService {
       );
 
       _openCallPage();
-
-      final busyFuture = _checkUserBusy(targetId);
-      final profileFuture = _loadMyProfile(user);
 
       final isBusy = await busyFuture;
       if (seq != _sessionSeq) return;
@@ -433,14 +450,16 @@ class CallService {
       // audible sur le haut-parleur, jusqu'à réponse/refus/raccrochage.
       unawaited(_tones.startDialtone(speakerOn: true));
 
+      // Précharge token + room (prepareConnection) pendant la
+      // sonnerie, en parallèle des abonnements : connexion
+      // immédiate au décrochage, sans attendre les canaux.
+      _startLiveKitTokenPrefetch(callId, seq);
+
       await Future.wait([
         _subscribeToCallUpdates(callId, seq),
         _subscribeToSignalChannel(callId, user.id, seq),
       ]);
       if (seq != _sessionSeq) return;
-
-      // Précharge le token LiveKit pendant la sonnerie pour connecter immédiatement au décrochage.
-      _startLiveKitTokenPrefetch(callId, seq);
       _startActiveCallPolling(seq, callId, user.id);
       unawaited(_reconcileActiveCall(callId, user.id, seq));
 
@@ -465,7 +484,10 @@ class CallService {
     final isVideo = state.value.callType == CallType.video;
 
     try {
-      await _tones.stop();
+      // Libere sonri a an paralèl: li pa bloke repons lan;
+      // stop() kouri pandan verifikasyon pèmisyon + token +
+      // update yo, anvan mikwo a pibliye.
+      unawaited(_tones.stop());
       _ringTimeoutTimer?.cancel();
       _ringTimeoutTimer = null;
 
@@ -481,7 +503,9 @@ class CallService {
 
       final nowIso = DateTime.now().toUtc().toIso8601String();
       final signalFuture = _subscribeToSignalChannel(callId, user.id, seq);
-      final tokenFuture = _fetchLiveKitCredentials(callId, seq);
+      // Token prechaje pandan sonri a si li la; sinon nouvo
+      // demann (menm konpòtman ak anvan si prechaj echwe).
+      final tokenFuture = _resolveLiveKitCredentials(callId, seq, null);
       final updateFuture = _client
           .from('calls')
           .update({
@@ -827,9 +851,81 @@ class CallService {
   }
 
   void _startLiveKitTokenPrefetch(String callId, int seq) {
+    if (_prefetchCallId == callId && _prefetchSeq == seq) return;
     _prefetchCallId = callId;
     _prefetchSeq = seq;
     _prefetchFuture = _fetchLiveKitCredentials(callId, seq);
+    unawaited(_preloadRoom(callId, seq));
+  }
+
+  /// Kreye room lan davans epi chofe koneksyon an
+  /// (`prepareConnection`: DNS + TLS + pi bon edge) pandan
+  /// sonri a, pou caller kou receiver. Echèk an silans:
+  /// [_connectLiveKitRoom] kreye yon room fre si sa a pa la.
+  Future<void> _preloadRoom(String callId, int seq) async {
+    final creds = await _prefetchFuture;
+    if (creds == null || seq != _sessionSeq) return;
+    if (_room != null ||
+        (_preloadedRoom != null &&
+            _preloadedCallId == callId &&
+            _preloadedSeq == seq)) {
+      return;
+    }
+    // Ansyen room prechaje yon lòt sesyon: detwi l anvan
+    // ranplase l, pou pa kite anyen pandye.
+    final stale = _preloadedRoom;
+    if (stale != null) {
+      _preloadedRoom = null;
+      _preloadedCallId = null;
+      _preloadedSeq = null;
+      unawaited(() async {
+        try {
+          await stale.disconnect();
+        } catch (_) {}
+        try {
+          await stale.dispose();
+        } catch (_) {}
+      }());
+    }
+    final room = _buildRoom();
+    _preloadedRoom = room;
+    _preloadedCallId = callId;
+    _preloadedSeq = seq;
+    try {
+      await room.prepareConnection(creds.url, creds.token);
+    } catch (_) {}
+  }
+
+  /// Room apèl la ak konfig son pwen 5 la. Mòd odyo Android
+  /// la se MODE_IN_COMMUNICATION pa defo SDK a
+  /// (AudioSessionOptions.communication, jesyon otomatik
+  /// LiveKit) — nou pa rele setAudioSessionOptions, sa ta
+  /// pase an mòd manyèl epi kase jesyon otomatik la.
+  lk.Room _buildRoom() {
+    return lk.Room(
+      roomOptions: lk.RoomOptions(
+        adaptiveStream: CallAudioConfig.adaptiveStream,
+        dynacast: CallAudioConfig.dynacast,
+        defaultCameraCaptureOptions: lk.CameraCaptureOptions(
+          cameraPosition: state.value.frontCamera
+              ? lk.CameraPosition.front
+              : lk.CameraPosition.back,
+          params: lk.VideoParametersPresets.h720_169,
+        ),
+        defaultAudioCaptureOptions: const lk.AudioCaptureOptions(
+          echoCancellation: CallAudioConfig.echoCancellation,
+          noiseSuppression: CallAudioConfig.noiseSuppression,
+          autoGainControl: CallAudioConfig.autoGainControl,
+        ),
+        defaultAudioPublishOptions: const lk.AudioPublishOptions(
+          encoding: lk.AudioEncoding(
+            maxBitrate: CallAudioConfig.speechBitrate,
+          ),
+          dtx: CallAudioConfig.dtx,
+          red: CallAudioConfig.red,
+        ),
+      ),
+    );
   }
 
   Future<LiveKitCredentials?> _fetchLiveKitCredentials(
@@ -887,27 +983,25 @@ class CallService {
         return;
       }
 
-      await _tones.stop();
+      // Libere sonri a an paralèl, san bloke koneksyon an:
+      // li fini pandan room.connect la, anvan mikwo a.
+      unawaited(_tones.stop());
       if (seq != _sessionSeq) return;
 
       final isVideo = state.value.callType == CallType.video;
-      room = lk.Room(
-        roomOptions: lk.RoomOptions(
-          adaptiveStream: true,
-          dynacast: true,
-          defaultCameraCaptureOptions: lk.CameraCaptureOptions(
-            cameraPosition: state.value.frontCamera
-                ? lk.CameraPosition.front
-                : lk.CameraPosition.back,
-            params: lk.VideoParametersPresets.h720_169,
-          ),
-          defaultAudioCaptureOptions: lk.AudioCaptureOptions(
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          ),
-        ),
-      );
+      // Adopte room prechaje a (prepareConnection deja fèt
+      // pandan sonri a) si li se pou apèl sa a; sinon fre.
+      final adopted = _preloadedRoom;
+      if (adopted != null &&
+          _preloadedCallId == callId &&
+          _preloadedSeq == seq) {
+        room = adopted;
+        _preloadedRoom = null;
+        _preloadedCallId = null;
+        _preloadedSeq = null;
+      } else {
+        room = _buildRoom();
+      }
 
       listener = room.createListener();
       _attachRoomListeners(listener, seq, callId);
@@ -930,9 +1024,23 @@ class CallService {
 
       final lp = room.localParticipant;
       if (lp != null) {
+        // Odyo anvan videyo: mikwo a pibliye an premye, epi
+        // eta konekte a pa tann kamera a.
         await lp.setMicrophoneEnabled(!state.value.micMuted);
         if (seq != _sessionSeq) return;
-        if (isVideo && !state.value.cameraOff) {
+      }
+
+      unawaited(_applySpeakerRouting(seq));
+      _syncRoomMediaTracks(seq);
+      _evaluateLiveKitConnection(seq);
+
+      // Videyo a apre odyo a, an background: LocalTrackPublished
+      // senkronize tras yo lè li pare.
+      if (lp != null && isVideo && !state.value.cameraOff) {
+        unawaited(() async {
+          // Itilizatè a ka koupe kamera a pandan n ap tann:
+          // respekte chwa li a.
+          if (seq != _sessionSeq || state.value.cameraOff) return;
           try {
             await lp.setCameraEnabled(
               true,
@@ -943,18 +1051,14 @@ class CallService {
                 params: lk.VideoParametersPresets.h720_169,
               ),
             );
+            if (seq == _sessionSeq) _syncRoomMediaTracks(seq);
           } catch (_) {
             if (seq == _sessionSeq) {
               state.value = state.value.copyWith(cameraOff: true);
             }
           }
-        }
+        }());
       }
-      if (seq != _sessionSeq) return;
-
-      await _applySpeakerRouting(seq);
-      _syncRoomMediaTracks(seq);
-      _evaluateLiveKitConnection(seq);
     } catch (_) {
       await _disposeDetachedRoom(room, listener);
       if (seq == _sessionSeq &&
@@ -1048,6 +1152,9 @@ class CallService {
       });
   }
 
+  /// Wout odyo a aplike touswit; re-aplikasyon an apre
+  /// 350 ms (WebRTC ka reset wout la nan demaraj) kouri an
+  /// background — li pa bloke koneksyon an ankò.
   Future<void> _applySpeakerRouting(int seq) async {
     if (seq != _sessionSeq) return;
     try {
@@ -1055,13 +1162,15 @@ class CallService {
         state.value.speakerOn,
       );
     } catch (_) {}
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    if (seq != _sessionSeq) return;
-    try {
-      await lk.AudioManager.instance.setSpeakerOutputPreferred(
-        state.value.speakerOn,
-      );
-    } catch (_) {}
+    unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 350)).then((_) async {
+      if (seq != _sessionSeq) return;
+      try {
+        await lk.AudioManager.instance.setSpeakerOutputPreferred(
+          state.value.speakerOn,
+        );
+      } catch (_) {}
+    }));
   }
 
   static CallTrackSource _trackSourceOf(lk.TrackSource source) {
@@ -1422,7 +1531,9 @@ class CallService {
     final callId = row['id']?.toString() ?? _activeCallId;
 
     if (status == 'accepted' && !state.value.isIncoming) {
-      await _tones.stop();
+      // Libere ringback la an paralèl: koneksyon an demare
+      // touswit, stop() fini pandan room.connect la.
+      unawaited(_tones.stop());
       _ringTimeoutTimer?.cancel();
       _ringTimeoutTimer = null;
       if (seq != _sessionSeq) return;
@@ -1686,6 +1797,20 @@ class CallService {
     _roomListener = null;
     final room = _room;
     _room = null;
+    // Room prechaje ki pa janm adopte (refi, timeout, busy):
+    // detwi l pou prepareConnection pa kite anyen pandye.
+    final preloaded = _preloadedRoom;
+    _preloadedRoom = null;
+    _preloadedCallId = null;
+    _preloadedSeq = null;
+    if (preloaded != null && !identical(preloaded, room)) {
+      try {
+        await preloaded.disconnect();
+      } catch (_) {}
+      try {
+        await preloaded.dispose();
+      } catch (_) {}
+    }
 
     if (listener != null) {
       try {

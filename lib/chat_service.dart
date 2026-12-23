@@ -28,6 +28,10 @@ import 'vag4_service.dart';
 /// ✓✓ ble li, ! wouj si sèvè a refize l. Kach pèsistan an se yon kopi
 /// pou lekti san net; sèvè a rete sous verite a.
 
+/// Pwen 2: mesaj sistèm kaptire ekran (pil santre, pa yon bul).
+/// Li pa konte kòm non-li ni kòm aktivite streak.
+const String screenshotMessageKind = 'screenshot';
+
 Map<String, dynamic>? _asStringMap(dynamic raw) {
   if (raw is Map<String, dynamic>) return raw;
   if (raw is Map) {
@@ -75,7 +79,9 @@ class ChatMessage {
 
   /// 'text' | 'photo' | 'video' | 'voice' | 'contact' | 'document' |
   /// 'missed_call' | 'location' | 'live_location' (body JSON, gade
-  /// location_message.dart; okenn medya, okenn upload)
+  /// location_message.dart; okenn medya, okenn upload) |
+  /// 'capsule' | 'theme' | 'safe_checkin' | 'safe_alert' |
+  /// 'screenshot' (mesaj sistèm, body vid)
   final String kind;
   final String body;
   final String? mediaUrl;
@@ -413,6 +419,7 @@ List<ChatMessage> searchChatMessages(List<ChatMessage> messages, String query) {
   return [
     for (final m in messages)
       if (!m.deletedForEveryone &&
+          m.kind != screenshotMessageKind &&
           ((!isLocationKind(m.kind) && m.body.toLowerCase().contains(q)) ||
               (m.kind == 'contact' &&
                   (decodeContactCard(m.body)?.name.toLowerCase().contains(q) ??
@@ -636,6 +643,7 @@ List<ConversationSummary>? applyMessageToSummaries(
     // Menm mesaj la: tik yo sèlman (delivered/read) mete ajou.
     var unread = current.unreadCount;
     if (message.senderId != myId &&
+        message.kind != screenshotMessageKind &&
         last.readAt == null &&
         (message.readAt != null || message.deletedForEveryone) &&
         unread > 0) {
@@ -654,6 +662,7 @@ List<ConversationSummary>? applyMessageToSummaries(
     unreadCount: current.unreadCount +
         (countUnread &&
                 message.senderId != myId &&
+                message.kind != screenshotMessageKind &&
                 message.readAt == null &&
                 !message.deletedForEveryone
             ? 1
@@ -719,7 +728,10 @@ List<ConversationSummary> buildSummaries({
     final unread = unreadByConversation[id] ??
         messages
             .where((m) =>
-                m.senderId != myId && m.readAt == null && !m.deletedForEveryone)
+                m.senderId != myId &&
+                m.kind != screenshotMessageKind &&
+                m.readAt == null &&
+                !m.deletedForEveryone)
             .length;
     final settings = settingsByConversation[id];
     final deletedAtRaw = settings?['deleted_at']?.toString();

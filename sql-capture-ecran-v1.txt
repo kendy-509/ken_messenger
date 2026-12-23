@@ -1,0 +1,215 @@
+-- ============================================================================
+-- Ken Messenger — Pwen 2: kaptire ekran 1-1 (mesaj sistèm 'screenshot')
+-- Fichye: sql-capture-ecran-v1.txt
+-- Kouri l nan Supabase Ken Messenger > SQL Editor > Run, YON sèl fwa
+-- (aditif & idempotent: re-kouri l pa kase anyen, pa efase done).
+--
+-- RÈG SQL (erè Vag 1 pa retounen):
+-- * PA JANM chèche constraint pa modèl tèks! Sèlman
+--   messages_kind_check, pa non egzak li
+--   (c.conname = 'messages_kind_check'), valè egzistan yo
+--   prezève, 'screenshot' ajoute sèlman.
+-- * messages_video_max_15s / messages_voice_max_120s: PA TOUCHE.
+-- * RLS patisipan sèlman: okenn policy nouvo, admin pa li prive.
+-- * Mesaj sistèm 'screenshot' la: pa streak, pa unread.
+--   - streak: ken_streak_on_message retounen touswit pou li;
+--   - unread: trigger la make l read_at/delivered_at depi
+--     kreyasyon an (se yon avi sistèm, pa yon mesaj moun),
+--     kidonk okenn kontè non-li ki baze sou read_at pa konte l;
+--   - Kat Souvni: conversation_memories pa konte l nonplis.
+-- ============================================================================
+
+-- 1. messages_kind_check: ajoute 'screenshot' SÈLMAN,
+--    pa non egzak constraint la, valè egzistan yo prezève.
+do $$
+declare
+  def_txt text;
+  vals text[];
+  new_vals text[];
+begin
+  select pg_get_constraintdef(c.oid) into def_txt
+  from pg_constraint c
+  where c.conrelid = 'public.messages'::regclass
+    and c.conname = 'messages_kind_check'
+    and c.contype = 'c';
+  if def_txt is null then
+    raise exception 'messages_kind_check not found';
+  end if;
+  select array_agg(m[1]) into vals
+  from regexp_matches(def_txt, '''([^'']+)''', 'g') as m;
+  new_vals := vals;
+  if not ('screenshot' = any (new_vals)) then
+    new_vals := new_vals || 'screenshot'::text;
+  end if;
+  if new_vals is distinct from vals then
+    alter table public.messages drop constraint messages_kind_check;
+    execute format(
+      'alter table public.messages add constraint messages_kind_check '
+      'check (kind = any (array[%s]))',
+      (select string_agg(quote_literal(x), ', ') from unnest(new_vals) x)
+    );
+  end if;
+end;
+$$;
+
+-- 2. Unread: avi sistèm kaptire a fèt deja « li » (read_at +
+--    delivered_at = now()). Aperçu a montre l, push la pati,
+--    men badj non-li a pa monte pou li.
+create or replace function public.ken_screenshot_mark_read()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.kind = 'screenshot' then
+    new.delivered_at := coalesce(new.delivered_at, now());
+    new.read_at := coalesce(new.read_at, now());
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists ken_screenshot_mark_read on public.messages;
+create trigger ken_screenshot_mark_read
+  before insert on public.messages
+  for each row execute function public.ken_screenshot_mark_read();
+
+-- 3. Streak: menm fonksyon ak koreksyon jou Ayiti a
+--    (sql-streak-timezone-fix.txt), 'screenshot' ajoute nan
+--    kind sistèm ki pa konte kòm aktivite yo.
+create or replace function public.ken_streak_on_message()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  conv record;
+  today_haiti date := (now() at time zone 'America/Port-au-Prince')::date;
+  is_low boolean;
+begin
+  if new.kind in ('capsule', 'theme', 'missed_call', 'safe_checkin', 'safe_alert', 'screenshot') then
+    return new;
+  end if;
+  select c.user_low, c.user_high into conv
+  from public.conversations c
+  where c.id = new.conversation_id;
+  if conv is null then
+    return new;
+  end if;
+  is_low := (new.sender_id = conv.user_low);
+  if not is_low and new.sender_id <> conv.user_high then
+    return new;
+  end if;
+  insert into public.conversation_streaks as s (
+    conversation_id, streak_count, best_streak,
+    last_active_date, last_sender_a_date, last_sender_b_date, updated_at
+  ) values (
+    new.conversation_id, 0, 0, null,
+    case when is_low then today_haiti end,
+    case when is_low then null else today_haiti end,
+    now()
+  )
+  on conflict (conversation_id) do update set
+    last_sender_a_date = case
+      when is_low then today_haiti else s.last_sender_a_date end,
+    last_sender_b_date = case
+      when is_low then s.last_sender_b_date else today_haiti end,
+    updated_at = now();
+  update public.conversation_streaks s
+  set streak_count = case
+        when s.last_active_date = today_haiti - 1 then s.streak_count + 1
+        else 1
+      end,
+      best_streak = greatest(
+        s.best_streak,
+        case
+          when s.last_active_date = today_haiti - 1 then s.streak_count + 1
+          else 1
+        end
+      ),
+      last_active_date = today_haiti,
+      updated_at = now()
+  where s.conversation_id = new.conversation_id
+    and s.last_sender_a_date = today_haiti
+    and s.last_sender_b_date = today_haiti
+    and (s.last_active_date is null or s.last_active_date < today_haiti);
+  return new;
+exception when others then
+  return new;
+end;
+$$;
+
+-- 4. Kat Souvni: menm RPC Vag 2 a, 'screenshot' deyò total yo.
+create or replace function public.conversation_memories(
+  p_conversation_id uuid
+)
+returns table (
+  first_message_at timestamptz,
+  total_messages bigint,
+  total_voice bigint,
+  total_photos bigint,
+  streak_count int,
+  best_streak int,
+  last_active_date date
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (
+    select 1 from public.conversations c
+    where c.id = p_conversation_id
+      and (c.user_low = auth.uid() or c.user_high = auth.uid())
+  ) then
+    raise exception 'not_participant';
+  end if;
+
+  return query
+  select
+    min(m.created_at) filter (
+      where m.kind not in ('capsule', 'theme', 'missed_call', 'screenshot')
+    ),
+    count(*) filter (
+      where m.kind not in ('capsule', 'theme', 'missed_call', 'screenshot')
+        and m.deleted_for_everyone_at is null
+    ),
+    count(*) filter (
+      where m.kind = 'voice' and m.deleted_for_everyone_at is null
+    ),
+    count(*) filter (
+      where m.kind = 'photo' and m.deleted_for_everyone_at is null
+    ),
+    coalesce(s.streak_count, 0),
+    coalesce(s.best_streak, 0),
+    s.last_active_date
+  from public.messages m
+  left join public.conversation_streaks s
+    on s.conversation_id = m.conversation_id
+  where m.conversation_id = p_conversation_id
+  group by s.streak_count, s.best_streak, s.last_active_date;
+end;
+$$;
+
+revoke all on function public.conversation_memories(uuid) from public;
+grant execute on function public.conversation_memories(uuid)
+  to authenticated;
+
+-- Verifikasyon (lekti sèlman): messages_kind_check dwe gen
+-- 'screenshot' ladan l, limit 15s/120s yo toujou la, epi
+-- trigger unread la egziste.
+select conname, pg_get_constraintdef(oid) as definition
+from pg_constraint
+where conrelid = 'public.messages'::regclass
+  and conname in (
+    'messages_kind_check',
+    'messages_video_max_15s',
+    'messages_voice_max_120s'
+  )
+order by conname;
+
+select tgname
+from pg_trigger
+where tgrelid = 'public.messages'::regclass
+  and tgname in ('ken_screenshot_mark_read', 'ken_streak_on_message')
+  and not tgisinternal
+order by tgname;

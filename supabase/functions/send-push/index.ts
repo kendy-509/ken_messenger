@@ -190,7 +190,9 @@ Deno.serve(async (req: Request) => {
             ? "🎥 Vidéo"
             : msg.kind === "voice"
               ? "🎤 Message vocal"
-              : String(msg.body ?? "").slice(0, 160);
+              : msg.kind === "screenshot"
+                ? "📸 Capture d’écran dans la discussion"
+                : String(msg.body ?? "").slice(0, 160);
       data.conversation_id = String(msg.conversation_id);
       data.message_id = String(msg.id);
     } else if (type === "call") {
