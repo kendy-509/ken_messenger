@@ -131,7 +131,7 @@ void main() {
     testWidgets('signe fèmen pa defò, etikèt louvri a la',
         (tester) async {
       await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: GameMicButton(sessionId: 's1')),
+        home: Scaffold(body: GameVoiceButton(sessionId: 's1')),
       ));
       await tester.pump();
       expect(find.byIcon(Icons.mic_off_rounded), findsOneWidget);
@@ -153,6 +153,8 @@ void main() {
         'gameMicConnecting',
         'gameMicPermission',
         'gameMicUnavailable',
+        'gameMuteOpponent',
+        'gameUnmuteOpponent',
       ];
       for (final lang in ['fr', 'ht', 'en', 'es']) {
         AppSettings.instance.language.value = lang;

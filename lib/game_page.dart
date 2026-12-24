@@ -10,6 +10,7 @@ import 'game_service.dart';
 import 'kat_page.dart';
 import 'knife_page.dart';
 import 'kesyon_page.dart';
+import 'call_service.dart';
 import 'game_mic.dart';
 import 'ludo_page.dart';
 import 'morpion_page.dart';
@@ -55,6 +56,7 @@ class _GamePageState extends State<GamePage>
   bool _forceHub = false;
   String? _liveSessionId;
   String? _expiredSessionId;
+  String? _voiceSessionId;
 
   String get _myId => GameService.instance.myId ?? '';
   String Function(String) get t => AppSettings.instance.t;
@@ -69,6 +71,9 @@ class _GamePageState extends State<GamePage>
     super.initState();
     _stream = GameService.instance.sessionStream(widget.conversationId);
     WidgetsBinding.instance.addObserver(this);
+    // Vrè apèl antre: vwa jwèt la koupe touswit, apèl la gen
+    // priyorite sou mikwo/odyo a.
+    CallService.instance.state.addListener(_onCallState);
     // Resinkronizasyon silansye lè paj la louvri, san rafrechi.
     GameService.instance.resync(widget.conversationId);
   }
@@ -76,8 +81,9 @@ class _GamePageState extends State<GamePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    CallService.instance.state.removeListener(_onCallState);
     // Kite paj jwèt la: mikwo a fèmen nèt, okenn koneksyon rete.
-    GameMicService.instance.disconnect();
+    GameVoiceService.instance.disconnect();
     super.dispose();
   }
 
@@ -85,6 +91,13 @@ class _GamePageState extends State<GamePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       GameService.instance.resync(widget.conversationId);
+    }
+  }
+
+  void _onCallState() {
+    if (CallService.instance.state.value.isActive) {
+      GameVoiceService.instance.disconnect();
+      _voiceSessionId = null;
     }
   }
 
@@ -131,6 +144,16 @@ class _GamePageState extends State<GamePage>
             _liveSessionId = liveSession.id;
             _forceHub = false;
           }
+          // Vwa jwèt la konekte an silans, mikwo fèmen defo.
+          if (_voiceSessionId != liveSession.id &&
+              !CallService.instance.state.value.isActive) {
+            _voiceSessionId = liveSession.id;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                GameVoiceService.instance.autoJoin(liveSession.id);
+              }
+            });
+          }
           body = _buildSession(liveSession);
         } else {
           // Apre jwèt la fini: peze ikon jwèt la montre ekran
@@ -163,7 +186,7 @@ class _GamePageState extends State<GamePage>
               // Mikwo an tan reyèl nan tout jwèt yo: peze pou
               // pale, peze ankò pou fèmen (signe a chanje).
               if (liveSession != null)
-                GameMicButton(sessionId: liveSession.id),
+                GameVoiceButton(sessionId: liveSession.id),
               // Bouton Kite anlè bò Jeux la, toujou aksesib
               // pandan pati a ap jwe, san defile anba.
               if (liveSession != null)

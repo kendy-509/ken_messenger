@@ -20,7 +20,25 @@ import 'push_service.dart';
 /// + réconciliation active anti-perte.
 /// Média & relais (Wi-Fi + 4G/CGNAT) : LiveKit (`livekit_client`), room = `calls.id`.
 class CallService {
-  CallService._();
+  CallService._() {
+    // Ekran apèl videyo a pa etenn (pati sa a sèlman): pandan
+    // yon apèl videyo aktif, FLAG_KEEP_SCREEN_ON; sinon retire l.
+    state.addListener(_syncKeepScreenOn);
+  }
+
+  static const MethodChannel _secureChannel =
+      MethodChannel('ken_messenger/secure');
+  bool _keepScreenOn = false;
+
+  void _syncKeepScreenOn() {
+    final snap = state.value;
+    final keep = snap.isActive && snap.callType == CallType.video;
+    if (keep == _keepScreenOn) return;
+    _keepScreenOn = keep;
+    _secureChannel
+        .invokeMethod('setKeepScreenOn', {'keep': keep})
+        .catchError((_) => null);
+  }
   static final CallService instance = CallService._();
 
   static final GlobalKey<NavigatorState> navigatorKey =

@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
+import 'call_service.dart';
 import 'ken_log.dart';
 
 /// Mikwo an tan reyèl nan tout jwèt yo (Kendy 2026-12-24):
@@ -19,14 +20,16 @@ import 'ken_log.dart';
 /// kite paj jwèt la, koneksyon an fèmen nèt.
 enum GameMicState { off, connecting, open, muted }
 
-class GameMicService {
-  GameMicService._();
-  static final GameMicService instance = GameMicService._();
+class GameVoiceService {
+  GameVoiceService._();
+  static final GameMicService instance = GameVoiceService._();
 
   final ValueNotifier<GameMicState> state =
       ValueNotifier<GameMicState>(GameMicState.off);
   final ValueNotifier<bool> otherSpeaking = ValueNotifier<bool>(false);
   final ValueNotifier<bool> otherPresent = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> opponentMuted = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> iAmSpeaking = ValueNotifier<bool>(false);
 
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _listener;
@@ -47,25 +50,60 @@ class GameMicService {
       await disconnect();
     }
     if (!isConnected) {
-      return _connect(sessionId);
+      return _connect(sessionId, startMuted: false);
     }
     return _setMuted(state.value == GameMicState.open);
   }
 
-  Future<String?> _connect(String sessionId) async {
+  /// Antre nan sesyon jwèt la: konekte an silans, mikwo FÈMEN
+  /// pa defò (Kendy: mikwo fèmen defo). Ou tande advèsè a si li
+  /// louvri pa l la; ou peze bouton an pou w pale.
+  Future<void> autoJoin(String sessionId) async {
+    if (_busy || isConnected && _sessionId == sessionId) return;
+    if (CallService.instance.state.value.isActive) return;
+    if (_sessionId != null && _sessionId != sessionId) {
+      await disconnect();
+    }
+    await _connect(sessionId, startMuted: true);
+  }
+
+  /// Muet advèsè a bò pa w sèlman: ou pa tande l, li pa konnen,
+  /// mikwo pa l la rete jan l ye a.
+  Future<void> toggleOpponentMute() async {
+    final room = _room;
+    if (room == null || !isConnected) return;
+    final next = !opponentMuted.value;
+    opponentMuted.value = next;
+    for (final participant in room.remoteParticipants.values) {
+      for (final pub in participant.audioTrackPublications) {
+        try {
+          if (next) {
+            await pub.disable();
+          } else {
+            await pub.enable();
+          }
+        } catch (_) {}
+      }
+    }
+    if (next) otherSpeaking.value = false;
+  }
+
+  Future<String?> _connect(String sessionId, {required bool startMuted}) async {
     _busy = true;
     _sessionId = sessionId;
     state.value = GameMicState.connecting;
     lk.Room? room;
     lk.EventsListener<lk.RoomEvent>? listener;
     try {
-      final permission = await Permission.microphone.request();
-      if (!permission.isGranted) {
-        state.value = GameMicState.off;
-        return AppSettings.instance.t('gameMicPermission');
+      if (!startMuted) {
+        final permission = await Permission.microphone.request();
+        if (!permission.isGranted) {
+          state.value = GameMicState.off;
+          return AppSettings.instance.t('gameMicPermission');
+        }
       }
       final res = await _client.functions
-          .invoke('livekit-token', body: {'game_session_id': sessionId})
+          .invoke('livekit-token', body: {'game_match_id': sessionId})
           .timeout(const Duration(seconds: 10));
       final data = res.data;
       final url = data is Map ? data['url']?.toString() : null;
@@ -100,8 +138,13 @@ class GameMicService {
       _listener = listener;
       room = null;
       listener = null;
-      await _room!.localParticipant?.setMicrophoneEnabled(true);
-      state.value = GameMicState.open;
+      if (startMuted) {
+        // Mikwo fèmen defo: okenn piblikasyon odyo jous ou peze.
+        state.value = GameMicState.muted;
+      } else {
+        await _room!.localParticipant?.setMicrophoneEnabled(true);
+        state.value = GameMicState.open;
+      }
       _syncPresence();
       return null;
     } catch (e) {
@@ -112,6 +155,8 @@ class GameMicService {
       state.value = GameMicState.off;
       otherSpeaking.value = false;
       otherPresent.value = false;
+      opponentMuted.value = false;
+      iAmSpeaking.value = false;
       return AppSettings.instance.t('gameMicUnavailable');
     } finally {
       _busy = false;
@@ -121,6 +166,12 @@ class GameMicService {
   Future<String?> _setMuted(bool mute) async {
     final lp = _room?.localParticipant;
     if (lp == null) return null;
+    if (!mute) {
+      final permission = await Permission.microphone.request();
+      if (!permission.isGranted) {
+        return AppSettings.instance.t('gameMicPermission');
+      }
+    }
     _busy = true;
     // Signe a chanje touswit, apre sa LiveKit konfime.
     state.value = mute ? GameMicState.muted : GameMicState.open;
@@ -140,11 +191,20 @@ class GameMicService {
     l
       ..on<lk.ActiveSpeakersChangedEvent>((e) {
         final myIdentity = room.localParticipant?.identity;
-        otherSpeaking.value =
+        otherSpeaking.value = !opponentMuted.value &&
             e.speakers.any((p) => p.identity != myIdentity);
+        iAmSpeaking.value =
+            e.speakers.any((p) => p.identity == myIdentity);
         _syncPresence();
       })
       ..on<lk.ParticipantConnectedEvent>((_) => _syncPresence())
+      ..on<lk.TrackSubscribedEvent>((e) {
+        // Advèsè muet: nouvo tras odyo li a rete fèmen tou.
+        if (opponentMuted.value && e.track is lk.RemoteAudioTrack) {
+          unawaited(e.publication.disable());
+        }
+        _syncPresence();
+      })
       ..on<lk.ParticipantDisconnectedEvent>((_) {
         otherSpeaking.value = false;
         _syncPresence();
@@ -172,6 +232,8 @@ class GameMicService {
     state.value = GameMicState.off;
     otherSpeaking.value = false;
     otherPresent.value = false;
+    opponentMuted.value = false;
+    iAmSpeaking.value = false;
     await _disposeRoom(room, listener);
   }
 
@@ -191,14 +253,14 @@ class GameMicService {
 
 /// Bouton mikwo a: signe klè louvri/fèmen, ti sèk vèt lè
 /// advèsè a prezan, li bat lè advèsè a ap pale.
-class GameMicButton extends StatelessWidget {
-  const GameMicButton({super.key, required this.sessionId});
+class GameVoiceButton extends StatelessWidget {
+  const GameVoiceButton({super.key, required this.sessionId});
 
   final String sessionId;
 
   @override
   Widget build(BuildContext context) {
-    final service = GameMicService.instance;
+    final service = GameVoiceService.instance;
     final t = AppSettings.instance.t;
     return ValueListenableBuilder<GameMicState>(
       valueListenable: service.state,
@@ -213,7 +275,10 @@ class GameMicButton extends StatelessWidget {
           GameMicState.connecting => t('gameMicConnecting'),
           GameMicState.off => t('gameMicOpen'),
         };
-        return Semantics(
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
           button: true,
           label: label,
           child: Padding(
@@ -290,8 +355,53 @@ class GameMicButton extends StatelessWidget {
               ],
             ),
           ),
+            ),
+            // Muet advèsè a: ti bouton son bò mikwo a, sèlman
+            // lè vwa jwèt la konekte.
+            if (mine && service.isConnected)
+              ValueListenableBuilder<bool>(
+                valueListenable: service.opponentMuted,
+                builder: (context, muted, _) => Semantics(
+                  button: true,
+                  label: muted
+                      ? t('gameUnmuteOpponent')
+                      : t('gameMuteOpponent'),
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Material(
+                      color: muted
+                          ? const Color(0xFFD92D20).withValues(alpha: 0.12)
+                          : const Color(0xFF2F7CF6).withValues(alpha: 0.12),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => service.toggleOpponentMute(),
+                        child: SizedBox(
+                          width: 42,
+                          height: 42,
+                          child: Icon(
+                            muted
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            size: 22,
+                            color: muted
+                                ? const Color(0xFFD92D20)
+                                : const Color(0xFF2F7CF6),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         );
       },
     );
   }
 }
+
+
+/// Ansyen non an rete kòm alias (tès/kòd anvan brief la).
+typedef GameMicButton = GameVoiceButton;
+typedef GameMicService = GameVoiceService;

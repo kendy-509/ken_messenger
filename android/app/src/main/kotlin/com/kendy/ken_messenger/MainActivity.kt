@@ -148,7 +148,23 @@ class MainActivity : FlutterActivity() {
         // aktive l anvan viewer a, dezaktive l apre.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/secure")
             .setMethodCallHandler { call, result ->
-                if (call.method == "setSecure") {
+                if (call.method == "setKeepScreenOn") {
+                    // Apèl videyo sèlman: ekran an pa etenn pandan
+                    // apèl la. Dart dezaktive l lè apèl la fini.
+                    val keep = call.argument<Boolean>("keep") ?: false
+                    runOnUiThread {
+                        if (keep) {
+                            window.addFlags(
+                                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                            )
+                        } else {
+                            window.clearFlags(
+                                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                            )
+                        }
+                    }
+                    result.success(true)
+                } else if (call.method == "setSecure") {
                     val secure = call.argument<Boolean>("secure") ?: false
                     runOnUiThread {
                         if (secure) {
