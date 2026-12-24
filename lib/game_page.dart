@@ -10,7 +10,9 @@ import 'game_service.dart';
 import 'kat_page.dart';
 import 'knife_page.dart';
 import 'kesyon_page.dart';
+import 'game_mic.dart';
 import 'ludo_page.dart';
+import 'morpion_page.dart';
 import 'vrai_page.dart';
 import 'nav.dart';
 
@@ -74,6 +76,8 @@ class _GamePageState extends State<GamePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // Kite paj jwèt la: mikwo a fèmen nèt, okenn koneksyon rete.
+    GameMicService.instance.disconnect();
     super.dispose();
   }
 
@@ -156,6 +160,10 @@ class _GamePageState extends State<GamePage>
                 style:
                     const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
             actions: [
+              // Mikwo an tan reyèl nan tout jwèt yo: peze pou
+              // pale, peze ankò pou fèmen (signe a chanje).
+              if (liveSession != null)
+                GameMicButton(sessionId: liveSession.id),
               // Bouton Kite anlè bò Jeux la, toujou aksesib
               // pandan pati a ap jwe, san defile anba.
               if (liveSession != null)
@@ -249,6 +257,15 @@ class _GamePageState extends State<GamePage>
             onTap: () => _run(() => GameService.instance
                 .invite(widget.conversationId, game: 'knife_hit')),
           ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const MorpionLogo(),
+            title: t('gameMorpion'),
+            subtitle: t('morpionSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'morpion')),
+          ),
         ]
         else ...[
           _gameCard(
@@ -312,6 +329,15 @@ class _GamePageState extends State<GamePage>
             enabled: true,
             onTap: () => _run(() => GameService.instance
                 .invite(widget.conversationId, game: 'knife_hit')),
+          ),
+          const SizedBox(height: 10),
+          _gameCard(
+            logo: const MorpionLogo(),
+            title: t('gameMorpion'),
+            subtitle: t('morpionSubtitle'),
+            enabled: true,
+            onTap: () => _run(() => GameService.instance
+                .invite(widget.conversationId, game: 'morpion')),
           ),
         ],
       ],
@@ -432,6 +458,35 @@ class _GamePageState extends State<GamePage>
     // (Kendy 2026-12-20). Pa gen ListView: tablo a pran wotè
     // ki rete a, aksyon yo anba, Quitter la partie anlè a rete
     // nòmal jan l ye a.
+    // Morpion 5: tab la chita sou tout ekran an san defile
+    // (Kendy 2026-12-24), okenn ListView, aksyon yo anba.
+    if (s.isMorpion &&
+        (s.isActive || s.isFinished || s.status == 'abandoned')) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+        child: Column(
+          children: [
+            Expanded(
+              child: MorpionTable(
+                key: ValueKey('morpion-${s.id}'),
+                dark: widget.dark,
+                session: s,
+                myName: widget.myName,
+                otherName: widget.otherName,
+                myPhotoUrl: widget.myPhotoUrl,
+                otherPhotoUrl: widget.otherPhotoUrl,
+              ),
+            ),
+            if (s.status == 'abandoned') ...[
+              const SizedBox(height: 10),
+              _messageCard(Icons.flag_rounded, t('gameAbandoned')),
+            ],
+            const SizedBox(height: 10),
+            ..._actions(s),
+          ],
+        ),
+      );
+    }
     if (s.isBalon &&
         (s.isActive || s.isFinished || s.status == 'abandoned')) {
       return Padding(
@@ -463,7 +518,7 @@ class _GamePageState extends State<GamePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
       children: [
-        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai && !s.isLudo && !s.isKnife) || s.isInvited) ...[
+        if ((!s.isKat && !s.isBalon && !s.isKesyon && !s.isVrai && !s.isLudo && !s.isKnife && !s.isMorpion) || s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
