@@ -5812,7 +5812,9 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
             ),
         ],
       ),
-      body: Center(
+      body: SafeArea(
+        top: false,
+        child: Center(
         child: _error
             ? const Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.error_outline_rounded,
@@ -5839,6 +5841,7 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
                       child: VideoPlayer(controller),
                     ),
                   ),
+        ),
       ),
     );
   }
@@ -5873,12 +5876,18 @@ class _PhotoViewerPage extends StatelessWidget {
           ),
         ],
       ),
-      body: Center(
-        child: InteractiveViewer(
-          child: CachedNetImage(
-            url: url,
-            fit: BoxFit.contain,
-            cacheWidth: 1440,
+      // SafeArea anba: ba navigasyon Android la pa janm koupe
+      // ni defòme anba foto a (Kendy 2026-12-26); foto antye
+      // an contain nan espas ki rete a.
+      body: SafeArea(
+        top: false,
+        child: SizedBox.expand(
+          child: InteractiveViewer(
+            child: CachedNetImage(
+              url: url,
+              fit: BoxFit.contain,
+              cacheWidth: 1440,
+            ),
           ),
         ),
       ),

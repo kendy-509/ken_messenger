@@ -83,6 +83,8 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
       0; // 0 Tout, 1 Aksyon, 2 Estrateji, 3 Kat (Koup = tab la sèlman)
   bool _forceHub = false;
   String? _liveSessionId;
+  String? _selfLeftId;
+  String? _opponentLeftId;
   String? _expiredSessionId;
   String? _voiceSessionId;
 
@@ -170,6 +172,24 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 !session.isStaleActive
             ? session
             : null;
+        // Advèsè a kite Katapilt/Duel: lòt la soti tou
+        // otomatikman, mesaj klè, pa rete bloke nan batay la.
+        if (session != null &&
+            (session.isKatapilt || session.isDuel) &&
+            session.status == 'abandoned' &&
+            _liveSessionId == session.id &&
+            _selfLeftId != session.id &&
+            _opponentLeftId != session.id) {
+          _opponentLeftId = session.id;
+          _forceHub = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(t('gameOpponentLeft'))),
+              );
+            }
+          });
+        }
         if (liveSession != null) {
           if (_liveSessionId != liveSession.id) {
             _liveSessionId = liveSession.id;
@@ -205,20 +225,20 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         final katapiltSession = liveSession ?? (showResult ? session : null);
         if (katapiltSession != null &&
             katapiltSession.isKatapilt &&
-            (katapiltSession.isActive ||
-                katapiltSession.isFinished ||
-                katapiltSession.status == 'abandoned')) {
+            (katapiltSession.isActive || katapiltSession.isFinished)) {
           return KatapiltTable(
             key: ValueKey('katapilt-${katapiltSession.id}'),
             session: katapiltSession,
             myName: widget.myName,
             otherName: widget.otherName,
             onLeave: () => _run(() async {
+              _selfLeftId = katapiltSession.id;
               final left = await GameService.instance.leave(katapiltSession.id);
               if (mounted) setState(() => _forceHub = true);
               return left;
             }),
             onOtherGames: () => _run(() async {
+              _selfLeftId = katapiltSession.id;
               final left = await GameService.instance.leave(katapiltSession.id);
               if (mounted) setState(() => _forceHub = true);
               return left;
@@ -233,20 +253,20 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         final duelSession = liveSession ?? (showResult ? session : null);
         if (duelSession != null &&
             duelSession.isDuel &&
-            (duelSession.isActive ||
-                duelSession.isFinished ||
-                duelSession.status == 'abandoned')) {
+            (duelSession.isActive || duelSession.isFinished)) {
           return DuelTable(
             key: ValueKey('duel-${duelSession.id}'),
             session: duelSession,
             myName: widget.myName,
             otherName: widget.otherName,
             onLeave: () => _run(() async {
+              _selfLeftId = duelSession.id;
               final left = await GameService.instance.leave(duelSession.id);
               if (mounted) setState(() => _forceHub = true);
               return left;
             }),
             onOtherGames: () => _run(() async {
+              _selfLeftId = duelSession.id;
               final left = await GameService.instance.leave(duelSession.id);
               if (mounted) setState(() => _forceHub = true);
               return left;
@@ -390,8 +410,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
     final all = <_HubGame>[
       g('katapilt', 0, const KatapiltLogo(), t('gameKatapilt'),
           t('katapiltSubtitle')),
-      g('duel_twati', 0, const DuelLogo(), t('gameDuel'),
-          t('duelSubtitle')),
+      g('duel_twati', 0, const DuelLogo(), t('gameDuel'), t('duelSubtitle')),
       g('knife_hit', 0, const KnifeLogo(), t('gameKnife'), t('knifeSubtitle')),
       g('balon', 0, const BalonLogo(), t('gameBalon'), t('balonSubtitle')),
       g('morpion', 1, const MorpionLogo(), t('gameMorpion'),

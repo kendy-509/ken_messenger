@@ -1071,7 +1071,7 @@ class _KatapiltTableState extends State<KatapiltTable>
                             ),
                           ),
                         if (st.isFinished &&
-                            (_finishAt == null || _time - _finishAt! > 2.1))
+                            (_finishAt == null || _time - _finishAt! > 1.95))
                           Positioned.fill(
                             child: Container(
                               color: Colors.black.withValues(alpha: 0.45),
@@ -1958,18 +1958,45 @@ class _KatapiltPainter extends CustomPainter {
     final x = cx - facing * 50;
     final winner = pose == 'winner';
     final loser = pose == 'loser';
-    // Pwogrè defèt la: bese tèt anvan, apre tonbe nèt.
-    final bow = loser ? (poseT / 0.55).clamp(0, 1).toDouble() : 0.0;
-    final fall = loser ? ((poseT - 0.45) / 0.75).clamp(0, 1).toDouble() : 0.0;
-    final jump = winner ? -math.sin(poseT * 6).abs() * 20 : 0.0;
+    // Pwogrè defèt la (Kendy 2026-12-26): viktwa a deklare
+    // sèlman lè moun nan tonbe atè epi touche atè a. Bese
+    // tèt anvan, apre tonbe ak gravite jous groundY, woule
+    // atè a; kat viktwa a tann touche a (1,7 s + repo).
+    final bow = loser ? (poseT / 0.4).clamp(0, 1).toDouble() : 0.0;
+    final fall = loser ? ((poseT - 0.4) / 1.3).clamp(0, 1).toDouble() : 0.0;
+    final touchedGround = fall >= 1;
+    final jump =
+        winner && poseT > 1.7 ? -math.sin((poseT - 1.7) * 6).abs() * 20 : 0.0;
     final bob =
         (winner || loser) ? jump : math.sin(time * 2.2 + (left ? 0 : 2)) * 1.6;
     canvas.save();
     if (fall > 0) {
-      final ease = fall * fall * (3 - 2 * fall);
-      canvas.translate(x, feetY);
-      canvas.rotate(-facing * ease * 1.25);
-      canvas.translate(-x, -feetY + ease * 6);
+      // Tonbe ak gravite (akselerasyon) depi platfòm la jous
+      // atè a, woule pandan l ap tonbe, repoze atè a.
+      final drop = (KatapiltRules.groundY - feetY).clamp(0, 400).toDouble();
+      final dyFall = drop * fall * fall;
+      final rot = (fall * fall * (3 - 2 * fall)) * 1.35;
+      // Tonbe nan direksyon mitan teren an, pa deyò ekran an.
+      final fallX = x + facing * fall * 230;
+      canvas.translate(fallX, feetY + dyFall);
+      canvas.rotate(-facing * rot);
+      canvas.translate(-x, -(feetY + dyFall));
+      if (touchedGround) {
+        // Pousyè touche atè a.
+        final dustPaint = Paint()
+          ..color = const Color(0xFFD6C7A8).withValues(alpha: 0.55);
+        for (var i = 0; i < 5; i++) {
+          canvas.drawOval(
+            Rect.fromCenter(
+              center: Offset(x + facing * 230 - 34 + i * 17,
+                    KatapiltRules.groundY + 4),
+              width: 26,
+              height: 9,
+            ),
+            dustPaint,
+          );
+        }
+      }
     }
     final skin = Paint()..color = const Color(0xFF8D5524);
     final tunic = Paint()

@@ -482,5 +482,29 @@ void main() {
           matchesGoldenFile('goldens/katapilt-viktwa.png'));
       await tester.pump(const Duration(milliseconds: 1600));
     });
+
+    testWidgets('viktwa sèlman lè moun nan touche atè a', (tester) async {
+      final updates = StreamController<KatapiltState>();
+      addTearDown(updates.close);
+      await pumpBattle(tester, updates: updates);
+      updates.add(katState(
+        seq: 2,
+        hpO: List.filled(37, 0),
+        status: 'finished',
+        winnerId: 'a',
+      ));
+      // Pandan l ap tonbe: okenn kat viktwa poko.
+      await pumpSteps(tester, 1000);
+      expect(find.text('OU GENYEN !'), findsNothing);
+      // Li touche atè a (~1,7 s): foto tonbe-atè a, kat la
+      // poko parèt (repo kout anvan deklarasyon an).
+      await pumpSteps(tester, 800);
+      await expectLater(find.byType(KatapiltTable),
+          matchesGoldenFile('goldens/katapilt-tonbe-ate.png'));
+      expect(find.text('OU GENYEN !'), findsNothing);
+      // Apre touche a: kat viktwa a deklare.
+      await pumpSteps(tester, 600);
+      expect(find.text('OU GENYEN !'), findsOneWidget);
+    });
   });
 }
