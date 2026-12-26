@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'cached_image.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
+import 'ui_polish.dart';
 import 'voice_room_service.dart';
 
 /// Vag 4 — #14 Salon Vwa: paj lis salon aktif yo + kreyasyon
@@ -15,8 +16,11 @@ import 'voice_room_service.dart';
 /// Tèks nouvo yo an fransè sèlman (règ Vag 3/4).
 const Color _bg = Color(0xFF0B0B0D);
 const Color _card = Color(0xFF17171B);
-const Color _accent = Color(0xFF22C55E);
-const Color _danger = Color(0xFFDC2626);
+
+/// Vèt sèlman pou salon aktif/apèl, aksan pou aksyon prensipal,
+/// wouj sèlman pou danje (Upgrade 10/10 pati C).
+const Color _accent = KenDesign.callGreen;
+const Color _danger = KenDesign.danger;
 
 void _snack(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(
@@ -129,17 +133,19 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
       appBar: AppBar(
         backgroundColor: _bg,
         foregroundColor: Colors.white,
-        title: const Text('Salons vocaux'),
+        title: Text('Salons vocaux',
+            style: KenDesign.title(size: 21, color: Colors.white)),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: _accent,
+        backgroundColor: KenDesign.accent,
         foregroundColor: Colors.white,
         onPressed: _create,
         icon: const Icon(Icons.add),
         label: const Text('Créer un salon'),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _accent))
+          ? const Center(
+              child: CircularProgressIndicator(color: KenDesign.accent))
           : _error != null
               ? _empty(_error!, retry: true)
               : _rooms.isEmpty
@@ -208,18 +214,14 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.graphic_eq_rounded, color: _accent),
-                  const SizedBox(width: 10),
+                  const KenEqualizer(size: 44),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       summary.room.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: KenDesign.title(size: 18, color: Colors.white),
                     ),
                   ),
                   Container(
@@ -234,6 +236,7 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
                     child: const Text(
                       'Actif',
                       style: TextStyle(
+                        fontFamily: KenDesign.sans,
                         color: _accent,
                         fontWeight: FontWeight.w700,
                         fontSize: 12,
@@ -245,7 +248,7 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  for (final m in summary.members.take(6))
+                  for (final m in summary.members.take(4))
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: _avatar(m, 34),
@@ -254,8 +257,45 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
                   Expanded(
                     child: Text(
                       '${summary.members.length} membres'
-                      '${inside > 0 ? ' · $inside dans le salon' : ''}',
-                      style: const TextStyle(color: Colors.white60),
+                      '${inside > 0 ? ' · $inside dedans' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: KenDesign.sans,
+                        color: Colors.white60,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  // Rejoindre sou kat la menm: vèt salon aktif la.
+                  FilledButton.icon(
+                    key: const ValueKey('room-join'),
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => VoiceRoomPage(summary: summary),
+                        ),
+                      );
+                      await _load();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _accent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    icon: const Icon(Icons.mic_rounded, size: 17),
+                    label: const Text(
+                      'Rejoindre',
+                      style: TextStyle(
+                        fontFamily: KenDesign.sans,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -389,7 +429,8 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
       appBar: AppBar(
         backgroundColor: _bg,
         foregroundColor: Colors.white,
-        title: const Text('Nouveau salon vocal'),
+        title: Text('Nouveau salon vocal',
+            style: KenDesign.title(size: 20, color: Colors.white)),
       ),
       body: Column(
         children: [
@@ -398,7 +439,8 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
             child: TextField(
               controller: _name,
               maxLength: VoiceRoomLogic.maxName,
-              style: const TextStyle(color: Colors.white),
+              style: const TextStyle(
+                  fontFamily: KenDesign.sans, color: Colors.white),
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 hintText: 'Nom du salon',
@@ -431,7 +473,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
           Expanded(
             child: _loading
                 ? const Center(
-                    child: CircularProgressIndicator(color: _accent),
+                    child: CircularProgressIndicator(color: KenDesign.accent),
                   )
                 : _contacts.isEmpty
                     ? Center(
@@ -490,7 +532,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
                             ),
                             trailing: Checkbox(
                               value: chosen,
-                              activeColor: _accent,
+                              activeColor: KenDesign.accent,
                               checkColor: Colors.white,
                               side: const BorderSide(color: Colors.white54),
                               onChanged: full
@@ -524,7 +566,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
                 height: 52,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _accent,
+                    backgroundColor: KenDesign.accent,
                     foregroundColor: Colors.white,
                     disabledBackgroundColor: const Color(0xFF26262E),
                     shape: RoundedRectangleBorder(
@@ -599,6 +641,20 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
     }
   }
 
+  /// Quitter: soti pwòp nan salon an. Konekte/k ap konekte =
+  /// leave() (koupe LiveKit + make prezans deyò), sinon senp retou.
+  /// Pati apèl/sonri jele yo pa touche.
+  Future<void> _quit() async {
+    final session = _service.session.value;
+    final inThisRoom = session.roomId == widget.summary.room.id &&
+        (session.connected || session.connecting);
+    if (inThisRoom) {
+      await _leave();
+    } else if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   Future<void> _leave() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -655,7 +711,8 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
       appBar: AppBar(
         backgroundColor: _bg,
         foregroundColor: Colors.white,
-        title: Text(summary.room.name),
+        title: Text(summary.room.name,
+            style: KenDesign.title(size: 20, color: Colors.white)),
         actions: [
           if (_isHost)
             IconButton(
@@ -675,14 +732,26 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Text(
-                  connected
-                      ? 'Vous êtes dans le salon'
-                      : connecting
-                          ? 'Connexion au salon…'
-                          : '${summary.members.length} membres · '
-                              'salon actif',
-                  style: const TextStyle(color: Colors.white60),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    KenEqualizer(size: 34, active: connected || connecting),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        connected
+                            ? 'Vous êtes dans le salon'
+                            : connecting
+                                ? 'Connexion au salon…'
+                                : '${summary.members.length} membres · '
+                                    'salon actif',
+                        style: const TextStyle(
+                          fontFamily: KenDesign.sans,
+                          color: Colors.white60,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Expanded(
@@ -749,53 +818,104 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                             const SizedBox(width: 12),
                             Expanded(
                               child: SizedBox(
-                                height: 52,
+                                height: 56,
                                 child: ElevatedButton.icon(
+                                  key: const ValueKey('room-quitter'),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: _danger,
                                     foregroundColor: Colors.white,
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
+                                      borderRadius: BorderRadius.circular(16),
                                     ),
                                   ),
-                                  onPressed: _busy ? null : _leave,
-                                  icon: const Icon(Icons.call_end_rounded),
-                                  label: const Text('Quitter'),
+                                  onPressed: _busy ? null : _quit,
+                                  icon: const Icon(
+                                    Icons.call_end_rounded,
+                                    size: 22,
+                                  ),
+                                  label: const Text(
+                                    'Quitter',
+                                    style: TextStyle(
+                                      fontFamily: KenDesign.sans,
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ],
                         )
-                      : SizedBox(
-                          width: double.infinity,
-                          height: 52,
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _accent,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            onPressed: (_busy || connecting) ? null : _join,
-                            icon: connecting
-                                ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: Colors.white,
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 56,
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _accent,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
                                     ),
-                                  )
-                                : const Icon(Icons.mic_rounded),
-                            label: Text(
-                              connecting ? 'Connexion…' : 'Rejoindre',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
+                                  ),
+                                  onPressed:
+                                      (_busy || connecting) ? null : _join,
+                                  icon: connecting
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Icon(Icons.mic_rounded),
+                                  label: Text(
+                                    connecting ? 'Connexion…' : 'Rejoindre',
+                                    style: const TextStyle(
+                                      fontFamily: KenDesign.sans,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              height: 56,
+                              child: OutlinedButton.icon(
+                                key: const ValueKey('room-quitter'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: _danger,
+                                  side: const BorderSide(
+                                    color: _danger,
+                                    width: 1.6,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                  ),
+                                ),
+                                onPressed: _busy ? null : _quit,
+                                icon: const Icon(
+                                  Icons.call_end_rounded,
+                                  size: 21,
+                                ),
+                                label: const Text(
+                                  'Quitter',
+                                  style: TextStyle(
+                                    fontFamily: KenDesign.sans,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                 ),
               ),
@@ -816,7 +936,8 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
       mainAxisSize: MainAxisSize.min,
       children: [
         AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: kenMotionDuration(context, 200),
+          curve: Curves.easeOutBack,
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
             shape: BoxShape.circle,
@@ -850,6 +971,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
+                  fontFamily: KenDesign.sans,
                   color: speaking ? _accent : Colors.white,
                   fontWeight: speaking ? FontWeight.w800 : FontWeight.w600,
                   fontSize: 13,

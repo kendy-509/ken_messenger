@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'offline_media_cache.dart';
 import 'r2_media_service.dart';
 import 'vag4_service.dart';
 
@@ -96,11 +98,38 @@ class VoicePlayerService {
                   })>
               q) =>
       _queue = q;
+  String get _uid {
+    try {
+      return Supabase.instance.client.auth.currentUser?.id ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Kach offline la mare ak kont lan (user_id + message_id);
+  /// ansyen voice_cache la rete kòm rezèv lekti sèlman.
   Future<File> _cacheFile(String id) async {
+    final uid = _uid;
+    if (uid.isNotEmpty) {
+      return OfflineMediaCache.instance
+          .fileFor(uid, 'voice', id, extension: 'm4a');
+    }
     final dir = await getApplicationDocumentsDirectory();
     final d = Directory('${dir.path}/voice_cache');
     await d.create(recursive: true);
     return File('${d.path}/$id.m4a');
+  }
+
+  Future<File?> _cachedVoice(String id) async {
+    final uid = _uid;
+    if (uid.isNotEmpty) {
+      final hit = await OfflineMediaCache.instance
+          .cachedFile(uid, 'voice', id, extension: 'm4a');
+      if (hit != null) return hit;
+    }
+    final legacy = await _cacheFile(id);
+    if (await legacy.exists() && await legacy.length() > 0) return legacy;
+    return null;
   }
 
   Future<String?> _resolveRetry(String? url) async {
@@ -184,10 +213,11 @@ class VoicePlayerService {
         String? playPath = localPath;
         String? resolvedUrl;
         final cache = await _cacheFile(messageId);
-        if ((playPath == null || playPath.isEmpty) &&
-            await cache.exists() &&
-            await cache.length() > 0) {
-          playPath = cache.path;
+        // Fichye lokal la anvan rezo a: si l egziste, okenn
+        // refresh URL siyé pa fèt, okenn snackbar erè offline.
+        if (playPath == null || playPath.isEmpty) {
+          final hit = await _cachedVoice(messageId);
+          if (hit != null) playPath = hit.path;
         }
         if (playPath == null || playPath.isEmpty) {
           resolvedUrl = url != null ? await _resolveRetry(url) : null;

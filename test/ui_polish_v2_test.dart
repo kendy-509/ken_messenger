@@ -47,6 +47,19 @@ void main() {
     await load('Roboto', 'Roboto-Regular.ttf');
     await load('Roboto', 'Roboto-Bold.ttf');
     await load('MaterialIcons', 'MaterialIcons-Regular.otf');
+    // Tit serif yo (Upgrade 10/10 pati C): chaje Noto Serif sistèm lan
+    // si l la, sinon golden yo ta montre ba nwa olye tit la.
+    for (final f in [
+      '/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf',
+      '/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf',
+    ]) {
+      if (File(f).existsSync()) {
+        final loader = FontLoader('serif')
+          ..addFont(
+              File(f).readAsBytes().then((b) => ByteData.sublistView(b)));
+        await loader.load();
+      }
+    }
     AppSettings.instance.language.value = 'ht';
     AudioplayersPlatformInterface.instance = _FakeAudioplayersPlatform();
     SharedPreferences.setMockInitialValues({});

@@ -90,12 +90,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     centerTitle: true,
                     title: Text(
                       t('profile'),
-                      style: TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        color: fg,
-                      ),
+                      style: KenDesign.title(size: 20, color: fg),
                     ),
                     flexibleSpace: IgnorePointer(
                       child: ClipRect(
@@ -420,6 +415,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                   ),
                                 ],
                               ),
+                              // Zòn Danje: Supprimer compte la la
+                              // sèlman (pa nan Sekirite ankò).
                               _SectionTitle(t('dangerZone'), fg),
                               _Group(
                                 dark: dark,
@@ -431,12 +428,6 @@ class _ProfilePageState extends State<ProfilePage> {
                                     danger: true,
                                     onTap: () => _confirmLogout(context),
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              _Group(
-                                dark: dark,
-                                children: [
                                   _Row(
                                     dark: dark,
                                     icon: Icons.delete_forever_rounded,
@@ -580,7 +571,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = danger
-        ? const Color(0xFFE5484D)
+        ? KenDesign.danger
         : (dark ? Colors.white : const Color(0xFF111114));
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
     return KenPressScale(
@@ -1103,26 +1094,38 @@ class _LanguagePageState extends State<LanguagePage> with _SubPageMixin {
 
   @override
   Widget build(BuildContext context) {
-    final t = AppSettings.instance.t;
-    final current = AppSettings.instance.language.value;
-    final entries = AppSettings.languageNames.entries.toList();
-    return scaffold(
-      context,
-      t('language'),
-      ListView(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-        children: [
-          rise(
-            0,
-            gradientHeader(Icons.language_rounded, t('language')),
+    // Tèks la swiv lang aktif la touswit: lè lang lan chanje,
+    // tit la, sous-tit la ak kat yo re-afiche nan nouvo lang lan.
+    return ValueListenableBuilder<String>(
+      valueListenable: AppSettings.instance.language,
+      builder: (context, current, _) {
+        final t = AppSettings.instance.t;
+        final entries = AppSettings.languageNames.entries.toList();
+        return scaffold(
+          context,
+          t('language'),
+          ListView(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+            children: [
+              rise(
+                0,
+                // Pa gen doublon tit ankò: antèt la montre
+                // sous-tit la sèlman (nan lang aktif la), tit
+                // paj la rete anlè.
+                gradientHeader(
+                  Icons.language_rounded,
+                  t('languageSubtitle'),
+                ),
+              ),
+              const SizedBox(height: 14),
+              for (var i = 0; i < entries.length; i++) ...[
+                rise(i + 1, _languageCard(context, entries[i], current)),
+                if (i < entries.length - 1) const SizedBox(height: 12),
+              ],
+            ],
           ),
-          const SizedBox(height: 14),
-          for (var i = 0; i < entries.length; i++) ...[
-            rise(i + 1, _languageCard(context, entries[i], current)),
-            if (i < entries.length - 1) const SizedBox(height: 12),
-          ],
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1158,13 +1161,15 @@ class _LanguagePageState extends State<LanguagePage> with _SubPageMixin {
                 if (!context.mounted) return;
                 safePop(context);
               },
-        child: Container(
+        child: AnimatedContainer(
+          duration: kenMotionDuration(context, 200),
+          curve: Curves.easeOutBack,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
             border: Border.all(
-              color: selected ? const Color(0xFF2F7CF6) : Colors.transparent,
-              width: 1.6,
+              color: selected ? KenDesign.accent : Colors.transparent,
+              width: selected ? 1.8 : 1.0,
             ),
           ),
           child: Row(
@@ -1175,18 +1180,14 @@ class _LanguagePageState extends State<LanguagePage> with _SubPageMixin {
                 child: Text(
                   entry.value,
                   style: TextStyle(
+                    fontFamily: KenDesign.sans,
                     fontSize: 16.5,
                     fontWeight: FontWeight.w700,
                     color: fg,
                   ),
                 ),
               ),
-              if (selected)
-                const Icon(
-                  Icons.check_circle_rounded,
-                  color: Color(0xFF2F7CF6),
-                  size: 25,
-                ),
+              KenCheckPop(selected: selected),
             ],
           ),
         ),
@@ -1778,10 +1779,7 @@ mixin _SubPageMixin {
           onPressed: () => safePop(context),
           icon: Icon(Icons.arrow_back_rounded, color: fg),
         ),
-        title: Text(
-          title,
-          style: TextStyle(fontWeight: FontWeight.w800, color: fg),
-        ),
+        title: Text(title, style: KenDesign.title(size: 20, color: fg)),
       ),
       body: body,
     );
@@ -1839,31 +1837,29 @@ mixin _SubPageMixin {
 
   /// Monte dousman (Motion): kat yo antre youn apre lòt.
   Widget rise(int index, Widget child) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: 420 + index * 90),
-      curve: Curves.easeOutCubic,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.translate(
-          offset: Offset(0, 16 * (1 - value)),
-          child: child,
+    return Builder(
+      builder: (context) => TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: kenMotionDuration(context, 420 + index * 90),
+        curve: Curves.easeOutCubic,
+        builder: (context, value, child) => Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 16 * (1 - value)),
+            child: child,
+          ),
         ),
+        child: child,
       ),
-      child: child,
     );
   }
 
-  /// Gwo kat tit degrade ble/vyolè, menm stil ak Konfidansyalite a.
+  /// Gwo kat tit degrade aksan, menm stil ak Konfidansyalite a.
   Widget gradientHeader(IconData icon, String title, [String? subtitle]) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        gradient: KenDesign.accentGradient,
         borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
@@ -1884,12 +1880,7 @@ mixin _SubPageMixin {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    height: 1.25,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
+                  style: KenDesign.title(size: 19, color: Colors.white),
                 ),
                 if (subtitle != null && subtitle.isNotEmpty) ...[
                   const SizedBox(height: 4),
@@ -1952,10 +1943,60 @@ class _FlagPainter extends CustomPainter {
     }
 
     switch (code) {
-      case 'ht': // Ayiti: ble anwo, wouj anba, kare blan nan mitan.
+      case 'ht':
+        // Vrè drapo Ayiti a, desine nan kòd: ble anwo, wouj
+        // anba, pano blan nan mitan ak anblèm lan — palmye,
+        // kanno yo sou kote, ti drapo yo ak riban anba a.
         rect(0, 0, w, h / 2, const Color(0xFF00209F));
         rect(0, h / 2, w, h / 2, const Color(0xFFD21034));
-        rect(w * 0.36, h * 0.28, w * 0.28, h * 0.44, Colors.white);
+        final px = w * 0.34, py = h * 0.22, pw = w * 0.32, ph = h * 0.56;
+        rect(px, py, pw, ph, Colors.white);
+        final cx = w / 2;
+        // Ti drapo ble/wouj dèyè palmye a.
+        rect(cx - pw * 0.42, py + ph * 0.10, pw * 0.30, ph * 0.16,
+            const Color(0xFF00209F));
+        rect(cx - pw * 0.42, py + ph * 0.26, pw * 0.30, ph * 0.16,
+            const Color(0xFFD21034));
+        rect(cx + pw * 0.12, py + ph * 0.10, pw * 0.30, ph * 0.16,
+            const Color(0xFF00209F));
+        rect(cx + pw * 0.12, py + ph * 0.26, pw * 0.30, ph * 0.16,
+            const Color(0xFFD21034));
+        // Palmye: kòf mawon + fèy vèt yo.
+        final trunk = Paint()
+          ..color = const Color(0xFF7A4A21)
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(
+            Offset(cx, py + ph * 0.78), Offset(cx, py + ph * 0.34), trunk);
+        final leaf = Paint()
+          ..color = const Color(0xFF1E7A34)
+          ..strokeWidth = 1.5
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke;
+        for (final dx in [-0.34, -0.17, 0.0, 0.17, 0.34]) {
+          final path = Path()
+            ..moveTo(cx, py + ph * 0.34)
+            ..quadraticBezierTo(
+              cx + pw * dx,
+              py + ph * 0.08,
+              cx + pw * dx * 1.25,
+              py + ph * 0.30,
+            );
+          canvas.drawPath(path, leaf);
+        }
+        // Kanno yo sou kote palmye a.
+        final cannon = Paint()..color = const Color(0xFF333333);
+        canvas.drawRect(
+            Rect.fromLTWH(cx - pw * 0.44, py + ph * 0.62, pw * 0.30, 2.2),
+            cannon);
+        canvas.drawRect(
+            Rect.fromLTWH(cx + pw * 0.14, py + ph * 0.62, pw * 0.30, 2.2),
+            cannon);
+        canvas.drawCircle(Offset(cx - pw * 0.36, py + ph * 0.74), 1.8, cannon);
+        canvas.drawCircle(Offset(cx + pw * 0.36, py + ph * 0.74), 1.8, cannon);
+        // Riban blan anba anblèm lan.
+        rect(px + pw * 0.08, py + ph * 0.84, pw * 0.84, ph * 0.12,
+            const Color(0xFFF1F1F1));
       case 'en': // Etazini: bann wouj/blan + kare ble ak pwen blan.
         for (var i = 0; i < 7; i++) {
           rect(
@@ -2036,7 +2077,7 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
     final card = dark ? const Color(0xFF17171B) : Colors.white;
-    const blue = Color(0xFF2F7CF6);
+    const blue = KenDesign.accent;
 
     Widget toggle({
       required IconData icon,
@@ -2106,21 +2147,39 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
           child: GestureDetector(
             onTap: _busy ? null : () => _save({'privacy_photo': value}),
             child: AnimatedContainer(
-              duration: kenMotionDuration(context, 220),
-              curve: Curves.easeOutCubic,
+              duration: kenMotionDuration(context, 200),
+              curve: Curves.easeOutBack,
               padding: const EdgeInsets.symmetric(vertical: 13),
               decoration: BoxDecoration(
-                gradient: selected
-                    ? const LinearGradient(
-                        colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
-                      )
-                    : null,
+                gradient: selected ? KenDesign.accentGradient : null,
                 color: selected ? null : card,
                 borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: selected ? KenDesign.accentEnd : Colors.transparent,
+                  width: selected ? 1.8 : 1.0,
+                ),
               ),
               child: Column(
                 children: [
-                  Icon(icon, size: 21, color: selected ? Colors.white : sub),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 21,
+                        color: selected ? Colors.white : sub,
+                      ),
+                      Positioned(
+                        right: -14,
+                        top: -8,
+                        child: KenCheckPop(
+                          selected: selected,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 6),
                   Text(
                     label,
@@ -2147,7 +2206,7 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
         foregroundColor: fg,
         title: Text(
           t('privacySettings'),
-          style: TextStyle(fontWeight: FontWeight.w800, color: fg),
+          style: KenDesign.title(size: 20, color: fg),
         ),
       ),
       body: SafeArea(

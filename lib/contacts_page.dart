@@ -462,6 +462,7 @@ class PersonTile extends StatelessWidget {
     this.isAdmin = false,
     this.grouped = false,
     this.compactActions = false,
+    this.discussionRow = false,
   });
 
   final bool dark;
@@ -497,6 +498,12 @@ class PersonTile extends StatelessWidget {
   final bool grouped;
   final bool compactActions;
 
+  /// Ranje Discussions (Akèy): tape ranje a louvri chat la, kidonk
+  /// bouton Chat la redundan — li retire, sèlman apèl diskre a
+  /// rete adwat, epi non/aperçu a respire. Lis kontak/rechèch la
+  /// kenbe toude bouton yo jan yo te ye a.
+  final bool discussionRow;
+
   @override
   Widget build(BuildContext context) {
     final p = _Palette(dark);
@@ -523,7 +530,10 @@ class PersonTile extends StatelessWidget {
               ),
       child: Container(
         margin: EdgeInsets.only(bottom: grouped ? 0 : 10),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: discussionRow ? 15 : 12,
+        ),
         decoration: BoxDecoration(
           color: grouped ? Colors.transparent : p.card,
           borderRadius: BorderRadius.circular(grouped ? 0 : 22),
@@ -567,7 +577,7 @@ class PersonTile extends StatelessWidget {
                 showPersonIcon: isSameAsPhone,
               ),
             ),
-            const SizedBox(width: 14),
+            SizedBox(width: discussionRow ? 16 : 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -582,7 +592,7 @@ class PersonTile extends StatelessWidget {
                       color: p.fg,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  SizedBox(height: discussionRow ? 5 : 2),
                   if (subtitleMasked)
                     Container(
                       width: 118,
@@ -609,7 +619,9 @@ class PersonTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
+                              fontFamily: KenDesign.sans,
                               fontSize: 13.5,
+                              height: 1.25,
                               fontStyle: FontStyle.italic,
                               color: p.sub,
                             ),
@@ -623,7 +635,9 @@ class PersonTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13.5,
+                        fontFamily: KenDesign.sans,
+                        fontSize: discussionRow ? 14 : 13.5,
+                        height: 1.25,
                         fontWeight: badgeCount > 0
                             ? FontWeight.w700
                             : FontWeight.normal,
@@ -643,17 +657,18 @@ class PersonTile extends StatelessWidget {
                     const Icon(
                       Icons.push_pin_rounded,
                       size: 15,
-                      color: Color(0xFF2F7CF6),
+                      color: KenDesign.accent,
                     ),
                   if (trailingTime != null)
                     Text(
                       trailingTime!,
                       style: TextStyle(
+                        fontFamily: KenDesign.sans,
                         fontSize: 12,
                         fontWeight: badgeCount > 0
                             ? FontWeight.w700
                             : FontWeight.normal,
-                        color: badgeCount > 0 ? const Color(0xFF2F7CF6) : p.sub,
+                        color: badgeCount > 0 ? KenDesign.accent : p.sub,
                       ),
                     ),
                   if (badgeCount > 0) ...[
@@ -665,12 +680,11 @@ class PersonTile extends StatelessWidget {
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF2F7CF6),
+                        gradient: KenDesign.accentGradient,
                         shape: BoxShape.circle,
                         boxShadow: [
                           BoxShadow(
-                            color:
-                                const Color(0xFF2F7CF6).withValues(alpha: 0.45),
+                            color: KenDesign.accent.withValues(alpha: 0.45),
                             blurRadius: 10,
                             offset: const Offset(0, 3),
                           ),
@@ -680,6 +694,7 @@ class PersonTile extends StatelessWidget {
                         child: Text(
                           badgeCount > 99 ? '99+' : '$badgeCount',
                           style: const TextStyle(
+                            fontFamily: KenDesign.sans,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: Colors.white,
@@ -702,35 +717,63 @@ class PersonTile extends StatelessWidget {
               ),
               const SizedBox(width: 8),
             ],
-            _RoundIcon(
-              dark: dark,
-              icon: Icons.chat_bubble_rounded,
-              tooltip: t('message'),
-              size: compactActions ? 38 : 42,
-              onTap: () => openChat(
-                context,
+            if (!discussionRow) ...[
+              _RoundIcon(
                 dark: dark,
-                name: cleanName,
-                phone: phone,
-                photoUrl: photoUrl,
-                otherId: calleeId,
+                icon: Icons.chat_bubble_rounded,
+                tooltip: t('message'),
+                size: compactActions ? 38 : 42,
+                onTap: () => openChat(
+                  context,
+                  dark: dark,
+                  name: cleanName,
+                  phone: phone,
+                  photoUrl: photoUrl,
+                  otherId: calleeId,
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            _RoundIcon(
-              dark: dark,
-              icon: Icons.call_rounded,
-              tooltip: t('call'),
-              size: compactActions ? 38 : 42,
-              onTap: () => CallService.instance.startCall(
-                context: context,
-                callType: CallType.audio,
-                phone: phone,
-                calleeId: calleeId,
-                displayName: cleanName,
-                photoUrl: photoUrl,
+              const SizedBox(width: 8),
+            ],
+            // Apèl la: diskre nan Discussions (san sèk blan, vèt
+            // apèl la sèlman), bouton won nòmal lòt kote.
+            if (discussionRow)
+              IconButton(
+                key: const ValueKey('discussion-call'),
+                onPressed: () => CallService.instance.startCall(
+                  context: context,
+                  callType: CallType.audio,
+                  phone: phone,
+                  calleeId: calleeId,
+                  displayName: cleanName,
+                  photoUrl: photoUrl,
+                ),
+                tooltip: t('call'),
+                icon: const Icon(
+                  Icons.call_rounded,
+                  size: 21,
+                  color: KenDesign.callGreen,
+                ),
+                constraints: const BoxConstraints.tightFor(
+                  width: 38,
+                  height: 38,
+                ),
+                padding: EdgeInsets.zero,
+              )
+            else
+              _RoundIcon(
+                dark: dark,
+                icon: Icons.call_rounded,
+                tooltip: t('call'),
+                size: compactActions ? 38 : 42,
+                onTap: () => CallService.instance.startCall(
+                  context: context,
+                  callType: CallType.audio,
+                  phone: phone,
+                  calleeId: calleeId,
+                  displayName: cleanName,
+                  photoUrl: photoUrl,
+                ),
               ),
-            ),
           ],
         ),
       ),

@@ -102,9 +102,9 @@ class GameVoiceService {
           return AppSettings.instance.t('gameMicPermission');
         }
       }
-      final res = await _client.functions
-          .invoke('livekit-token', body: {'game_match_id': sessionId})
-          .timeout(const Duration(seconds: 10));
+      final res = await _client.functions.invoke('livekit-token', body: {
+        'game_match_id': sessionId
+      }).timeout(const Duration(seconds: 10));
       final data = res.data;
       final url = data is Map ? data['url']?.toString() : null;
       final token = data is Map ? data['token']?.toString() : null;
@@ -131,8 +131,7 @@ class GameVoiceService {
       _attachListeners(room, listener);
       await room
           .connect(url, token,
-              connectOptions:
-                  const lk.ConnectOptions(autoSubscribe: true))
+              connectOptions: const lk.ConnectOptions(autoSubscribe: true))
           .timeout(const Duration(seconds: 15));
       _room = room;
       _listener = listener;
@@ -193,8 +192,7 @@ class GameVoiceService {
         final myIdentity = room.localParticipant?.identity;
         otherSpeaking.value = !opponentMuted.value &&
             e.speakers.any((p) => p.identity != myIdentity);
-        iAmSpeaking.value =
-            e.speakers.any((p) => p.identity == myIdentity);
+        iAmSpeaking.value = e.speakers.any((p) => p.identity == myIdentity);
         _syncPresence();
       })
       ..on<lk.ParticipantConnectedEvent>((_) => _syncPresence())
@@ -218,8 +216,7 @@ class GameVoiceService {
 
   void _syncPresence() {
     final room = _room;
-    otherPresent.value =
-        room != null && room.remoteParticipants.isNotEmpty;
+    otherPresent.value = room != null && room.remoteParticipants.isNotEmpty;
   }
 
   /// Kite paj jwèt la / sesyon an fini: fèmen tout bagay.
@@ -254,9 +251,19 @@ class GameVoiceService {
 /// Bouton mikwo a: signe klè louvri/fèmen, ti sèk vèt lè
 /// advèsè a prezan, li bat lè advèsè a ap pale.
 class GameVoiceButton extends StatelessWidget {
-  const GameVoiceButton({super.key, required this.sessionId});
+  const GameVoiceButton({
+    super.key,
+    required this.sessionId,
+    this.compact = false,
+  });
 
   final String sessionId;
+
+  /// Katapilt: mikwo a chita anndan sèk zouti a deja — pa gen
+  /// dezyèm sèk sipèpoze, pa gen ikòn ble muet advèsè a bò
+  /// kote l (li te sipèpoze Mikwo/Rekòmanse), pa gen spinner
+  /// ble. Sèlman ikòn mikwo a + ti pwen prezans vèt la.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -279,93 +286,96 @@ class GameVoiceButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Semantics(
-          button: true,
-          label: label,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Material(
-                  color: open
-                      ? const Color(0xFF16A34A)
-                      : const Color(0xFFD92D20).withValues(alpha: 0.12),
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: connecting
-                        ? null
-                        : () async {
-                            final error = await service.toggle(sessionId);
-                            if (error != null && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(error)));
-                            }
-                          },
-                    child: SizedBox(
-                      width: 42,
-                      height: 42,
-                      child: connecting
-                          ? const Padding(
-                              padding: EdgeInsets.all(11),
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2.4,
-                                  color: Color(0xFF2F7CF6)),
-                            )
-                          : Icon(
-                              open
-                                  ? Icons.mic_rounded
-                                  : Icons.mic_off_rounded,
-                              size: 22,
-                              color: open
-                                  ? Colors.white
-                                  : const Color(0xFFD92D20),
-                            ),
-                    ),
-                  ),
-                ),
-                // Advèsè a konekte sou mikwo a tou: ti pwen vèt,
-                // li vin gwo lè l ap pale.
-                if (mine && service.isConnected)
-                  ValueListenableBuilder<bool>(
-                    valueListenable: service.otherPresent,
-                    builder: (context, present, _) => present
-                        ? ValueListenableBuilder<bool>(
-                            valueListenable: service.otherSpeaking,
-                            builder: (context, speaking, _) =>
-                                Positioned(
-                              right: -1,
-                              top: -1,
-                              child: AnimatedContainer(
-                                duration:
-                                    const Duration(milliseconds: 180),
-                                width: speaking ? 15 : 11,
-                                height: speaking ? 15 : 11,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF22C55E),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                      color: Colors.white, width: 2),
+              button: true,
+              label: label,
+              child: Padding(
+                padding: EdgeInsets.only(right: compact ? 0 : 8),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Material(
+                      color: compact
+                          ? Colors.transparent
+                          : open
+                              ? const Color(0xFF16A34A)
+                              : const Color(0xFFD92D20).withValues(alpha: 0.12),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: connecting
+                            ? null
+                            : () async {
+                                final error = await service.toggle(sessionId);
+                                if (error != null && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(error)));
+                                }
+                              },
+                        child: SizedBox(
+                          width: 42,
+                          height: 42,
+                          child: connecting
+                              ? Padding(
+                                  padding: const EdgeInsets.all(11),
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.4,
+                                      color: compact
+                                          ? Colors.white
+                                          : const Color(0xFF2F7CF6)),
+                                )
+                              : Icon(
+                                  open
+                                      ? Icons.mic_rounded
+                                      : Icons.mic_off_rounded,
+                                  size: 22,
+                                  color: open
+                                      ? (compact
+                                          ? const Color(0xFF4ADE80)
+                                          : Colors.white)
+                                      : const Color(0xFFD92D20),
                                 ),
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
-          ),
+                        ),
+                      ),
+                    ),
+                    // Advèsè a konekte sou mikwo a tou: ti pwen vèt,
+                    // li vin gwo lè l ap pale.
+                    if (mine && service.isConnected)
+                      ValueListenableBuilder<bool>(
+                        valueListenable: service.otherPresent,
+                        builder: (context, present, _) => present
+                            ? ValueListenableBuilder<bool>(
+                                valueListenable: service.otherSpeaking,
+                                builder: (context, speaking, _) => Positioned(
+                                  right: -1,
+                                  top: -1,
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    width: speaking ? 15 : 11,
+                                    height: speaking ? 15 : 11,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF22C55E),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                          color: Colors.white, width: 2),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+              ),
             ),
             // Muet advèsè a: ti bouton son bò mikwo a, sèlman
             // lè vwa jwèt la konekte.
-            if (mine && service.isConnected)
+            if (!compact && mine && service.isConnected)
               ValueListenableBuilder<bool>(
                 valueListenable: service.opponentMuted,
                 builder: (context, muted, _) => Semantics(
                   button: true,
-                  label: muted
-                      ? t('gameUnmuteOpponent')
-                      : t('gameMuteOpponent'),
+                  label:
+                      muted ? t('gameUnmuteOpponent') : t('gameMuteOpponent'),
                   child: Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: Material(
@@ -400,7 +410,6 @@ class GameVoiceButton extends StatelessWidget {
     );
   }
 }
-
 
 /// Ansyen non an rete kòm alias (tès/kòd anvan brief la).
 typedef GameMicButton = GameVoiceButton;

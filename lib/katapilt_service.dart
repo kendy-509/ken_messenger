@@ -78,9 +78,11 @@ class KatapiltRules {
     );
   }
 
-  static ({double x, double y}) launchOrigin(bool left) {
+  /// Orijin kanonik la: devan katapilt la (bò sant la), epi
+  /// [dy] desann li ak wotè kay la lè etaj anlè yo efondre.
+  static ({double x, double y}) launchOrigin(bool left, {double dy = 0}) {
     final facing = left ? 1 : -1;
-    return (x: towerCx(left) + facing * 36, y: slabTop - 66);
+    return (x: towerCx(left) + facing * 36, y: slabTop - 66 + dy);
   }
 
   /// Vitès apati ang (degre) + fòs (0..100), menm jan ak
@@ -104,8 +106,9 @@ class KatapiltRules {
     double powerPct, {
     List<double>? hpLeft,
     List<double>? hpRight,
+    double originDy = 0,
   }) {
-    final origin = launchOrigin(left);
+    final origin = launchOrigin(left, dy: originDy);
     final vel = velocity(left, angleDeg, powerPct);
     var x = origin.x;
     var y = origin.y;
@@ -148,9 +151,18 @@ class KatapiltRules {
     for (final left in [true, false]) {
       final hp = left ? hpLeft : hpRight;
       final defs = blocks;
+      // Blok ki pèdi sipò yo efondre: kolizyon an swiv pozisyon
+      // vizyèl yo tonbe a, pa ansyen plas yo nan lè a.
+      final rows = hp == null ? null : settledRows(hp);
       for (var i = 0; i < defs.length; i++) {
         if (hp != null && i < hp.length && hp[i] <= 0) continue;
-        final p = blockPos(defs[i], left);
+        final base = blockPos(defs[i], left);
+        final p = (
+          x: base.x,
+          y: rows == null
+              ? base.y
+              : platformTop - (8 - (rows[i] ?? defs[i].row)) * blockH,
+        );
         final nx = x.clamp(p.x, p.x + blockW);
         final ny = y.clamp(p.y, p.y + blockH);
         final dx = x - nx;
@@ -203,10 +215,86 @@ class KatapiltRules {
     );
   }
 
-  /// Kowòdone kanonik sèvè a (X agoch, O adwat) → ekran mwen
-  /// (mwen toujou agoch): si m O, sèn nan vire miwa.
-  static double screenX(double canonicalX, bool iAmX) =>
+  /// SÈL miwa a: kowòdone kanonik sèvè a (X agoch, O adwat)
+  /// → ekran mwen (mwen toujou agoch, advèsè a adwat). TOUT
+  /// sa ki gen yon X pase la: startX katapilt la, projectileX,
+  /// impactX sèvè a, kolòn blok yo, smokeTrail la. Konsa boulet
+  /// la soti devan katapilt mwen an epi frape devan kay
+  /// advèsè a anvan, sou toude telefòn yo menm jan.
+  static double worldToScreenX(double canonicalX, bool iAmX) =>
       iAmX ? canonicalX : sceneW - canonicalX;
+
+  /// Ansyen non an rete kòm alias (menm miwa a).
+  static double screenX(double canonicalX, bool iAmX) =>
+      worldToScreenX(canonicalX, iAmX);
+
+  /// X ekran kwen agoch yon blok kanonik: rektang lan vire
+  /// miwa tou (sceneW - x - lajè), konsa kolòn devan kay la
+  /// rete devan sou ekran O a tou — domaj la pa parèt dèyè.
+  static double blockScreenX(
+      KatapiltBlockDef b, bool canonicalLeft, bool iAmX) {
+    final x = blockPos(b, canonicalLeft).x;
+    return iAmX ? x : sceneW - x - blockW;
+  }
+
+  /// Orijin tir la sou ekran mwen, apati bò kanonik tirè a.
+  static ({double x, double y}) launchScreenOrigin(bool byX, bool iAmX,
+      {double dy = 0}) {
+    final o = launchOrigin(byX, dy: dy);
+    return (x: worldToScreenX(o.x, iAmX), y: o.y);
+  }
+
+  /// Kolòn devan an (bò sant la) pou yon kay kanonik.
+  static int frontCol(bool canonicalLeft) => canonicalLeft ? 4 : 0;
+
+  /// Efondrèman: ranje vizyèl chak blok vivan apre gravite a.
+  /// Nan chak kolòn, blok vivan yo tonbe jous yo chita sou
+  /// platfòm lan oswa sou blok anba yo — okenn blok pa rete
+  /// pandye nan lè a san sipò. Blok mouri yo bay null.
+  static List<int?> settledRows(List<double> hp) {
+    final defs = blocks;
+    final out = List<int?>.filled(defs.length, null);
+    for (var col = 0; col < 5; col++) {
+      final alive = <int>[
+        for (var i = 0; i < defs.length; i++)
+          if (defs[i].col == col && i < hp.length && hp[i] > 0) i,
+      ]..sort((a, b) => defs[b].row.compareTo(defs[a].row));
+      var row = 7;
+      for (final i in alive) {
+        out[i] = row;
+        row--;
+      }
+    }
+    return out;
+  }
+
+  /// Desant vizyèl (dy) chak blok pou rive nan ranje efondre a.
+  static List<double> settledDy(List<double> hp) {
+    final defs = blocks;
+    final rows = settledRows(hp);
+    return [
+      for (var i = 0; i < defs.length; i++)
+        rows[i] == null ? 0 : (rows[i]! - defs[i].row) * blockH,
+    ];
+  }
+
+  /// Wotè tèt kay la (kolòn mitan yo, kote katapilt/gèrye a
+  /// chita): katapilt la ak gèrye a desann ak li lè etaj anlè
+  /// yo kraze/efondre. Kay vid = platfòm lan.
+  static double towerTopY(List<double> hp) {
+    final defs = blocks;
+    final rows = settledRows(hp);
+    var top = platformTop;
+    for (var i = 0; i < defs.length; i++) {
+      if (defs[i].col < 1 || defs[i].col > 3 || rows[i] == null) continue;
+      final y = platformTop - (8 - rows[i]!) * blockH;
+      if (y < top) top = y;
+    }
+    return top;
+  }
+
+  static double towerTopDy(List<double> hp) =>
+      (towerTopY(hp) - slabTop).clamp(0, platformTop - slabTop).toDouble();
 }
 
 class KatapiltBlockDef {
@@ -334,10 +422,21 @@ class KatapiltState {
 
   static Map<String, int> _ammo(Object? raw) {
     final map = raw is Map ? Map<String, dynamic>.from(raw) : const {};
+    // Plafon dirab: Boulet 24, Eksplozyon 2, Dife max 3. Kliyan
+    // an te deja kòmanse a 3 toupatou (startFire/fresh/fallback),
+    // kidonk yon 4 sou ekran an te ka soti sèlman nan ammo sèvè
+    // a voye a, kliyan an te afiche l jan l ye a. Kounya menm si
+    // sèvè a voye 4, ekran an pa janm montre plis pase 3.
+    int cap(String kind, int start) =>
+        ((map[kind] as num?)?.toInt() ?? start).clamp(0, start);
     return {
-      'normal': (map['normal'] as num?)?.toInt() ?? KatapiltRules.startNormal,
-      'fire': (map['fire'] as num?)?.toInt() ?? KatapiltRules.startFire,
-      'boom': (map['boom'] as num?)?.toInt() ?? KatapiltRules.startBoom,
+      'normal': cap('normal', KatapiltRules.startNormal),
+      // Dife: valè brit sèvè a rete (ka 4 si inisyalizasyon
+      // sèvè a bay 4) pou KatapiltAmmoCap ka retire depase a
+      // epi anpeche yon 4yèm tir; afichaj la plafone a 3.
+      'fire': ((map['fire'] as num?)?.toInt() ?? KatapiltRules.startFire)
+          .clamp(0, 99),
+      'boom': cap('boom', KatapiltRules.startBoom),
     };
   }
 
@@ -348,8 +447,12 @@ class KatapiltState {
       hpO: _hpList(json['hp_o']),
       ammoX: _ammo(json['ammo_x']),
       ammoO: _ammo(json['ammo_o']),
-      shieldX: (json['shield_x'] as num?)?.toInt() ?? KatapiltRules.startShield,
-      shieldO: (json['shield_o'] as num?)?.toInt() ?? KatapiltRules.startShield,
+      shieldX:
+          ((json['shield_x'] as num?)?.toInt() ?? KatapiltRules.startShield)
+              .clamp(0, KatapiltRules.startShield),
+      shieldO:
+          ((json['shield_o'] as num?)?.toInt() ?? KatapiltRules.startShield)
+              .clamp(0, KatapiltRules.startShield),
       shieldUntilX: json['shield_until_x'] == null
           ? null
           : DateTime.tryParse(json['shield_until_x'].toString())?.toLocal(),
@@ -365,6 +468,31 @@ class KatapiltState {
       restartRequestedBy: json['restart_requested_by']?.toString(),
     );
   }
+
+  KatapiltState copyWith({
+    List<double>? hpX,
+    List<double>? hpO,
+    Map<String, int>? ammoX,
+    Map<String, int>? ammoO,
+    String? status,
+    String? winnerId,
+    bool clearWinner = false,
+  }) =>
+      KatapiltState(
+        hpX: hpX ?? this.hpX,
+        hpO: hpO ?? this.hpO,
+        ammoX: ammoX ?? this.ammoX,
+        ammoO: ammoO ?? this.ammoO,
+        shieldX: shieldX,
+        shieldO: shieldO,
+        shieldUntilX: shieldUntilX,
+        shieldUntilO: shieldUntilO,
+        lastShot: lastShot,
+        seq: seq,
+        status: status ?? this.status,
+        winnerId: clearWinner ? null : (winnerId ?? this.winnerId),
+        restartRequestedBy: restartRequestedBy,
+      );
 
   /// Desann minisyon an touswit sou ekran an lè m tire, anvan
   /// repons sèvè a: kontè a pa rete 24/3/2 pandan boulet la
@@ -414,8 +542,16 @@ class KatapiltState {
     return KatapiltState(
       hpX: defs.map((b) => b.maxHp).toList(),
       hpO: defs.map((b) => b.maxHp).toList(),
-      ammoX: const {'normal': 24, 'fire': 3, 'boom': 2},
-      ammoO: const {'normal': 24, 'fire': 3, 'boom': 2},
+      ammoX: const {
+        'normal': KatapiltRules.startNormal,
+        'fire': KatapiltRules.startFire,
+        'boom': KatapiltRules.startBoom,
+      },
+      ammoO: const {
+        'normal': KatapiltRules.startNormal,
+        'fire': KatapiltRules.startFire,
+        'boom': KatapiltRules.startBoom,
+      },
       shieldX: 2,
       shieldO: 2,
       shieldUntilX: null,
@@ -425,6 +561,127 @@ class KatapiltState {
       status: 'active',
       winnerId: null,
     );
+  }
+}
+
+/// Dife max 3 menm si sèvè a inisyalize a 4: depase a
+/// (raw - 3) sonje, kidonk sekans brit 4→3→2→1→0 vin
+/// efikas 3→2→1→0→0 sou ekran an — pa gen 4yèm tir Dife.
+/// Si raw la remonte (Rekòmanse/reset), depase a rekalkile.
+class KatapiltAmmoCap {
+  int _excessX = 0;
+  int _excessO = 0;
+  int? _lastRawX;
+  int? _lastRawO;
+
+  int _effective(int raw, bool x) {
+    final last = x ? _lastRawX : _lastRawO;
+    if (last == null || raw > last) {
+      final excess =
+          raw > KatapiltRules.startFire ? raw - KatapiltRules.startFire : 0;
+      if (x) {
+        _excessX = excess;
+      } else {
+        _excessO = excess;
+      }
+    }
+    if (x) {
+      _lastRawX = raw;
+    } else {
+      _lastRawO = raw;
+    }
+    final excess = x ? _excessX : _excessO;
+    return (raw - excess).clamp(0, KatapiltRules.startFire);
+  }
+
+  KatapiltState apply(KatapiltState st) {
+    Map<String, int> cap(Map<String, int> ammo, bool x) => {
+          ...ammo,
+          'fire': _effective(ammo['fire'] ?? KatapiltRules.startFire, x),
+        };
+    return st.copyWith(ammoX: cap(st.ammoX, true), ammoO: cap(st.ammoO, false));
+  }
+}
+
+/// pendingImpact: nouvo HP/blok sèvè a rete ANNATANT pandan
+/// boulet la nan lè a. Kraze blok + desant HP a fèt sèlman nan
+/// t_impact la (eksplozyon/debri/shake/son/HP lerp ansanm),
+/// pa lè repons sèvè a rive a. Minisyon/boukliye/demann
+/// Rekòmanse yo aplike touswit; sèlman hpX/hpO + fen pati a
+/// (status/winner) tann enpak la.
+class KatapiltImpactGate {
+  KatapiltState? _pending;
+  DateTime? _pendingSince;
+
+  bool get hasPending => _pending != null;
+  KatapiltState? get pending => _pending;
+  DateTime? get pendingSince => _pendingSince;
+
+  static bool _hpDropped(KatapiltState a, KatapiltState b) {
+    for (var i = 0; i < a.hpX.length && i < b.hpX.length; i++) {
+      if (b.hpX[i] < a.hpX[i] - 0.001) return true;
+    }
+    for (var i = 0; i < a.hpO.length && i < b.hpO.length; i++) {
+      if (b.hpO[i] < a.hpO[i] - 0.001) return true;
+    }
+    return false;
+  }
+
+  static bool _hpRose(KatapiltState a, KatapiltState b) {
+    double total(List<double> hp) => hp.fold(0.0, (s, v) => s + v);
+    return total(b.hpX) + total(b.hpO) > total(a.hpX) + total(a.hpO) + 0.001;
+  }
+
+  /// Ofri yon nouvo eta sèvè. Retounen eta pou AFICHE kounya a
+  /// ak si HP a rete annatant. [inFlight] = yon boulet nan lè a.
+  ({KatapiltState display, bool held, bool reset}) offer(
+    KatapiltState? displayed,
+    KatapiltState incoming, {
+    required bool inFlight,
+  }) {
+    // Premye eta a, oswa reset/Rekòmanse (HP remonte): aplike
+    // touswit, anyen pa rete annatant.
+    if (displayed == null || _hpRose(displayed, incoming)) {
+      final reset = displayed != null;
+      _pending = null;
+      _pendingSince = null;
+      return (display: incoming, held: false, reset: reset);
+    }
+    final damage = _hpDropped(displayed, incoming) ||
+        (incoming.isFinished && !displayed.isFinished);
+    if (!inFlight || !damage) {
+      _pending = null;
+      _pendingSince = null;
+      return (display: incoming, held: false, reset: false);
+    }
+    // Boulet la poko frape: kenbe nouvo HP/fen an annatant,
+    // afiche rès la (minisyon elatriye) ak ansyen HP a.
+    _pending = incoming;
+    _pendingSince ??= DateTime.now();
+    return (
+      display: incoming.copyWith(
+        hpX: displayed.hpX,
+        hpO: displayed.hpO,
+        status: displayed.status,
+        winnerId: displayed.winnerId,
+        clearWinner: displayed.winnerId == null,
+      ),
+      held: true,
+      reset: false,
+    );
+  }
+
+  /// t_impact: lage eta annatant la nèt (HP/blok/fen).
+  KatapiltState? release() {
+    final p = _pending;
+    _pending = null;
+    _pendingSince = null;
+    return p;
+  }
+
+  void clear() {
+    _pending = null;
+    _pendingSince = null;
   }
 }
 

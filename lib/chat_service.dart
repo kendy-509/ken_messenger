@@ -15,6 +15,7 @@ import 'auth_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
 import 'offline_cache.dart';
+import 'offline_media_cache.dart';
 import 'push_service.dart';
 import 'shared_stream.dart';
 import 'video_compress_service.dart';
@@ -1267,6 +1268,7 @@ class ChatService {
     ];
     _ensureCacheOwner(null);
     if (uid != null) {
+      await OfflineMediaCache.instance.clearUser(uid);
       await OfflineCache.instance.stripToHomePhotos(uid, skeleton);
     }
   }
@@ -3158,6 +3160,13 @@ class ChatService {
     final localPath = bytes.isEmpty
         ? localMediaPath
         : await _savePendingMediaFile(id, extension, bytes) ?? localMediaPath;
+    // Offline Media: vokal/videyo pa mwen kopye nan kach lokal
+    // la (user_id + message_id) kou l voye, pou l jwe san net
+    // menm apre pending la fin pati epi fichye tanporè a efase.
+    if ((kind == 'voice' || kind == 'video') && bytes.isNotEmpty) {
+      await OfflineMediaCache.instance
+          .putBytes(uid, kind, id, bytes, extension: extension);
+    }
     final message = ChatMessage(
       id: id,
       conversationId: conversationId,
@@ -3309,6 +3318,8 @@ class ChatService {
       mediaExtension: extension,
       viewOnce: viewOnce,
     );
+    await OfflineMediaCache.instance
+        .putFile(uid, 'video', id, File(localPath), extension: extension);
     _queuePending(message);
     unawaited(flushPending());
   }

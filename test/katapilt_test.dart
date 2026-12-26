@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -28,6 +29,33 @@ GameSession katapiltSession({String status = 'active'}) => GameSession(
       scoreO: 0,
       draws: 0,
     );
+
+KatapiltState katState({
+  List<double>? hpX,
+  List<double>? hpO,
+  int seq = 1,
+  KatapiltShot? lastShot,
+  String status = 'active',
+  String? winnerId,
+  Map<String, int>? ammoX,
+  Map<String, int>? ammoO,
+}) {
+  final fresh = KatapiltState.fresh();
+  return KatapiltState(
+    hpX: hpX ?? fresh.hpX,
+    hpO: hpO ?? fresh.hpO,
+    ammoX: ammoX ?? fresh.ammoX,
+    ammoO: ammoO ?? fresh.ammoO,
+    shieldX: 2,
+    shieldO: 2,
+    shieldUntilX: null,
+    shieldUntilO: null,
+    lastShot: lastShot,
+    seq: seq,
+    status: status,
+    winnerId: winnerId,
+  );
+}
 
 void main() {
   setUpAll(() async {
@@ -142,8 +170,124 @@ void main() {
     });
   });
 
+  test('pendingImpact: HP rete annatant jous t_impact', () {
+    final gate = KatapiltImpactGate();
+    final shown = KatapiltState.fresh();
+    final damaged = katState(
+      seq: 2,
+      hpO: [for (final v in shown.hpO) v * 0.5],
+      ammoO: const {'normal': 23, 'fire': 3, 'boom': 2},
+    );
+    // Boulet nan lè a: HP afiche a pa chanje, minisyon an wi.
+    final held = gate.offer(shown, damaged, inFlight: true);
+    expect(held.held, isTrue);
+    expect(held.display.hpO, shown.hpO);
+    expect(held.display.ammoO['normal'], 23);
+    expect(gate.hasPending, isTrue);
+    // t_impact: lage l nèt.
+    final released = gate.release();
+    expect(released!.hpO, damaged.hpO);
+    expect(gate.hasPending, isFalse);
+    // San boulet nan lè a: aplike touswit.
+    final gate2 = KatapiltImpactGate();
+    final now = gate2.offer(shown, damaged, inFlight: false);
+    expect(now.held, isFalse);
+    expect(now.display.hpO, damaged.hpO);
+    // Fen pati a tann enpak la tou.
+    final gate3 = KatapiltImpactGate();
+    final finished = katState(
+        seq: 3, hpO: List.filled(37, 0), status: 'finished', winnerId: 'a');
+    final heldFinish = gate3.offer(shown, finished, inFlight: true);
+    expect(heldFinish.display.isFinished, isFalse);
+    expect(gate3.release()!.isFinished, isTrue);
+  });
+
+  test('miwa inik: start/projectile/impact/kolòn devan rete devan', () {
+    // Mwen O: tout X kanonik vire 1280-x.
+    expect(KatapiltRules.worldToScreenX(185, false), 1095);
+    expect(KatapiltRules.worldToScreenX(221, true), 221);
+    // Start: katapilt mwen (O kanonik, adwat) parèt agoch,
+    // devan kay mwen an (bò sant la).
+    final myStart = KatapiltRules.launchScreenOrigin(false, false);
+    expect(myStart.x, lessThan(640));
+    expect(myStart.x, greaterThan(KatapiltRules.towerCx(true)));
+    // Advèsè X sou ekran mwen O: adwat, devan kay li bò sant.
+    final otherStart = KatapiltRules.launchScreenOrigin(true, false);
+    expect(otherStart.x, greaterThan(640));
+    expect(otherStart.x, lessThan(KatapiltRules.towerCx(false)));
+    // Kolòn devan an: kay X devan = col 4, kay O devan = col 0.
+    expect(KatapiltRules.frontCol(true), 4);
+    expect(KatapiltRules.frontCol(false), 0);
+    final defs = KatapiltRules.blocks;
+    final frontX = defs.firstWhere((b) => b.col == 4 && b.row == 7);
+    final backX = defs.firstWhere((b) => b.col == 0 && b.row == 7);
+    // Sou ekran O a, kay X a adwat: blok devan l (col 4) dwe
+    // pi pre sant la pase blok dèyè l (col 0) — domaj devan
+    // an pa parèt dèyè ankò.
+    expect(KatapiltRules.blockScreenX(frontX, true, false),
+        lessThan(KatapiltRules.blockScreenX(backX, true, false)));
+    // Menm pou kay O a sou ekran O a (agoch): col 0 devan.
+    final frontO = defs.firstWhere((b) => b.col == 0 && b.row == 7);
+    final backO = defs.firstWhere((b) => b.col == 4 && b.row == 7);
+    expect(KatapiltRules.blockScreenX(frontO, false, false),
+        greaterThan(KatapiltRules.blockScreenX(backO, false, false)));
+    // Impact kanonik devan kay O a (x ~1010) parèt devan kay
+    // advèsè a sou ekran X a tou.
+    expect(KatapiltRules.worldToScreenX(1010, true), 1010);
+  });
+
+  test('efondrèman: blok san sipò tonbe, katapilt desann', () {
+    final defs = KatapiltRules.blocks;
+    final hp = [for (final b in defs) b.maxHp];
+    // Kay entak: anyen pa tonbe, tèt la = slabTop.
+    expect(KatapiltRules.settledDy(hp), everyElement(0));
+    expect(KatapiltRules.towerTopDy(hp), 0);
+    // Kraze tout ranje anba yo (row 6-7): sa ki rete yo dwe
+    // tonbe chita sou platfòm lan, okenn pa pandye.
+    final broken = [
+      for (var i = 0; i < defs.length; i++) defs[i].row >= 6 ? 0.0 : hp[i],
+    ];
+    final rows = KatapiltRules.settledRows(broken);
+    for (var col = 0; col < 5; col++) {
+      final aliveRows = [
+        for (var i = 0; i < defs.length; i++)
+          if (defs[i].col == col && rows[i] != null) rows[i]!,
+      ]..sort();
+      // Ranje yo kole youn sou lòt jous platfòm lan (7).
+      expect(aliveRows.last, 7, reason: 'kolòn $col chita atè');
+      for (var i = 1; i < aliveRows.length; i++) {
+        expect(aliveRows[i] - aliveRows[i - 1], 1);
+      }
+    }
+    // Katapilt/gèrye desann ak wotè a.
+    expect(KatapiltRules.towerTopDy(broken), greaterThan(0));
+    // Kay vid: tèt la = platfòm lan.
+    expect(
+        KatapiltRules.towerTopY(List.filled(37, 0)), KatapiltRules.platformTop);
+  });
+
+  test('Dife max 3: sèvè voye 4, efikas 3-2-1-0, pa 4yèm tir', () {
+    final cap = KatapiltAmmoCap();
+    KatapiltState raw(int fire) => katState(
+        ammoX: {'normal': 24, 'fire': fire, 'boom': 2},
+        ammoO: {'normal': 24, 'fire': fire, 'boom': 2});
+    expect(cap.apply(raw(4)).ammoX['fire'], 3);
+    expect(cap.apply(raw(3)).ammoX['fire'], 2);
+    expect(cap.apply(raw(2)).ammoX['fire'], 1);
+    expect(cap.apply(raw(1)).ammoX['fire'], 0);
+    expect(cap.apply(raw(0)).ammoX['fire'], 0);
+    // Rekòmanse: raw remonte a 4, plafon an rekalkile.
+    expect(cap.apply(raw(4)).ammoX['fire'], 3);
+    // Sèvè kòrèk a 3: sekans nòmal la pa chanje.
+    final cap2 = KatapiltAmmoCap();
+    expect(cap2.apply(raw(3)).ammoO['fire'], 3);
+    expect(cap2.apply(raw(2)).ammoO['fire'], 2);
+  });
+
   group('Katapilt Kay ekran batay la', () {
-    Future<void> pumpBattle(WidgetTester tester, {KatapiltState? state}) async {
+    Future<void> pumpBattle(WidgetTester tester,
+        {KatapiltState? state,
+        StreamController<KatapiltState>? updates}) async {
       AppSettings.instance.language.value = 'ht';
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1;
@@ -155,9 +299,20 @@ void main() {
           myName: 'Kendy',
           otherName: 'Advèsè',
           initialState: state ?? KatapiltState.fresh(),
+          debugStateUpdates: updates?.stream,
         ),
       ));
       await tester.pump(const Duration(milliseconds: 120));
+    }
+
+    // Yon gwo pump = yon sèl tick; telefòn nan fè ~60 tick/s.
+    Future<void> pumpSteps(WidgetTester tester, int ms) async {
+      var left = ms;
+      while (left > 0) {
+        final step = left > 16 ? 16 : left;
+        await tester.pump(Duration(milliseconds: step));
+        left -= step;
+      }
     }
 
     testWidgets('HUD konplè: Mikwo/Rekòmanse/Son/Kite + zam yo',
@@ -246,6 +401,86 @@ void main() {
           matchesGoldenFile('goldens/katapilt-vize.png'));
       await gesture.up();
       await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets('pendingImpact widget: fen an tann enpak + animasyon',
+        (tester) async {
+      final updates = StreamController<KatapiltState>();
+      addTearDown(updates.close);
+      await pumpBattle(tester, updates: updates);
+      // Advèsè a tire epi sèvè a di m pèdi — men boulet la
+      // poko frape: okenn kat defèt, HP a poko desann.
+      updates.add(katState(
+        seq: 2,
+        hpX: List.filled(37, 0),
+        status: 'finished',
+        winnerId: 'b',
+        lastShot: const KatapiltShot(
+            seq: 2, byX: false, kind: 'boom', angle: 42, power: 75),
+      ));
+      await pumpSteps(tester, 250);
+      expect(find.text('OU PÈDI'), findsNothing);
+      // Enpak la + animasyon defèt la (tonbe/lafimen) anvan kat la.
+      await pumpSteps(tester, 1600);
+      expect(find.text('OU PÈDI'), findsNothing);
+      await pumpSteps(tester, 2800);
+      expect(find.text('OU PÈDI'), findsOneWidget);
+    });
+
+    testWidgets('mikwo san ikòn ble sipèpoze', (tester) async {
+      await pumpBattle(tester);
+      final mic = tester.widget<GameVoiceButton>(find.byType(GameVoiceButton));
+      expect(mic.compact, isTrue);
+      // Yon sèl ikòn son: bouton Son zouti a, pa muet advèsè a.
+      expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.volume_off_rounded), findsNothing);
+    });
+
+    testWidgets('foto boulet ak smokeTrail nan lè a', (tester) async {
+      await pumpBattle(tester);
+      final gesture = await tester.startGesture(const Offset(640, 420));
+      await gesture.moveBy(const Offset(-95, 95));
+      await tester.pump(const Duration(milliseconds: 60));
+      await gesture.up();
+      await pumpSteps(tester, 520);
+      await expectLater(find.byType(KatapiltTable),
+          matchesGoldenFile('goldens/katapilt-boulet.png'));
+      await tester.pump(const Duration(milliseconds: 900));
+    });
+
+    testWidgets('foto efondrèman ak pousyè', (tester) async {
+      final updates = StreamController<KatapiltState>();
+      addTearDown(updates.close);
+      await pumpBattle(tester, updates: updates);
+      final defs = KatapiltRules.blocks;
+      final fresh = KatapiltState.fresh();
+      // Kraze sipò anba kay advèsè a: blok anlè yo efondre.
+      final brokenO = [
+        for (var i = 0; i < defs.length; i++)
+          defs[i].row >= 5 ? 0.0 : fresh.hpO[i],
+      ];
+      updates.add(katState(seq: 2, hpO: brokenO));
+      await pumpSteps(tester, 400);
+      await expectLater(find.byType(KatapiltTable),
+          matchesGoldenFile('goldens/katapilt-efondreman.png'));
+      await tester.pump(const Duration(milliseconds: 900));
+    });
+
+    testWidgets('foto viktwa/defèt: selebrasyon + tonbe + lafimen',
+        (tester) async {
+      final updates = StreamController<KatapiltState>();
+      addTearDown(updates.close);
+      await pumpBattle(tester, updates: updates);
+      updates.add(katState(
+        seq: 2,
+        hpO: List.filled(37, 0),
+        status: 'finished',
+        winnerId: 'a',
+      ));
+      await pumpSteps(tester, 950);
+      await expectLater(find.byType(KatapiltTable),
+          matchesGoldenFile('goldens/katapilt-viktwa.png'));
+      await tester.pump(const Duration(milliseconds: 1600));
     });
   });
 }

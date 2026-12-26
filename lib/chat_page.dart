@@ -50,6 +50,7 @@ import 'vag4_service.dart';
 import 'vag4_widgets.dart';
 import 'link_text.dart';
 import 'screen_capture_service.dart';
+import 'offline_media_cache.dart';
 import 'ui_polish.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
@@ -5490,14 +5491,33 @@ class _VideoBubbleState extends State<_VideoBubble> {
     }
     _initializing = true;
     try {
+      // Offline Media: videyo deja gade a soti nan kach disk la
+      // (user_id + message_id), san okenn apèl rezo.
+      final uid = ChatService.instance.myId ?? '';
+      final ext = widget.message.mediaExtension ?? 'mp4';
+      var effectiveLocal = localPath;
+      if ((effectiveLocal == null || effectiveLocal.isEmpty) &&
+          uid.isNotEmpty) {
+        final hit = await OfflineMediaCache.instance.cachedFile(
+            uid, 'video', widget.message.id,
+            extension: ext);
+        if (hit != null) effectiveLocal = hit.path;
+      }
       String? resolvedUrl;
-      if (localPath == null || localPath.isEmpty) {
+      if (effectiveLocal == null || effectiveLocal.isEmpty) {
         resolvedUrl = await R2MediaService.instance.resolve(url);
         if (resolvedUrl == null || resolvedUrl.isEmpty) return;
+        // Gade = sove nan kach la pou re-gade offline (LRU 250 MB).
+        if (uid.isNotEmpty) {
+          unawaited(OfflineMediaCache.instance.download(
+              uid, 'video', widget.message.id, resolvedUrl,
+              extension: ext));
+        }
       }
-      final controller = (localPath != null && localPath.isNotEmpty)
-          ? VideoPlayerController.file(File(localPath))
-          : VideoPlayerController.networkUrl(Uri.parse(resolvedUrl!));
+      final controller =
+          (effectiveLocal != null && effectiveLocal.isNotEmpty)
+              ? VideoPlayerController.file(File(effectiveLocal))
+              : VideoPlayerController.networkUrl(Uri.parse(resolvedUrl!));
       _controller = controller;
       await controller.initialize().timeout(const Duration(seconds: 15));
       await controller.seekTo(
@@ -5715,6 +5735,7 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
   VideoPlayerController? _controller;
   bool _ready = false;
   bool _error = false;
+  String? _cachedPath;
 
   @override
   void initState() {
@@ -5724,7 +5745,16 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
 
   Future<void> _prepare() async {
     try {
-      final localPath = widget.message.localMediaPath;
+      final uid = ChatService.instance.myId ?? '';
+      final ext = widget.message.mediaExtension ?? 'mp4';
+      var localPath = widget.message.localMediaPath;
+      if ((localPath == null || localPath.isEmpty) && uid.isNotEmpty) {
+        final hit = await OfflineMediaCache.instance.cachedFile(
+            uid, 'video', widget.message.id,
+            extension: ext);
+        if (hit != null) localPath = hit.path;
+      }
+      _cachedPath = localPath;
       VideoPlayerController controller;
       if (localPath != null && localPath.isNotEmpty) {
         controller = VideoPlayerController.file(File(localPath));
@@ -5736,6 +5766,12 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
               .resolve(widget.message.mediaUrl, forceRefresh: true);
         }
         if (url == null || url.isEmpty) throw StateError('no_url');
+        // Gade = telechaje nan kach la pou offline (LRU 250 MB).
+        if (uid.isNotEmpty) {
+          unawaited(OfflineMediaCache.instance.download(
+              uid, 'video', widget.message.id, url,
+              extension: ext));
+        }
         controller = VideoPlayerController.networkUrl(Uri.parse(url));
       }
       _controller = controller;
@@ -5765,12 +5801,15 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
         topInset: MediaQuery.viewPaddingOf(context).top,
         onClose: () => safePop(context),
         actions: [
-          SaveToGalleryButton(
-            mediaUrl: widget.message.mediaUrl,
-            localPath: widget.message.localMediaPath,
-            isVideo: true,
-            viewOnce: widget.message.viewOnce,
-          ),
+          // San kach + san net: ikòn download la kache, mesaj
+          // koneksyon an parèt anba a pito.
+          if (!_error)
+            SaveToGalleryButton(
+              mediaUrl: widget.message.mediaUrl,
+              localPath: _cachedPath ?? widget.message.localMediaPath,
+              isVideo: true,
+              viewOnce: widget.message.viewOnce,
+            ),
         ],
       ),
       body: Center(
@@ -5779,7 +5818,7 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
                 Icon(Icons.error_outline_rounded,
                     color: Colors.white54, size: 52),
                 SizedBox(height: 10),
-                Text('Connexion requise pour regarder cette vidéo.',
+                Text(OfflineMediaCache.videoNeedsConnectionMessage,
                     style: TextStyle(color: Colors.white70)),
               ])
             : (!_ready || controller == null)
@@ -6009,6 +6048,9 @@ class _ChatPhotoPageState extends State<_ChatPhotoPage> {
 
 /// Vue unique sou foto/videyo seleksyone a selman (Kendy, 1.0.4 final):
 /// bouton « 1 » aksesib sou medya a + ti banye yon liy le aktive.
+/// Non piblik pou tès/foto (menm widget la).
+typedef ViewOnceOverlay = _ViewOnceOverlay;
+
 class _ViewOnceOverlay extends StatefulWidget {
   const _ViewOnceOverlay({required this.armed, required this.onToggle});
 
@@ -6064,7 +6106,7 @@ class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
-                  width: 42,
+                  width: 50,
                   height: 42,
                   decoration: BoxDecoration(
                     gradient: armed
@@ -6073,7 +6115,7 @@ class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
                           )
                         : null,
                     color: armed ? null : Colors.black.withValues(alpha: 0.45),
-                    shape: BoxShape.circle,
+                    borderRadius: BorderRadius.circular(999),
                     border: Border.all(
                       color: armed
                           ? Colors.transparent
@@ -6082,8 +6124,9 @@ class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
                     ),
                   ),
                   alignment: Alignment.center,
+                  // « 1× » klè: vue unique, yon sèl fwa.
                   child: const Text(
-                    '1',
+                    '1×',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 17,
@@ -6146,6 +6189,93 @@ class _ViewOnceOverlayState extends State<_ViewOnceOverlay> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Timeline trim 15 segond la: TOUJOU vizib, menm si videyo a
+/// pi kout pase 15 segond (lè sa a tout videyo a chwazi, li pa
+/// deplase). Etikèt tan yo: kòmansman / 15s / fen.
+class ChatTrimTimeline extends StatelessWidget {
+  const ChatTrimTimeline({
+    super.key,
+    required this.durationMs,
+    required this.startMs,
+    required this.onChanged,
+  });
+
+  final int durationMs;
+  final int startMs;
+  final ValueChanged<int> onChanged;
+
+  String _fmt(int ms) {
+    final sec = ms ~/ 1000;
+    return '${sec ~/ 60}:${(sec % 60).toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final movable = durationMs > 15000;
+    final maxStart = movable ? durationMs - 15000 : 0;
+    final start = startMs.clamp(0, maxStart);
+    return Padding(
+      key: const ValueKey('chat-trim-timeline'),
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
+      child: Column(
+        children: [
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              // Dezaktive (videyo kout): timeline lan rete vizib.
+              disabledActiveTrackColor: _blue.withValues(alpha: 0.45),
+              disabledInactiveTrackColor: Colors.white24,
+              disabledThumbColor: _blue.withValues(alpha: 0.65),
+              trackHeight: 5,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
+            ),
+            child: Slider(
+              value: start.toDouble(),
+              min: 0,
+              max: movable ? maxStart.toDouble() : 1,
+              activeColor: _blue,
+              inactiveColor: Colors.white24,
+              onChanged: movable ? (value) => onChanged(value.round()) : null,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _fmt(start),
+                  style: const TextStyle(
+                    color: _blue,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Text(
+                  '15s',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  _fmt(start + (durationMs < 15000 ? durationMs : 15000)),
+                  style: const TextStyle(
+                    color: _blue,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -6291,23 +6421,17 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
               ],
             ),
           ),
-          if (_durationMs > 15000)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Slider(
-                value: _startMs.toDouble(),
-                min: 0,
-                max: (_durationMs - 15000).toDouble(),
-                activeColor: _blue,
-                inactiveColor: Colors.white24,
-                onChanged: (value) {
-                  setState(() {
-                    _startMs = clampTrimStartMs(value.round(), _durationMs);
-                  });
-                  controller?.seekTo(Duration(milliseconds: _startMs));
-                },
-              ),
-            ),
+          // Timeline lan toujou vizib (menm videyo kout).
+          ChatTrimTimeline(
+            durationMs: _durationMs,
+            startMs: _startMs,
+            onChanged: (value) {
+              setState(() {
+                _startMs = clampTrimStartMs(value, _durationMs);
+              });
+              controller?.seekTo(Duration(milliseconds: _startMs));
+            },
+          ),
           Container(
             color: p.bar,
             padding: EdgeInsets.fromLTRB(
@@ -6327,6 +6451,9 @@ class _ChatVideoPageState extends State<_ChatVideoPage> {
                     ),
                     child: TextField(
                       controller: _caption,
+                      // Klavye a pa louvri otomatik: moun lan
+                      // chwazi pati 15 segond la anvan.
+                      autofocus: false,
                       minLines: 1,
                       maxLines: 4,
                       keyboardType: TextInputType.multiline,

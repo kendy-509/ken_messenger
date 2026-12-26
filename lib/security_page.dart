@@ -55,8 +55,7 @@ class PinPad extends StatefulWidget {
   State<PinPad> createState() => _PinPadState();
 }
 
-class _PinPadState extends State<PinPad>
-    with SingleTickerProviderStateMixin {
+class _PinPadState extends State<PinPad> with SingleTickerProviderStateMixin {
   String _pin = '';
   late final AnimationController _shake = AnimationController(
     vsync: this,
@@ -153,9 +152,7 @@ class _PinPadState extends State<PinPad>
                             dark: widget.dark,
                             fg: fg,
                             label: key == '<' ? null : key,
-                            onTap: key == '<'
-                                ? _erase
-                                : () => _press(key),
+                            onTap: key == '<' ? _erase : () => _press(key),
                           ),
                   ),
               ],
@@ -196,9 +193,8 @@ class _PadKeyState extends State<_PadKey> {
         duration: Duration(milliseconds: _down ? 90 : 320),
         curve: _down ? Curves.easeOut : Curves.elasticOut,
         child: Material(
-          color: widget.dark
-              ? const Color(0xFF1C1C21)
-              : const Color(0xFFF2F2F5),
+          color:
+              widget.dark ? const Color(0xFF1C1C21) : const Color(0xFFF2F2F5),
           shape: const CircleBorder(),
           child: InkWell(
             customBorder: const CircleBorder(),
@@ -906,9 +902,7 @@ class _SecurityPageState extends State<SecurityPage> {
           .deleteSessionHistory('${row['device_id']}');
       if (!mounted) return;
       _snack(
-        result['status'] == 'ok'
-            ? t('removeFromHistoryDone')
-            : t('error'),
+        result['status'] == 'ok' ? t('removeFromHistoryDone') : t('error'),
       );
       await _load();
     } catch (_) {
@@ -996,10 +990,27 @@ class _SecurityPageState extends State<SecurityPage> {
                     builder: (context, on, _) => on
                         ? Padding(
                             padding: const EdgeInsets.only(top: 14),
-                            child: TextButton.icon(
+                            // Kontras klè: ble vibran, tèks blan
+                            // gra (pa ti tèks fèb sou kat la).
+                            child: FilledButton.icon(
                               onPressed: _setupPin,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF0B6BFF),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 13),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(24),
+                                ),
+                              ),
                               icon: const Icon(Icons.pin_rounded, size: 19),
-                              label: Text(t('twoStepChangePin')),
+                              label: Text(
+                                t('twoStepChangePin'),
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
                             ),
                           )
                         : const SizedBox.shrink(),
@@ -1248,37 +1259,6 @@ class _SecurityPageState extends State<SecurityPage> {
                 ),
               ),
             ),
-          const SizedBox(height: 30),
-          _Rise(
-            index: 7,
-            child: Container(
-              decoration: BoxDecoration(
-                color: card,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: ListTile(
-                leading: const Icon(
-                  Icons.delete_forever_rounded,
-                  color: Color(0xFFE5484D),
-                ),
-                title: Text(
-                  t('deleteAccount'),
-                  style: const TextStyle(
-                    color: Color(0xFFE5484D),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                subtitle: Text(t('deleteAccountSubtitle')),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => safePush(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => DeleteAccountPage(dark: dark),
-                  ),
-                ),
-              ),
-            ),
-          ),
           if (_devices.length > 1)
             _Rise(
               index: 6,
@@ -1351,9 +1331,7 @@ class _PinSetupPageState extends State<_PinSetupPage> {
             children: [
               const Spacer(),
               Text(
-                _first == null
-                    ? t('twoStepCreatePin')
-                    : t('twoStepConfirmPin'),
+                _first == null ? t('twoStepCreatePin') : t('twoStepConfirmPin'),
                 style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
@@ -1391,7 +1369,6 @@ class _PinSetupPageState extends State<_PinSetupPage> {
   }
 }
 
-
 /// Efase kont lan: avètisman klè, modpas obligatwa,
 /// konfimasyon, efasman sou sèvè a, dekoneksyon touswit.
 class DeleteAccountPage extends StatefulWidget {
@@ -1410,8 +1387,7 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
 
   bool get _pinRequired => SecurityService.instance.pinEnabled;
   bool get _ready =>
-      _password.text.isNotEmpty &&
-      (!_pinRequired || _pin.text.length == 6);
+      _password.text.isNotEmpty && (!_pinRequired || _pin.text.length == 6);
 
   @override
   void dispose() {

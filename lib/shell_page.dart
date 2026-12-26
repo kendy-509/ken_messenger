@@ -20,6 +20,7 @@ import 'profile_page.dart';
 import 'push_service.dart';
 import 'status_page.dart';
 import 'status_service.dart';
+import 'ui_polish.dart';
 import 'vibe_service.dart';
 import 'vag3_service.dart';
 import 'vag3_widgets.dart';
@@ -190,7 +191,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
                         const Icon(
                           Icons.block_rounded,
                           size: 64,
-                          color: Color(0xFFE5484D),
+                          color: KenDesign.danger,
                         ),
                         const SizedBox(height: 20),
                         Text(
@@ -476,52 +477,6 @@ class _SheetOption extends StatelessWidget {
   }
 }
 
-/// Ti animasyon rebondi lè yo peze: bouton an retresi yon ti kras
-/// epi li rebondi tounen nòmal (Akèy / Démarrer / Pwofil).
-class _BounceTap extends StatefulWidget {
-  const _BounceTap({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_BounceTap> createState() => _BounceTapState();
-}
-
-class _BounceTapState extends State<_BounceTap>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 320),
-    value: 1,
-  );
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  void _down(PointerDownEvent _) => _c.animateTo(0.88,
-      duration: const Duration(milliseconds: 90), curve: Curves.easeOut);
-
-  void _up(PointerEvent _) => _c.animateTo(1,
-      duration: const Duration(milliseconds: 320), curve: Curves.elasticOut);
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: _down,
-      onPointerUp: _up,
-      onPointerCancel: _up,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, child) => Transform.scale(scale: _c.value, child: child),
-        child: widget.child,
-      ),
-    );
-  }
-}
-
 class _TabBar extends StatelessWidget {
   const _TabBar({
     required this.dark,
@@ -541,85 +496,104 @@ class _TabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = dark ? Colors.white : const Color(0xFF111114);
     final inactive = dark ? const Color(0xFF6E6E76) : const Color(0xFFB9B9C2);
+    // Floating dock glassmorphism: BackdropFilter blur + bòdi 1px
+    // transparan (KenGlass), bottom padding nòmal.
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 6, 18, 12),
-        child: Container(
-          height: 72,
-          decoration: BoxDecoration(
-            color: dark ? const Color(0xFF17171B) : Colors.white,
-            borderRadius: BorderRadius.circular(36),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.4 : 0.10),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: _BounceTap(
-                  child: IconButton(
-                    onPressed: onHome,
-                    icon: Icon(
-                      tab == 0 ? Icons.home_rounded : Icons.home_outlined,
-                      size: 28,
-                      color: tab == 0 ? fg : inactive,
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
+        child: KenGlass(
+          dark: dark,
+          borderRadius: BorderRadius.circular(36),
+          child: SizedBox(
+            height: 72,
+            child: Row(
+              children: [
+                Expanded(
+                  child: KenPressScale(
+                    scale: 0.94,
+                    child: IconButton(
+                      onPressed: onHome,
+                      icon: AnimatedSwitcher(
+                        duration: kenMotionDuration(context, 200),
+                        switchInCurve: Curves.easeOutBack,
+                        transitionBuilder: (child, animation) =>
+                            ScaleTransition(scale: animation, child: child),
+                        child: Icon(
+                          tab == 0 ? Icons.home_rounded : Icons.home_outlined,
+                          key: ValueKey('dock-home-$tab'),
+                          size: 28,
+                          color: tab == 0 ? fg : inactive,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              _BounceTap(
-                child: SizedBox(
-                  width: 168,
-                  height: 52,
-                  child: FilledButton(
-                    onPressed: onNewChat,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.black,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
+                KenPressScale(
+                  scale: 0.94,
+                  child: SizedBox(
+                    width: 168,
+                    height: 52,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: KenDesign.accentGradient,
                         borderRadius: BorderRadius.circular(27),
                       ),
-                    ),
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          const TextSpan(
-                            text: '+  ',
-                            style: TextStyle(color: Color(0xFF2F7CF6)),
+                      child: FilledButton(
+                        onPressed: onNewChat,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          shadowColor: Colors.transparent,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(27),
                           ),
+                        ),
+                        child: Text.rich(
                           TextSpan(
-                            text: AppSettings.instance.t('newChat'),
+                            children: [
+                              const TextSpan(text: '+  '),
+                              TextSpan(
+                                text: AppSettings.instance.t('newChat'),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontFamily: KenDesign.sans,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: _BounceTap(
-                  child: IconButton(
-                    onPressed: onProfile,
-                    icon: Icon(
-                      tab == 1 ? Icons.person_rounded : Icons.person_outline,
-                      size: 28,
-                      color: tab == 1 ? fg : inactive,
+                Expanded(
+                  child: KenPressScale(
+                    scale: 0.94,
+                    child: IconButton(
+                      onPressed: onProfile,
+                      icon: AnimatedSwitcher(
+                        duration: kenMotionDuration(context, 200),
+                        switchInCurve: Curves.easeOutBack,
+                        transitionBuilder: (child, animation) =>
+                            ScaleTransition(scale: animation, child: child),
+                        child: Icon(
+                          tab == 1
+                              ? Icons.person_rounded
+                              : Icons.person_outline,
+                          key: ValueKey('dock-profile-$tab'),
+                          size: 28,
+                          color: tab == 1 ? fg : inactive,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -648,6 +622,7 @@ class _HomeRise extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kenMotionEnabled(context)) return child;
     if (_played.contains(index)) return child;
     _played.add(index);
     return TweenAnimationBuilder<double>(
@@ -693,7 +668,7 @@ class _HomeTabState extends State<_HomeTab> {
             gradient: const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xFF2F7CF6), Color(0xFF8B7CF0)],
+              colors: [KenDesign.accent, KenDesign.accentEnd],
             ),
             borderRadius: BorderRadius.circular(4),
           ),
@@ -701,13 +676,7 @@ class _HomeTabState extends State<_HomeTab> {
         const SizedBox(width: 8),
         Text(
           text,
-          style: TextStyle(
-            fontSize: 14.5,
-            height: 1.1,
-            fontWeight: FontWeight.w700,
-            color: fg,
-            letterSpacing: 0.2,
-          ),
+          style: KenDesign.title(size: 16, color: fg, weight: FontWeight.w700),
         ),
       ],
     );
@@ -731,15 +700,11 @@ class _HomeTabState extends State<_HomeTab> {
             width: double.infinity,
             padding: const EdgeInsets.all(22),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF2F7CF6), Color(0xFF7B61FF)],
-              ),
+              gradient: KenDesign.accentGradient,
               borderRadius: BorderRadius.circular(26),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF2F7CF6).withValues(alpha: 0.35),
+                  color: KenDesign.accent.withValues(alpha: 0.35),
                   blurRadius: 18,
                   offset: const Offset(0, 8),
                 ),
@@ -771,10 +736,8 @@ class _HomeTabState extends State<_HomeTab> {
                         children: [
                           Text(
                             t('homeWelcomeTitle'),
-                            style: const TextStyle(
-                              fontSize: 19,
-                              height: 1.15,
-                              fontWeight: FontWeight.w800,
+                            style: KenDesign.title(
+                              size: 20,
                               color: Colors.white,
                             ),
                           ),
@@ -814,16 +777,17 @@ class _HomeTabState extends State<_HomeTab> {
                         children: [
                           const Icon(
                             Icons.add_rounded,
-                            color: Color(0xFF2F7CF6),
+                            color: KenDesign.accent,
                             size: 20,
                           ),
                           const SizedBox(width: 6),
                           Text(
                             t('newChat'),
                             style: const TextStyle(
+                              fontFamily: KenDesign.sans,
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF2F7CF6),
+                              color: KenDesign.accent,
                             ),
                           ),
                         ],
@@ -880,224 +844,243 @@ class _HomeTabState extends State<_HomeTab> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: Stack(
-      fit: StackFit.expand,
-      children: [
-        AppBackground(
-          bgKey: 'home',
-          asset: 'assets/images/home_background.jpg',
-          dark: dark,
-        ),
-        SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Antèt la: « Ken Messenger », rechèch ak Support
-                // sou menm liy orizontal la, 2 sèk blan plat 42×42.
-                Row(
-                  children: [
-                    Expanded(
-                        child: RichText(
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          text: TextSpan(
-                        style: TextStyle(
-                          fontSize: 25,
-                          height: 1.05,
-                          fontWeight: FontWeight.w800,
-                          color: fg,
-                          letterSpacing: -0.5,
-                        ),
-                            children: const [
-                              TextSpan(text: 'Ken '),
-                              TextSpan(
-                                text: 'Messenger',
-                                style: TextStyle(color: Color(0xFF2563EB)),
+        fit: StackFit.expand,
+        children: [
+          AppBackground(
+            bgKey: 'home',
+            asset: 'assets/images/home_background.jpg',
+            dark: dark,
+          ),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Antèt la: « Ken Messenger », rechèch ak Support
+                  // sou menm liy orizontal la, 2 sèk blan plat 42×42.
+                  // Header flou dous sou wallpaper la (glass): brand
+                  // serif la rete lizib sou nenpòt fond.
+                  KenGlass(
+                    dark: dark,
+                    blur: 14,
+                    borderRadius: BorderRadius.circular(24),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: RichText(
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              text: TextSpan(
+                                style: KenDesign.title(size: 26, color: fg),
+                                children: const [
+                                  TextSpan(text: 'Ken '),
+                                  TextSpan(
+                                    text: 'Messenger',
+                                    style: TextStyle(
+                                      color: KenDesign.accent,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
+                          _searchButton(context, dark, t),
+                          const SizedBox(width: 8),
+                          SupportButton(
+                            dark: dark,
+                            onTap: () => _openAdminChannel(context),
+                          ),
+                        ],
                       ),
                     ),
-                    _searchButton(context, dark, t),
-                    const SizedBox(width: 8),
-                    SupportButton(
-                      dark: dark,
-                      onTap: () => _openAdminChannel(context),
-                    ),
-                  ],
-                ),
+                  ),
                   const SizedBox(height: 12),
-                _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
-                const SizedBox(height: 2),
-                StatusRow(dark: dark),
-                // Anons ofisyèl la ant Statut ak Discussions. Tit
-                // Discussions la monte pi pre Vous la, san espas
-                // initil ant yo.
-                StreamBuilder<AnnouncementBannerData>(
-                  stream: AdminService.instance.announcementBannerStream(),
-                  builder: (context, snap) {
-                    final hasBanner = snap.data?.latest != null;
-                    // Pa rezève espas avèg pandan banyè a poko konnen:
-                    // rezèv 94 px la te fè Discussions desann lè app la
-                    // fenk ouvè, apre l tonbe monte lè sèvè a reponn
-                    // san banyè. San banyè, tit la rete dwat touswit;
-                    // si banyè a rive, li antre dousman san sote.
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        AnimatedSize(
-                          duration: const Duration(milliseconds: 280),
-                          curve: Curves.easeOutCubic,
-                          alignment: Alignment.topCenter,
-                          child: hasBanner
-                              ? Column(
+                  _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
+                  const SizedBox(height: 2),
+                  StatusRow(dark: dark),
+                  // Anons ofisyèl la ant Statut ak Discussions. Tit
+                  // Discussions la monte pi pre Vous la, san espas
+                  // initil ant yo.
+                  StreamBuilder<AnnouncementBannerData>(
+                    stream: AdminService.instance.announcementBannerStream(),
+                    builder: (context, snap) {
+                      final hasBanner = snap.data?.latest != null;
+                      // Pa rezève espas avèg pandan banyè a poko konnen:
+                      // rezèv 94 px la te fè Discussions desann lè app la
+                      // fenk ouvè, apre l tonbe monte lè sèvè a reponn
+                      // san banyè. San banyè, tit la rete dwat touswit;
+                      // si banyè a rive, li antre dousman san sote.
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            child: hasBanner
+                                ? Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
-                                  children: [
-                                    AnnouncementBanner(dark: dark),
-                                    const SizedBox(height: 6),
-                                  ],
+                                    children: [
+                                      AnnouncementBanner(dark: dark),
+                                      const SizedBox(height: 6),
+                                    ],
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          _HomeRise(
+                            index: 1,
+                            child: _sectionTitle(t('chats'), fg),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                      );
+                    },
+                  ),
+                  Expanded(
+                    child: ValueListenableBuilder<Set<String>>(
+                      valueListenable: VaultService.instance.hiddenIds,
+                      builder: (context, hidden, _) =>
+                          ValueListenableBuilder<Set<String>>(
+                        valueListenable: VaultService.instance.hiddenOtherIds,
+                        builder: (context, hiddenOthers, _) =>
+                            StreamBuilder<List<ConversationSummary>>(
+                          stream: _summariesStream,
+                          builder: (context, summarySnap) {
+                            final allRaw = summarySnap.data ?? const [];
+                            // Vag 3 #5: chat kache yo pa parèt nan lis
+                            // nòmal la ni nan Archivées (kof la sèlman),
+                            // epi hide/unhide la parèt touswit san
+                            // tann yon nouvo emisyon summaries.
+                            final all = allRaw
+                                .where(
+                                  (s) => !Vag3Logic.isHidden(
+                                    conversationId: s.conversationId,
+                                    otherId: s.otherId,
+                                    hiddenIds: hidden,
+                                    hiddenOtherIds: hiddenOthers,
+                                  ),
                                 )
-                              : const SizedBox.shrink(),
-                        ),
-                        _HomeRise(
-                          index: 1,
-                          child: _sectionTitle(t('chats'), fg),
-                        ),
-                        const SizedBox(height: 4),
-                      ],
-                    );
-                  },
-                ),
-                Expanded(
-                  child: ValueListenableBuilder<Set<String>>(
-                    valueListenable: VaultService.instance.hiddenIds,
-                    builder: (context, hidden, _) =>
-                        ValueListenableBuilder<Set<String>>(
-                      valueListenable: VaultService.instance.hiddenOtherIds,
-                      builder: (context, hiddenOthers, _) =>
-                          StreamBuilder<List<ConversationSummary>>(
-                        stream: _summariesStream,
-                        builder: (context, summarySnap) {
-                          final allRaw = summarySnap.data ?? const [];
-                          // Vag 3 #5: chat kache yo pa parèt nan lis
-                          // nòmal la ni nan Archivées (kof la sèlman),
-                          // epi hide/unhide la parèt touswit san
-                          // tann yon nouvo emisyon summaries.
-                          final all = allRaw
-                              .where(
-                                (s) => !Vag3Logic.isHidden(
-                                  conversationId: s.conversationId,
-                                  otherId: s.otherId,
-                                  hiddenIds: hidden,
-                                  hiddenOtherIds: hiddenOthers,
-                                ),
-                              )
-                              .toList();
-                          final summaries = all
-                              .where((s) => !s.archived && !s.deleted)
-                              .toList();
-                          final archived = all
-                              .where((s) => s.archived && !s.deleted)
-                              .toList();
-                          return StreamBuilder<List<Map<String, dynamic>>>(
-                            stream: _contactsStream,
-                            builder: (context, contactSnap) {
-                              final contacts = contactSnap.data ?? const [];
-                              // #5: inChatIds soti nan allRaw (kache yo
-                              // ladan l tou), sinon moun kache a ta
-                              // reparèt anba kòm kontak san diskisyon.
-                              final inChatIds =
-                                  allRaw.map((s) => s.otherId).toSet();
-                              final otherContacts = contacts
-                                  .where(
-                                    (c) =>
+                                .toList();
+                            final summaries = all
+                                .where((s) => !s.archived && !s.deleted)
+                                .toList();
+                            final archived = all
+                                .where((s) => s.archived && !s.deleted)
+                                .toList();
+                            return StreamBuilder<List<Map<String, dynamic>>>(
+                              stream: _contactsStream,
+                              builder: (context, contactSnap) {
+                                final contacts = contactSnap.data ?? const [];
+                                // #5: inChatIds soti nan allRaw (kache yo
+                                // ladan l tou), sinon moun kache a ta
+                                // reparèt anba kòm kontak san diskisyon.
+                                final inChatIds =
+                                    allRaw.map((s) => s.otherId).toSet();
+                                final otherContacts = contacts
+                                    .where(
+                                      (c) =>
                                           !inChatIds
                                               .contains(c['profile_id']) &&
                                           !hiddenOthers
                                               .contains(c['profile_id']),
-                                  )
-                                  .toList();
-                              if (!summarySnap.hasData) {
-                                // Kach la parèt enstantane; pandan premye
-                                // senkronizasyon an, pa montre splash vid la.
-                                return const SizedBox.shrink();
-                              }
-                              if (summaries.isEmpty &&
-                                  archived.isEmpty &&
-                                  otherContacts.isEmpty &&
-                                  contactSnap.hasData &&
-                                  ChatService.instance.summariesSynced) {
-                                return _emptyHomeCard(context, dark, t);
-                              }
-                              final archivedCount = archived.isEmpty ? 0 : 1;
-                              // Fade dou 20 px anlè lis la, anba tit
-                              // Discussions la: kat yo fonn dousman
-                              // lè yo defile monte anba tit la.
-                              return ListTopFade(
-                                height: 20,
-                                child: ListView.builder(
-                                  padding: const EdgeInsets.only(bottom: 116),
-                                  itemCount: archivedCount +
-                                      summaries.length +
-                                      otherContacts.length,
-                                  itemBuilder: (context, index) {
-                                    if (archivedCount == 1 && index == 0) {
-                                      return _ArchivedTile(
-                                        dark: dark,
-                                        count: archived.length,
-                                        onTap: () => safePush(
-                                          context,
-                                          MaterialPageRoute<void>(
-                                            builder: (_) =>
-                                                _ArchivedPage(dark: dark),
+                                    )
+                                    .toList();
+                                if (!summarySnap.hasData) {
+                                  // Kach la parèt enstantane; pandan premye
+                                  // senkronizasyon an, pa montre splash vid la.
+                                  return const SizedBox.shrink();
+                                }
+                                if (summaries.isEmpty &&
+                                    archived.isEmpty &&
+                                    otherContacts.isEmpty &&
+                                    contactSnap.hasData &&
+                                    ChatService.instance.summariesSynced) {
+                                  return _emptyHomeCard(context, dark, t);
+                                }
+                                final archivedCount = archived.isEmpty ? 0 : 1;
+                                // Fade dou 20 px anlè lis la, anba tit
+                                // Discussions la: kat yo fonn dousman
+                                // lè yo defile monte anba tit la.
+                                return ListTopFade(
+                                  height: 20,
+                                  child: ListView.builder(
+                                    padding: const EdgeInsets.only(bottom: 104),
+                                    itemCount: archivedCount +
+                                        summaries.length +
+                                        otherContacts.length,
+                                    itemBuilder: (context, index) {
+                                      if (archivedCount == 1 && index == 0) {
+                                        return _ArchivedTile(
+                                          dark: dark,
+                                          count: archived.length,
+                                          onTap: () => safePush(
+                                            context,
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  _ArchivedPage(dark: dark),
+                                            ),
                                           ),
+                                        );
+                                      }
+                                      final i = index - archivedCount;
+                                      if (i < summaries.length) {
+                                        final summary = summaries[i];
+                                        return KeyedSubtree(
+                                          key: ValueKey(summary.conversationId),
+                                          child: _summaryTile(context, summary),
+                                        );
+                                      }
+                                      final c =
+                                          otherContacts[i - summaries.length];
+                                      return PersonTile(
+                                        key: ValueKey(
+                                            'contact-${c['contact_phone']}'),
+                                        discussionRow: true,
+                                        onTileTap: () => openChat(
+                                          context,
+                                          dark: dark,
+                                          name:
+                                              (c['contact_name'] as String?) ??
+                                                  '',
+                                          phone:
+                                              (c['contact_phone'] as String?) ??
+                                                  '',
+                                          photoUrl: c['photo_url'] as String?,
+                                          otherId: c['profile_id'] as String?,
                                         ),
-                                      );
-                                    }
-                                    final i = index - archivedCount;
-                                    if (i < summaries.length) {
-                                      final summary = summaries[i];
-                                      return KeyedSubtree(
-                                        key: ValueKey(summary.conversationId),
-                                        child: _summaryTile(context, summary),
-                                      );
-                                    }
-                                    final c =
-                                        otherContacts[i - summaries.length];
-                                    return PersonTile(
-                                      key: ValueKey(
-                                          'contact-${c['contact_phone']}'),
-                                      dark: dark,
+                                        dark: dark,
                                         name: (c['contact_name'] as String?) ??
                                             '',
-                                      phone:
+                                        phone:
                                             (c['contact_phone'] as String?) ??
                                                 '',
-                                      photoUrl: c['photo_url'] as String?,
-                                      calleeId: c['profile_id'] as String?,
-                                      // Kontak san diskisyon: aksyon an anba
-                                      // non an, pa nimewo a.
-                                      subtitle: t('sendMessageAction'),
-                                      isAdmin: c['is_admin'] == true,
-                                    );
-                                  },
-                                ),
-                              );
-                            },
-                          );
-                        },
+                                        photoUrl: c['photo_url'] as String?,
+                                        calleeId: c['profile_id'] as String?,
+                                        // Kontak san diskisyon: aksyon an anba
+                                        // non an, pa nimewo a.
+                                        subtitle: t('sendMessageAction'),
+                                        isAdmin: c['is_admin'] == true,
+                                      );
+                                    },
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
       ),
     );
   }
@@ -1168,6 +1151,7 @@ class _HomeTabState extends State<_HomeTab> {
   Widget _summaryTile(BuildContext context, ConversationSummary summary) {
     final dark = widget.dark;
     return PersonTile(
+      discussionRow: true,
       dark: dark,
       name: summary.otherName,
       phone: summary.otherPhone,
@@ -1263,7 +1247,7 @@ class _ArchivedTile extends StatelessWidget {
               width: 54,
               height: 54,
               decoration: const BoxDecoration(
-                color: Color(0xFF2F7CF6),
+                gradient: KenDesign.accentGradient,
                 shape: BoxShape.circle,
               ),
               child: const Icon(
@@ -1276,22 +1260,18 @@ class _ArchivedTile extends StatelessWidget {
             Expanded(
               child: Text(
                 t('archived'),
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: fg,
-                ),
+                style: KenDesign.title(size: 16, color: fg),
               ),
             ),
             Container(
               constraints: const BoxConstraints(minWidth: 23, minHeight: 23),
               padding: const EdgeInsets.symmetric(horizontal: 6),
               decoration: BoxDecoration(
-                color: const Color(0xFF2F7CF6),
+                gradient: KenDesign.accentGradient,
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF2F7CF6).withValues(alpha: 0.45),
+                    color: KenDesign.accent.withValues(alpha: 0.45),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -1407,6 +1387,7 @@ class _ArchivedPageState extends State<_ArchivedPage> {
                             final summary = archived[index];
                             return PersonTile(
                               key: ValueKey(summary.conversationId),
+                              discussionRow: true,
                               dark: dark,
                               name: summary.otherName,
                               phone: summary.otherPhone,

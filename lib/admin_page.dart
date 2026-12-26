@@ -303,7 +303,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
             }
           }
           return ListView(
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 110),
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 96),
             children: [
               _AnnRise(index: 0, child: _header(p, t)),
               const SizedBox(height: 16),
@@ -471,10 +471,9 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
   }
 }
 
-
 /// Foto anons la antye, pwopòsyon natirèl li, okenn koupe:
-/// tout lajè kat la, wotè a swiv foto a (limit 480, fond net
-/// si foto a ekstrèmman long). Tape l louvri visualiseur plen an.
+/// tout lajè kat la, wotè a swiv foto a (maxHeight 320, san
+/// fwòte blan dèyè l). Tape l louvri visualiseur plen an.
 class AnnouncementPhoto extends StatelessWidget {
   const AnnouncementPhoto({
     super.key,
@@ -508,39 +507,61 @@ class AnnouncementPhoto extends StatelessWidget {
           ),
         ),
       ),
-      child: Container(
-        width: double.infinity,
-        color: p.field,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 480),
-          child: debugChild ??
-              CachedNetImage(
-                url: url,
-                width: double.infinity,
-                fit: BoxFit.contain,
-                cacheWidth: 1080,
-                placeholder: SizedBox(
-                  height: 220,
-                  child: Center(
-                    child: Icon(
-                      Icons.campaign_rounded,
-                      size: 40,
-                      color: _blue.withValues(alpha: 0.45),
+      child: Stack(
+        children: [
+          // San fwòte blan dèyè foto a: kat la menm koulè a,
+          // foto a maxHeight 320, tape l = plen ekran.
+          ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxHeight: 320,
+              minWidth: double.infinity,
+            ),
+            child: debugChild ??
+                CachedNetImage(
+                  url: url,
+                  width: double.infinity,
+                  fit: BoxFit.contain,
+                  cacheWidth: 1080,
+                  placeholder: SizedBox(
+                    height: 220,
+                    child: Center(
+                      child: Icon(
+                        Icons.campaign_rounded,
+                        size: 40,
+                        color: _blue.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ),
+                  errorWidget: SizedBox(
+                    height: 220,
+                    child: Center(
+                      child: Icon(
+                        Icons.image_not_supported_outlined,
+                        size: 40,
+                        color: p.sub,
+                      ),
                     ),
                   ),
                 ),
-                errorWidget: SizedBox(
-                  height: 220,
-                  child: Center(
-                    child: Icon(
-                      Icons.image_not_supported_outlined,
-                      size: 40,
-                      color: p.sub,
-                    ),
-                  ),
-                ),
+          ),
+          Positioned(
+            right: 12,
+            bottom: 12,
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.5),
+                shape: BoxShape.circle,
               ),
-        ),
+              child: const Icon(
+                Icons.fullscreen_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -699,7 +720,6 @@ class _AnnouncementPhotoViewerPageState
   }
 }
 
-
 /// Carousel foto anons la: defile/slide pou wè lòt foto yo,
 /// chak foto antye pwopòsyon natirèl (contain, okenn koupe),
 /// endikatè pwen + kontè, tape louvri visualiseur plen an
@@ -725,8 +745,7 @@ class AnnouncementPhotoCarousel extends StatefulWidget {
       _AnnouncementPhotoCarouselState();
 }
 
-class _AnnouncementPhotoCarouselState
-    extends State<AnnouncementPhotoCarousel> {
+class _AnnouncementPhotoCarouselState extends State<AnnouncementPhotoCarousel> {
   final _controller = PageController();
   int _index = 0;
 
@@ -741,10 +760,9 @@ class _AnnouncementPhotoCarouselState
     final p = _Palette(widget.dark);
     return Stack(
       children: [
-        Container(
+        SizedBox(
           width: double.infinity,
-          height: 460,
-          color: p.field,
+          height: 320,
           child: PageView.builder(
             key: const ValueKey('announcement-carousel'),
             controller: _controller,
@@ -767,7 +785,7 @@ class _AnnouncementPhotoCarouselState
                     CachedNetImage(
                       url: widget.urls[i],
                       width: double.infinity,
-                      height: 460,
+                      height: 320,
                       fit: BoxFit.contain,
                       cacheWidth: 1080,
                       placeholder: Center(
@@ -2095,10 +2113,12 @@ String _supportPreview(ConversationSummary summary) {
     'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
     'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
     'voice' => '$prefix🎤 ${t('voiceMessage')}',
-    'contact' => '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
+    'contact' =>
+      '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
     'document' => '$prefix📄 ${m.body}',
     'screenshot' => '$prefix${t('screenshotPreview')}',
-    'missed_call' => '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
+    'missed_call' =>
+      '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix${m.body}',
   };
 }

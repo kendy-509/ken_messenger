@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,13 +18,241 @@ Duration kenMotionDuration(BuildContext context, [int milliseconds = 220]) =>
         ? Duration(milliseconds: milliseconds)
         : Duration.zero;
 
+/// Upgrade 10/10 pati C — yon sèl sistèm koulè/tipografi:
+/// aksan prensipal #4361EE → #6366F1, vèt #16C47F sèlman pou
+/// apèl/salon aktif, wouj #EF4444 sèlman pou danje. Tit/brand
+/// an serif, non/mesaj/lè/chif/bouton/chan an sans-serif.
+abstract final class KenDesign {
+  static const Color accent = Color(0xFF4361EE);
+  static const Color accentEnd = Color(0xFF6366F1);
+  static const Color callGreen = Color(0xFF16C47F);
+  static const Color danger = Color(0xFFEF4444);
+  static const LinearGradient accentGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [accent, accentEnd],
+  );
+  static const String serif = 'serif';
+  static const String sans = 'Roboto';
+
+  static TextStyle title({
+    required double size,
+    required Color color,
+    FontWeight weight = FontWeight.w800,
+  }) =>
+      TextStyle(
+        fontFamily: serif,
+        fontSize: size,
+        height: 1.08,
+        fontWeight: weight,
+        color: color,
+      );
+
+  static TextStyle body({
+    required double size,
+    required Color color,
+    FontWeight weight = FontWeight.normal,
+  }) =>
+      TextStyle(
+        fontFamily: sans,
+        fontSize: size,
+        fontWeight: weight,
+        color: color,
+      );
+}
+
+/// Glassmorphism reyèl: BackdropFilter blur + bòdi 1px transparan,
+/// olye degradé blan lave a. Sou Rezo fèb / disableAnimations,
+/// blur la bese pou GPU a respire men vè a rete.
+class KenGlass extends StatelessWidget {
+  const KenGlass({
+    super.key,
+    required this.dark,
+    required this.borderRadius,
+    required this.child,
+    this.blur = 18,
+  });
+
+  final bool dark;
+  final BorderRadius borderRadius;
+  final Widget child;
+  final double blur;
+
+  @override
+  Widget build(BuildContext context) {
+    final sigma = kenMotionEnabled(context) ? blur : blur * 0.45;
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: Container(
+          decoration: BoxDecoration(
+            color: dark
+                ? Colors.black.withValues(alpha: 0.42)
+                : Colors.white.withValues(alpha: 0.52),
+            borderRadius: borderRadius,
+            border: Border.all(
+              width: 1,
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : Colors.white.withValues(alpha: 0.55),
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Check ki parèt ak scale-pop 200 ms easeOutBack (Langue /
+/// Konfidansyalite). Plas la rezève pou layout la pa sote.
+class KenCheckPop extends StatelessWidget {
+  const KenCheckPop({
+    super.key,
+    required this.selected,
+    this.size = 25,
+    this.color = KenDesign.accent,
+  });
+
+  final bool selected;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: AnimatedSwitcher(
+        duration: kenMotionDuration(context, 200),
+        switchInCurve: Curves.easeOutBack,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, animation) => ScaleTransition(
+          scale: animation,
+          child: FadeTransition(opacity: animation, child: child),
+        ),
+        child: selected
+            ? Icon(
+                Icons.check_circle_rounded,
+                key: const ValueKey('ken-check-on'),
+                color: color,
+                size: size,
+              )
+            : const SizedBox.shrink(key: ValueKey('ken-check-off')),
+      ),
+    );
+  }
+}
+
+/// Equalizer salon aktif: ba vèt k ap pulse + glowing ring.
+/// disableAnimations / Rezo fèb = ba yo rete fiks, san bouk.
+class KenEqualizer extends StatefulWidget {
+  const KenEqualizer({super.key, this.size = 44, this.active = true});
+
+  final double size;
+  final bool active;
+
+  @override
+  State<KenEqualizer> createState() => _KenEqualizerState();
+}
+
+class _KenEqualizerState extends State<KenEqualizer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final run = widget.active && kenMotionEnabled(context);
+    if (run && !_c.isAnimating) {
+      _c.repeat(reverse: true);
+    } else if (!run && _c.isAnimating) {
+      _c.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final t = kenMotionEnabled(context) ? _c.value : 0.5;
+        final glow = widget.active ? 0.35 + 0.3 * t : 0.0;
+        return Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: KenDesign.callGreen.withValues(alpha: 0.14),
+            border: Border.all(
+              color: KenDesign.callGreen.withValues(
+                alpha: widget.active ? 0.55 + 0.35 * t : 0.25,
+              ),
+              width: 1.6,
+            ),
+            boxShadow: widget.active
+                ? [
+                    BoxShadow(
+                      color: KenDesign.callGreen.withValues(alpha: glow),
+                      blurRadius: 14 + 8 * t,
+                      spreadRadius: 1.5,
+                    ),
+                  ]
+                : const [],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              for (var i = 0; i < 4; i++) ...[
+                if (i > 0) const SizedBox(width: 3),
+                Container(
+                  width: 3.5,
+                  height: widget.size *
+                      (0.22 +
+                          0.3 *
+                              (0.5 +
+                                  0.5 *
+                                      math.sin(
+                                        (t * math.pi * 2) + i * 1.35,
+                                      ))),
+                  decoration: BoxDecoration(
+                    color: KenDesign.callGreen,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Peze a retresi kat la yon ti kras (0.97) ak yon ti vibrasyon
 /// lejè; tap la rete sou InkWell/GestureDetector anndan an.
 class KenPressScale extends StatefulWidget {
-  const KenPressScale({super.key, required this.child, this.haptic = true});
+  const KenPressScale({
+    super.key,
+    required this.child,
+    this.haptic = true,
+    this.scale = 0.97,
+  });
 
   final Widget child;
   final bool haptic;
+  final double scale;
 
   @override
   State<KenPressScale> createState() => _KenPressScaleState();
@@ -45,7 +276,7 @@ class _KenPressScaleState extends State<KenPressScale> {
         if (_down) setState(() => _down = false);
       },
       child: AnimatedScale(
-        scale: enabled && _down ? 0.97 : 1,
+        scale: enabled && _down ? widget.scale : 1,
         duration: kenMotionDuration(context, 200),
         curve: Curves.easeOutCubic,
         child: widget.child,

@@ -43,6 +43,38 @@ const statusBackgrounds = [
   'assets/images/status_bg_6.jpg',
 ];
 
+/// Koulè mwayèn chak background (mezire sou imaj yo): sèvi pou
+/// kontras la. Fon fonse (computeLuminance < 0.5) = tèks,
+/// placeholder, kurseur ak X blan #FFFFFF, otomatikman.
+const statusBackgroundColors = [
+  Color(0xFF252C3A),
+  Color(0xFFF2F2F2),
+  Color(0xFFF9DEE0),
+  Color(0xFFFCF5E8),
+  Color(0xFFFFE7D0),
+  Color(0xFFF7E0E2),
+];
+
+bool statusBgIsDark(int index) =>
+    statusBackgroundColors[index.clamp(0, statusBackgroundColors.length - 1)]
+        .computeLuminance() <
+    0.5;
+
+/// Koulè tèks ki rete lizib sou background lan: si tèks chwazi a
+/// twò fonse pou yon fon fonse (oswa blan sou fon klè), li vin
+/// blan #FFFFFF (oswa nwa sou fon klè) san moun lan pa bezwen
+/// korije l alamen.
+Color statusTextColorFor(int bgIndex, int textColor) {
+  final color = Color(textColor);
+  if (statusBgIsDark(bgIndex) && color.computeLuminance() < 0.5) {
+    return const Color(0xFFFFFFFF);
+  }
+  if (!statusBgIsDark(bgIndex) && color.computeLuminance() > 0.85) {
+    return const Color(0xFF111114);
+  }
+  return color;
+}
+
 String statusTimeAgo(DateTime at) {
   final t = AppSettings.instance.t;
   final diff = DateTime.now().difference(at);
@@ -720,8 +752,13 @@ class _PublishBar extends StatelessWidget {
     return FilledButton(
       onPressed: busy ? null : onPublish,
       style: FilledButton.styleFrom(
-        backgroundColor: _blue,
+        // Aktif: ble vibran, tèks blan. Dezaktive: menm ble a a
+        // 45% minimòm (pa gri fèb) pou l rete lizib sou tout fon.
+        backgroundColor: const Color(0xFF0B6BFF),
         foregroundColor: Colors.white,
+        disabledBackgroundColor:
+            const Color(0xFF0B6BFF).withValues(alpha: 0.45),
+        disabledForegroundColor: Colors.white.withValues(alpha: 0.92),
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
@@ -748,22 +785,41 @@ class _PublishBar extends StatelessWidget {
 }
 
 class _CloseButton extends StatelessWidget {
-  const _CloseButton({this.light = false, this.enabled = true});
+  const _CloseButton({
+    this.light = false,
+    this.enabled = true,
+    this.backdrop = false,
+  });
 
   final bool light;
   final bool enabled;
 
+  /// Sou foto: ti sèk nwa transparan dèyè X la pou l rete klè
+  /// sou foto klè kou fonse — yon sèl X, pa doub, pa flou.
+  final bool backdrop;
+
   @override
   Widget build(BuildContext context) {
+    final icon = Icon(
+      Icons.close_rounded,
+      size: 27,
+      color: light ? const Color(0xFFFFFFFF) : const Color(0xFF111114),
+    );
     return IconButton(
       // Pandan piblikasyon an, X la dezaktive: statut la pa
       // pibliye an silans apre moun lan fèmen paj la.
       onPressed: enabled ? () => safePop(context) : null,
-      icon: Icon(
-        Icons.close_rounded,
-        size: 27,
-        color: light ? Colors.white : const Color(0xFF111114),
-      ),
+      icon: backdrop
+          ? Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.42),
+                shape: BoxShape.circle,
+              ),
+              child: icon,
+            )
+          : icon,
     );
   }
 }
@@ -876,8 +932,7 @@ class _StatusCaptionFieldState extends State<StatusCaptionField> {
                         onTap: () => StatusCaptionField.insertEmoji(
                             widget.controller, emoji),
                         child: Center(
-                          child:
-                              KenEmoji3D(emoji, size: 36),
+                          child: KenEmoji3D(emoji, size: 36),
                         ),
                       ),
                   ],
@@ -1136,6 +1191,82 @@ class _StatusVoiceWaveformState extends State<StatusVoiceWaveform>
       },
     );
   }
+}
+
+/// Ring waveform statut vokal la: ti ba yo fè yon sèk otou
+/// mikwo a, pwogrè a (0–30 s) ranpli an koulè, rès la rete
+/// fèb. Pandan anrejistreman/koute, ba yo danse.
+class StatusVoiceRing extends StatelessWidget {
+  const StatusVoiceRing({
+    super.key,
+    required this.progress,
+    required this.active,
+    required this.dark,
+    this.size = 168,
+  });
+
+  /// 0..1 (segond / 30, oswa pozisyon koute a).
+  final double progress;
+  final bool active;
+  final bool dark;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _VoiceRingPainter(
+          progress: progress.clamp(0.0, 1.0),
+          active: active,
+          dark: dark,
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceRingPainter extends CustomPainter {
+  const _VoiceRingPainter({
+    required this.progress,
+    required this.active,
+    required this.dark,
+  });
+
+  final double progress;
+  final bool active;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const bars = 48;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2 - 16;
+    for (var i = 0; i < bars; i++) {
+      final angle = -math.pi / 2 + i / bars * math.pi * 2;
+      final wave = 0.5 + 0.5 * math.sin(i * 0.9);
+      final len = active ? 6 + 14 * wave : 6 + 7 * wave;
+      final done = i / bars <= progress;
+      final paint = Paint()
+        ..color = done
+            ? _violet
+            : (dark ? Colors.white : const Color(0xFF111114))
+                .withValues(alpha: 0.18)
+        ..strokeWidth = 3.4
+        ..strokeCap = StrokeCap.round;
+      final inner =
+          center + Offset(math.cos(angle) * radius, math.sin(angle) * radius);
+      final outer = center +
+          Offset(math.cos(angle) * (radius + len),
+              math.sin(angle) * (radius + len));
+      canvas.drawLine(inner, outer, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_VoiceRingPainter old) =>
+      old.progress != progress || old.active != active || old.dark != dark;
 }
 
 /// Statut tèks: 6 background Kendy yo, koulè tèks, pibliye.
@@ -1441,8 +1572,19 @@ class StatusTextPage extends StatefulWidget {
 class _StatusTextPageState extends State<StatusTextPage> {
   final _controller = TextEditingController();
   int _bg = 0;
-  int _color = 0xFF111114;
+  // Background 1 an fonse: tèks la kòmanse blan #FFFFFF.
+  int _color = 0xFFFFFFFF;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
+  }
 
   static const _colors = [
     0xFF111114,
@@ -1455,6 +1597,7 @@ class _StatusTextPageState extends State<StatusTextPage> {
 
   @override
   void dispose() {
+    _controller.removeListener(_onTextChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -1468,7 +1611,7 @@ class _StatusTextPageState extends State<StatusTextPage> {
       // sèk pa w la anlè Akèy la.
       await StatusService.instance.enqueueText(
         text: text,
-        textColor: _color,
+        textColor: statusTextColorFor(_bg, _color).toARGB32(),
         bgIndex: _bg,
       );
       if (!mounted) return;
@@ -1484,6 +1627,8 @@ class _StatusTextPageState extends State<StatusTextPage> {
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
+    final darkBg = statusBgIsDark(_bg);
+    final textColor = statusTextColorFor(_bg, _color);
     return Scaffold(
       resizeToAvoidBottomInset: true,
       body: Stack(
@@ -1495,11 +1640,16 @@ class _StatusTextPageState extends State<StatusTextPage> {
               children: [
                 Row(
                   children: [
-                    _CloseButton(enabled: !_busy),
+                    _CloseButton(light: darkBg, enabled: !_busy),
                     const Spacer(),
                     Padding(
                       padding: const EdgeInsets.only(right: 16),
-                      child: _PublishBar(busy: _busy, onPublish: _publish),
+                      child: _PublishBar(
+                        busy: _busy,
+                        // Vid = dezaktive (kontras 45%+), tèks = aktif.
+                        onPublish:
+                            _controller.text.trim().isEmpty ? null : _publish,
+                      ),
                     ),
                   ],
                 ),
@@ -1513,11 +1663,13 @@ class _StatusTextPageState extends State<StatusTextPage> {
                         maxLines: null,
                         maxLength: 280,
                         textAlign: TextAlign.center,
+                        // Fon fonse: kurseur blan #FFFFFF tou.
+                        cursorColor: textColor,
                         style: TextStyle(
                           fontSize: 30,
                           height: 1.25,
                           fontWeight: FontWeight.w800,
-                          color: Color(_color),
+                          color: textColor,
                         ),
                         decoration: InputDecoration(
                           border: InputBorder.none,
@@ -1526,7 +1678,10 @@ class _StatusTextPageState extends State<StatusTextPage> {
                           hintStyle: TextStyle(
                             fontSize: 26,
                             fontWeight: FontWeight.w700,
-                            color: Color(_color).withValues(alpha: 0.45),
+                            color: darkBg
+                                ? const Color(0xFFFFFFFF)
+                                    .withValues(alpha: 0.78)
+                                : textColor.withValues(alpha: 0.45),
                           ),
                         ),
                       ),
@@ -1650,13 +1805,28 @@ class _StatusPhotoPageState extends State<StatusPhotoPage> {
       body: Stack(
         fit: StackFit.expand,
         children: [
+          // Foto orizontal: menm foto a flou an backdrop ambient
+          // dèyè l (pa bann nwa vid anlè/anba), foto a antye
+          // nan mitan an san koupe.
+          ClipRect(
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
+              child: Image.file(
+                File(widget.file.path),
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+              ),
+            ),
+          ),
+          const ColoredBox(color: Color(0x40000000)),
           Image.file(File(widget.file.path), fit: BoxFit.contain),
           SafeArea(
             child: Column(
               children: [
                 Row(
                   children: [
-                    _CloseButton(light: true, enabled: !_busy),
+                    _CloseButton(light: true, enabled: !_busy, backdrop: true),
                     const Spacer(),
                     Padding(
                       padding: const EdgeInsets.only(right: 16),
@@ -1994,6 +2164,33 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
     });
   }
 
+  String _clock(int seconds) =>
+      '0:${seconds.clamp(0, 30).toString().padLeft(2, '0')}';
+
+  /// Efase anrejistreman an: fichye a ale, ekran an retounen
+  /// nan eta kòmansman an (revèy 0:00 / 0:30).
+  Future<void> _deleteRecording() async {
+    await _player.stop();
+    final path = _path;
+    if (!mounted) return;
+    setState(() {
+      _path = null;
+      _seconds = 0;
+      _playing = false;
+      _playPos = Duration.zero;
+      _playDur = Duration.zero;
+    });
+    if (path != null) {
+      unawaited(File(path).delete().catchError((_) => File(path)));
+    }
+  }
+
+  /// Rekòmanse: efase sa ki la a epi anrejistre touswit.
+  Future<void> _restartRecording() async {
+    await _deleteRecording();
+    if (mounted) await _toggleRecord();
+  }
+
   Future<void> _publish() async {
     final path = _path;
     if (path == null || _busy) return;
@@ -2041,38 +2238,66 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
               ],
             ),
             const Spacer(),
-            GestureDetector(
-              onTap: _toggleRecord,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 240),
-                width: 118,
-                height: 118,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _recording
-                      ? const Color(0xFFE5484D)
-                      : _violet.withValues(alpha: 0.14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: (_recording ? const Color(0xFFE5484D) : _violet)
-                          .withValues(alpha: 0.35),
-                      blurRadius: 34,
-                      offset: const Offset(0, 12),
+            // Mikwo a nan mitan ring waveform la: pwogrè a vire
+            // otou l pandan anrejistreman an (0–30 s) ak pandan
+            // w ap koute l.
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                StatusVoiceRing(
+                  dark: widget.dark,
+                  active: _recording || _playing,
+                  progress: _recording
+                      ? _seconds / 30
+                      : (_path != null && _playDur.inMilliseconds > 0
+                          ? _playPos.inMilliseconds / _playDur.inMilliseconds
+                          : (_path != null ? _seconds / 30 : 0)),
+                ),
+                GestureDetector(
+                  onTap: _toggleRecord,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    width: 118,
+                    height: 118,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _recording
+                          ? const Color(0xFFE5484D)
+                          : _violet.withValues(alpha: 0.14),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              (_recording ? const Color(0xFFE5484D) : _violet)
+                                  .withValues(alpha: 0.35),
+                          blurRadius: 34,
+                          offset: const Offset(0, 12),
+                        ),
+                      ],
                     ),
-                  ],
+                    child: Icon(
+                      _recording ? Icons.stop_rounded : Icons.mic_rounded,
+                      size: 52,
+                      color: _recording ? Colors.white : _violet,
+                    ),
+                  ),
                 ),
-                child: Icon(
-                  _recording ? Icons.stop_rounded : Icons.mic_rounded,
-                  size: 52,
-                  color: _recording ? Colors.white : _violet,
-                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            // Revèy la toujou vizib: 0:00 / 0:30.
+            Text(
+              '${_clock(_playing || _playPos > Duration.zero ? _playPos.inSeconds : _seconds)} / 0:30',
+              key: const ValueKey('status-voice-clock'),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: fg,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            const SizedBox(height: 26),
+            const SizedBox(height: 8),
             Text(
-              _recording
-                  ? '${t('recording')} 0:${_seconds.toString().padLeft(2, '0')}'
-                  : t('tapToRecord'),
+              _recording ? t('recording') : t('tapToRecord'),
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
@@ -2100,20 +2325,58 @@ class _StatusVoicePageState extends State<StatusVoicePage> {
                 style: TextStyle(fontSize: 13.5, color: sub),
               ),
               const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _toggleListen,
-                style: FilledButton.styleFrom(
-                  backgroundColor: _violet,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 13),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(26),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _toggleListen,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _violet,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 22, vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                    ),
+                    icon: Icon(_playing
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded),
+                    label: Text(_playing ? t('pauseListen') : t('listen')),
                   ),
-                ),
-                icon: Icon(
-                    _playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                label: Text(_playing ? t('pauseListen') : t('listen')),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _restartRecording,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: fg,
+                      side: BorderSide(color: sub.withValues(alpha: 0.55)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                    ),
+                    icon: const Icon(Icons.refresh_rounded, size: 20),
+                    label: Text(t('voiceRestart')),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _deleteRecording,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFE5484D),
+                      side: BorderSide(
+                          color:
+                              const Color(0xFFE5484D).withValues(alpha: 0.55)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                    label: Text(t('voiceDelete')),
+                  ),
+                ],
               ),
             ],
             const Spacer(),
@@ -2979,6 +3242,23 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         return Stack(
           fit: StackFit.expand,
           children: [
+            // Foto orizontal: backdrop ambient flou ak menm
+            // foto a dèyè, pa bann nwa vid.
+            ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
+                child: CachedNetImage(
+                  url: item.mediaUrl ?? '',
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  cacheWidth: 360,
+                  placeholder: const ColoredBox(color: Colors.black),
+                  errorWidget: const ColoredBox(color: Colors.black),
+                ),
+              ),
+            ),
+            const ColoredBox(color: Color(0x40000000)),
             // Zoum/agrandi foto a ak men (pinch), jan gwo APK yo.
             // Pandan zoum lan, ba pwogrè a kanpe; li reprann lè foto
             // a tounen nan gwosè nòmal li.
@@ -3005,7 +3285,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                 width: double.infinity,
                 height: double.infinity,
                 cacheWidth: 1080,
-                placeholder: const ColoredBox(color: Colors.black),
+                placeholder: const SizedBox.expand(),
                 errorWidget: const Center(
                   child: Icon(Icons.image_outlined,
                       size: 54, color: Colors.white38),
@@ -3208,7 +3488,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                     fontSize: 30,
                     height: 1.28,
                     fontWeight: FontWeight.w800,
-                    color: Color(item.textColor),
+                    // Fon fonse = tèks blan #FFFFFF, menm si
+                    // ansyen statut la te sove ak tèks fonse.
+                    color: statusTextColorFor(bg, item.textColor),
                   ),
                 ),
               ),
@@ -3222,8 +3504,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final item = _item;
-    final darkBg = item.kind != 'text';
-    final headerColor = darkBg ? Colors.white : const Color(0xFF111114);
+    final darkBg = item.kind != 'text' || statusBgIsDark(item.bgIndex);
+    final headerColor =
+        darkBg ? const Color(0xFFFFFFFF) : const Color(0xFF111114);
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: true,
@@ -3350,8 +3633,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                                 ],
                               ),
                             ),
-                            if (item.kind == 'photo' ||
-                                item.kind == 'video')
+                            if (item.kind == 'photo' || item.kind == 'video')
                               SaveToGalleryButton(
                                 mediaUrl: item.mediaUrl,
                                 isVideo: item.kind == 'video',

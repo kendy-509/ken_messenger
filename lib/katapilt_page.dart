@@ -75,34 +75,42 @@ class _KatapiltLogoPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+/// Boulet la viv nan kowòdone KANONIK sèvè a (X agoch, O
+/// adwat) depi startX jous impactX; ekran an se sèlman miwa
+/// worldToScreenX la lè n ap desine l. Konsa toude telefòn yo
+/// wè menm trajectoire a: soti devan katapilt tirè a, frape
+/// devan kay advèsè a anvan.
 class _Projectile {
   _Projectile({
     required this.kind,
-    required this.fromLeft,
+    required this.byX,
     required this.angle,
     required this.power,
-    required this.hpLeft,
-    required this.hpRight,
+    required this.hpX,
+    required this.hpO,
     this.targetHitX,
     this.targetHitY,
+    double originDy = 0,
   }) {
-    final origin = KatapiltRules.launchOrigin(fromLeft);
+    final origin = KatapiltRules.launchOrigin(byX, dy: originDy);
     x = origin.x;
     y = origin.y;
-    final vel = KatapiltRules.velocity(fromLeft, angle, power);
+    final vel = KatapiltRules.velocity(byX, angle, power);
     vx = vel.vx;
     vy = vel.vy;
   }
 
   final String kind;
-  final bool fromLeft;
+
+  /// Tirè a kanonik: true = X (agoch kanonik), false = O.
+  final bool byX;
   final double angle;
   final double power;
-  final List<double> hpLeft;
-  final List<double> hpRight;
+  final List<double> hpX;
+  final List<double> hpO;
 
-  /// Pwen enpak sèvè a (kowòdone ekran): eksplozyon an fèt
-  /// egzakteman kote domaj la aplike a, toude telefòn.
+  /// Pwen enpak sèvè a, kowòdone kanonik (hit_x brit la):
+  /// eksplozyon an fèt egzakteman kote domaj la aplike a.
   double? targetHitX;
   double? targetHitY;
   double x = 0;
@@ -114,6 +122,19 @@ class _Projectile {
   double? hitX;
   double? hitY;
   double hitAge = 0;
+
+  /// smokeTrail: pwen kanonik dèyè boulet la, miwa lè n desine.
+  final List<Offset> trail = [];
+}
+
+/// Pousyè efondrèman an: ti nyaj tan k ap monte epi disparèt
+/// lè yon blok tonbe chita sou sipò li.
+class _Dust {
+  _Dust(this.x, this.y, this.vx);
+  final double x;
+  final double y;
+  final double vx;
+  double age = 0;
 }
 
 class KatapiltTable extends StatefulWidget {
@@ -123,6 +144,7 @@ class KatapiltTable extends StatefulWidget {
     required this.myName,
     required this.otherName,
     this.initialState,
+    this.debugStateUpdates,
     this.onLeave,
     this.onRestart,
     this.onRematch,
@@ -136,6 +158,10 @@ class KatapiltTable extends StatefulWidget {
   /// Tès widget sèlman: eta inisyal, okenn apèl sèvè.
   @visibleForTesting
   final KatapiltState? initialState;
+
+  /// Tès widget sèlman: pouse nouvo eta sèvè simule (pendingImpact).
+  @visibleForTesting
+  final Stream<KatapiltState>? debugStateUpdates;
   final VoidCallback? onLeave;
   final VoidCallback? onRestart;
   final VoidCallback? onRematch;
@@ -169,6 +195,25 @@ class _KatapiltTableState extends State<KatapiltTable>
   DateTime _lastMyShot = DateTime.fromMillisecondsSinceEpoch(0);
   bool _busy = false;
 
+  // pendingImpact + plafon Dife + animasyon enpak/efondrèman.
+  final KatapiltImpactGate _gate = KatapiltImpactGate();
+  final KatapiltAmmoCap _ammoCap = KatapiltAmmoCap();
+  StreamSubscription<KatapiltState>? _debugSub;
+  double _displayPctX = 100;
+  double _displayPctO = 100;
+  final List<double> _fallDyX = List.filled(37, 0);
+  final List<double> _fallDyO = List.filled(37, 0);
+  final List<double> _fallVyX = List.filled(37, 0);
+  final List<double> _fallVyO = List.filled(37, 0);
+  bool _fallInit = false;
+  final List<_Dust> _dust = [];
+  double _shakeAge = 99;
+  double _shakeAmp = 0;
+  double _topDyMine = 0;
+  double _topDyOther = 0;
+  double? _finishAt;
+  bool _finalFxDone = false;
+
   String get _myId {
     try {
       return GameService.instance.myId ?? widget.session.xPlayerId;
@@ -181,10 +226,18 @@ class _KatapiltTableState extends State<KatapiltTable>
   bool get _iAmX => widget.session.xPlayerId == _myId;
 
   // Mwen toujou agoch, advèsè a adwat, jan konsepsyon an ye a.
-  List<double> get _myHp => _iAmX ? _state!.hpX : _state!.hpO;
-  List<double> get _otherHp => _iAmX ? _state!.hpO : _state!.hpX;
   Map<String, int> get _myAmmo => _iAmX ? _state!.ammoX : _state!.ammoO;
   int get _myShield => _iAmX ? _state!.shieldX : _state!.shieldO;
+
+  bool get _inFlight => _projectiles.any((p) => !p.done);
+
+  /// Desant katapilt/gèrye a pou yon bò kanonik, dapre wotè
+  /// kay la apre efondrèman an.
+  double _topDyFor(bool canonicalLeft) {
+    final st = _state;
+    if (st == null) return 0;
+    return KatapiltRules.towerTopDy(canonicalLeft ? st.hpX : st.hpO);
+  }
 
   @override
   void initState() {
@@ -202,9 +255,15 @@ class _KatapiltTableState extends State<KatapiltTable>
           ..forward();
     final injected = widget.initialState;
     if (injected != null) {
-      _state = injected;
+      _state = _ammoCap.apply(injected);
       _appliedSeq = injected.seq;
       _animatedShotSeq = injected.lastShot?.seq ?? 0;
+      _displayPctX = _state!.hpPct(true);
+      _displayPctO = _state!.hpPct(false);
+      _topDyMine = _topDyFor(_iAmX);
+      _topDyOther = _topDyFor(!_iAmX);
+      if (_state!.isFinished) _finishAt = 0;
+      _debugSub = widget.debugStateUpdates?.listen(_applyState);
     } else {
       _refresh();
       // Polling sekou ~1,2 s pandan batay la aktif: si yon
@@ -239,6 +298,7 @@ class _KatapiltTableState extends State<KatapiltTable>
     _pollTimer?.cancel();
     _screenshotSub?.cancel();
     _toastTimer?.cancel();
+    _debugSub?.cancel();
     _ticker.dispose();
     // Retounen nan portrait nòmal app la.
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -259,6 +319,7 @@ class _KatapiltTableState extends State<KatapiltTable>
     _lastTick = now;
     if (dt <= 0 || dt > 0.1) dt = 1 / 60;
     _time += dt;
+    _shakeAge += dt;
     for (final p in _projectiles) {
       if (p.done) {
         p.hitAge += dt;
@@ -268,18 +329,20 @@ class _KatapiltTableState extends State<KatapiltTable>
       p.vy += KatapiltRules.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      p.trail.add(Offset(p.x, p.y));
+      if (p.trail.length > 26) p.trail.removeAt(0);
       final hit = KatapiltRules.collide(
         p.x,
         p.y,
         13,
-        hpLeft: p.hpLeft,
-        hpRight: p.hpRight,
+        hpLeft: p.hpX,
+        hpRight: p.hpO,
       );
       // Enpak sèvè a gen priyorite: lè boulet la rive nan pwen
       // an (oswa pase l), eksplozyon an fèt la menm.
       final tx = p.targetHitX;
       final reachedTarget =
-          tx != null && p.age > 0.15 && (p.fromLeft ? p.x >= tx : p.x <= tx);
+          tx != null && p.age > 0.15 && (p.byX ? p.x >= tx : p.x <= tx);
       if (hit != null ||
           reachedTarget ||
           p.x < -80 ||
@@ -288,57 +351,182 @@ class _KatapiltTableState extends State<KatapiltTable>
         p.done = true;
         p.hitX = reachedTarget ? tx : (hit?.x ?? p.x);
         p.hitY = reachedTarget ? (p.targetHitY ?? p.y) : (hit?.y ?? p.y);
+        // t_impact: eksplozyon/debri (painter) + shake + son +
+        // lage pendingImpact la (kraze/HP/fen) TOUT ansanm.
+        _shakeAge = 0;
+        _shakeAmp = p.kind == 'boom' ? 10 : (p.kind == 'fire' ? 7 : 4);
         GameFx.play(strength: p.kind == 'normal' ? 2 : 3);
+        _releasePending();
       }
     }
-    _projectiles.removeWhere((p) => p.done && p.hitAge > 0.55);
+    _projectiles.removeWhere((p) => p.done && p.hitAge > 1.25);
+    // Sekirite: pending la pa janm rete kole si boulet la
+    // disparèt oswa sèvè a pran twòp tan.
+    if (_gate.hasPending &&
+        (!_inFlight ||
+            DateTime.now().difference(_gate.pendingSince!).inSeconds > 4)) {
+      _releasePending();
+    }
+    _tickFall(dt);
+    // HP lerp: pousantaj afiche a desann dousman apre enpak la.
+    final st = _state;
+    if (st != null) {
+      final k = (dt * 3.2).clamp(0, 1).toDouble();
+      _displayPctX += (st.hpPct(true) - _displayPctX) * k;
+      _displayPctO += (st.hpPct(false) - _displayPctO) * k;
+      // Katapilt/gèrye desann dousman ak wotè kay la.
+      _topDyMine += (_topDyFor(_iAmX) - _topDyMine) * (dt * 2.4).clamp(0, 1);
+      _topDyOther += (_topDyFor(!_iAmX) - _topDyOther) * (dt * 2.4).clamp(0, 1);
+    }
+    for (final d in _dust) {
+      d.age += dt;
+    }
+    _dust.removeWhere((d) => d.age > 0.85);
     if (mounted) setState(() {});
   }
 
-  void _applyState(KatapiltState st) {
-    if (st.seq < _appliedSeq) return;
-    _appliedSeq = st.seq;
+  /// Lage eta annatant la nan t_impact la.
+  void _releasePending() {
+    final pending = _gate.release();
+    if (pending == null || !mounted) return;
+    setState(() => _state = pending);
+    _onDisplayedFinished(pending);
+  }
+
+  void _onDisplayedFinished(KatapiltState st) {
+    if (st.isFinished && _finishAt == null) {
+      _finishAt = _time;
+      GameFx.play(strength: st.winnerId == _myId ? 3 : 1);
+      // Eksplozyon final sou kay pèdan an + lafimen (painter).
+      if (!_finalFxDone && st.winnerId != null) {
+        _finalFxDone = true;
+        final loserX = st.winnerId != widget.session.xPlayerId;
+        final cx = KatapiltRules.towerCx(loserX);
+        _shakeAge = 0;
+        _shakeAmp = 12;
+        for (var i = 0; i < 14; i++) {
+          _dust.add(_Dust(
+            KatapiltRules.worldToScreenX(cx + (i - 7) * 13, _iAmX),
+            KatapiltRules.platformTop - 60 - (i % 4) * 42,
+            (i - 7) * 6.0,
+          ));
+        }
+      }
+    }
+    if (!st.isFinished) {
+      _finishAt = null;
+      _finalFxDone = false;
+    }
+  }
+
+  /// Gravite efondrèman an: blok san sipò tonbe ak vitès,
+  /// pousyè lè yo chita, katapilt la desann apre (topDy).
+  void _tickFall(double dt) {
+    final st = _state;
+    if (st == null) return;
+    void fall(
+        List<double> hp, List<double> dy, List<double> vy, bool canonicalLeft) {
+      final targets = KatapiltRules.settledDy(hp);
+      final defs = KatapiltRules.blocks;
+      for (var i = 0; i < defs.length; i++) {
+        if (!_fallInit) {
+          dy[i] = targets[i];
+          continue;
+        }
+        if (targets[i] < dy[i] - 0.5) {
+          dy[i] = targets[i]; // reset/Rekòmanse: remonte touswit
+          vy[i] = 0;
+        } else if (dy[i] < targets[i] - 0.5) {
+          vy[i] += 1900 * dt;
+          dy[i] += vy[i] * dt;
+          if (dy[i] >= targets[i]) {
+            dy[i] = targets[i];
+            final landedHard = vy[i] > 260;
+            vy[i] = 0;
+            if (landedHard) {
+              final bx =
+                  KatapiltRules.blockScreenX(defs[i], canonicalLeft, _iAmX);
+              final by = KatapiltRules.blockPos(defs[i], canonicalLeft).y +
+                  dy[i] +
+                  KatapiltRules.blockH;
+              for (var j = 0; j < 4; j++) {
+                _dust.add(_Dust(bx + 6 + j * 8, by - 3, (j - 1.5) * 22));
+              }
+              if (_shakeAmp < 3 || _shakeAge > 0.3) {
+                _shakeAge = 0;
+                _shakeAmp = 3;
+              }
+            }
+          }
+        } else {
+          dy[i] = targets[i];
+          vy[i] = 0;
+        }
+      }
+    }
+
+    fall(st.hpX, _fallDyX, _fallVyX, true);
+    fall(st.hpO, _fallDyO, _fallVyO, false);
+    _fallInit = true;
+  }
+
+  void _applyState(KatapiltState raw) {
+    if (raw.seq < _appliedSeq) return;
+    _appliedSeq = raw.seq;
+    // Dife max 3 menm si sèvè a voye 4 (depase a sonje).
+    final st = _ammoCap.apply(raw);
     final shot = st.lastShot;
     if (shot != null && shot.seq > _animatedShotSeq) {
       _animatedShotSeq = shot.seq;
       final byMe = shot.byX == _iAmX;
       // Tir pa m lan deja anime lokalman lè m lage dwèt la;
-      // repons sèvè a ba l pwen enpak egzak la si l poko frape.
+      // repons sèvè a ba l pwen enpak kanonik egzak la.
       if (byMe) {
         if (shot.hitX != null) {
           for (final p in _projectiles) {
-            if (!p.done && p.fromLeft && p.targetHitX == null) {
-              p.targetHitX = KatapiltRules.screenX(shot.hitX!, _iAmX);
+            if (!p.done && p.byX == _iAmX && p.targetHitX == null) {
+              p.targetHitX = shot.hitX;
               p.targetHitY = shot.hitY;
               break;
             }
           }
         }
       } else {
-        // Advèsè a adwat sou ekran mwen: menm ang/fòs, direksyon
-        // miwa (fromLeft false), enpak sèvè a vire miwa tou.
+        // Advèsè a: boulet kanonik apati katapilt pa l la
+        // (devan kay li), miwa a mete l adwat sou ekran mwen.
+        // HP pre-tir la pou kolizyon an: eta afiche a, pa nouvo
+        // HP domaje a (li rete annatant jous t_impact).
+        final shown = _state;
         _projectiles.add(
           _Projectile(
             kind: shot.kind,
-            fromLeft: false,
+            byX: shot.byX,
             angle: shot.angle,
             power: shot.power,
-            hpLeft: _iAmX ? st.hpX : st.hpO,
-            hpRight: _iAmX ? st.hpO : st.hpX,
-            targetHitX: shot.hitX == null
-                ? null
-                : KatapiltRules.screenX(shot.hitX!, _iAmX),
+            hpX: shown?.hpX ?? st.hpX,
+            hpO: shown?.hpO ?? st.hpO,
+            targetHitX: shot.hitX,
             targetHitY: shot.hitY,
+            originDy: _topDyFor(shot.byX),
           ),
         );
         GameFx.play(strength: 1);
       }
     }
     if (!mounted) return;
-    setState(() => _state = st);
-    if (st.isFinished && st.winnerId != null) {
-      GameFx.play(strength: st.winnerId == _myId ? 3 : 1);
+    // pendingImpact: si boulet la nan lè a epi HP a desann,
+    // nouvo HP/blok/fen an rete annatant jous t_impact la;
+    // minisyon elatriye aplike touswit.
+    final result = _gate.offer(_state, st, inFlight: _inFlight);
+    if (result.reset) {
+      _projectiles.clear();
+      _dust.clear();
+      _displayPctX = st.hpPct(true);
+      _displayPctO = st.hpPct(false);
+      _fallInit = false;
     }
+    setState(() => _state = result.display);
+    if (!result.held) _onDisplayedFinished(result.display);
   }
 
   /// Ti toast diskre nan kwen anlè adwat la, li disparèt pou
@@ -419,11 +607,12 @@ class _KatapiltTableState extends State<KatapiltTable>
     _projectiles.add(
       _Projectile(
         kind: kind,
-        fromLeft: true,
+        byX: _iAmX,
         angle: shot.angle,
         power: shot.power,
-        hpLeft: List.of(_myHp),
-        hpRight: List.of(_otherHp),
+        hpX: List.of(_state!.hpX),
+        hpO: List.of(_state!.hpO),
+        originDy: _topDyMine,
       ),
     );
     GameFx.play(strength: 2);
@@ -599,6 +788,30 @@ class _KatapiltTableState extends State<KatapiltTable>
                                 time: _time,
                                 projectiles: _projectiles,
                                 aimShot: _aimShot,
+                                displayPctX: _displayPctX,
+                                displayPctO: _displayPctO,
+                                fallDyX: _fallDyX,
+                                fallDyO: _fallDyO,
+                                dust: _dust,
+                                shake: _shakeAge < 0.38
+                                    ? Offset(
+                                        math.sin(_shakeAge * 90) *
+                                            _shakeAmp *
+                                            (1 - _shakeAge / 0.38),
+                                        math.cos(_shakeAge * 115) *
+                                            _shakeAmp *
+                                            0.6 *
+                                            (1 - _shakeAge / 0.38),
+                                      )
+                                    : Offset.zero,
+                                topDyMine: _topDyMine,
+                                topDyOther: _topDyOther,
+                                finishT: _finishAt == null
+                                    ? null
+                                    : _time - _finishAt!,
+                                winnerIsMe: st.winnerId == null
+                                    ? null
+                                    : st.winnerId == _myId,
                                 labels: (
                                   ball: t('katapiltBall'),
                                   fire: t('katapiltFire'),
@@ -643,6 +856,7 @@ class _KatapiltTableState extends State<KatapiltTable>
                                       fit: BoxFit.scaleDown,
                                       child: GameVoiceButton(
                                         sessionId: widget.session.id,
+                                        compact: true,
                                       ),
                                     ),
                                   ),
@@ -856,7 +1070,8 @@ class _KatapiltTableState extends State<KatapiltTable>
                               ),
                             ),
                           ),
-                        if (st.isFinished)
+                        if (st.isFinished &&
+                            (_finishAt == null || _time - _finishAt! > 2.1))
                           Positioned.fill(
                             child: Container(
                               color: Colors.black.withValues(alpha: 0.45),
@@ -1173,6 +1388,16 @@ class _KatapiltPainter extends CustomPainter {
     required this.projectiles,
     required this.aimShot,
     required this.labels,
+    required this.displayPctX,
+    required this.displayPctO,
+    required this.fallDyX,
+    required this.fallDyO,
+    required this.dust,
+    required this.shake,
+    required this.topDyMine,
+    required this.topDyOther,
+    required this.finishT,
+    required this.winnerIsMe,
   });
 
   final KatapiltState state;
@@ -1184,21 +1409,120 @@ class _KatapiltPainter extends CustomPainter {
   final ({double angle, double power})? aimShot;
   final ({String ball, String fire, String boom}) labels;
 
-  List<double> get _hpLeft => iAmX ? state.hpX : state.hpO;
-  List<double> get _hpRight => iAmX ? state.hpO : state.hpX;
+  /// HP afiche a (lerp apre t_impact), pa HP brit sèvè a.
+  final double displayPctX;
+  final double displayPctO;
+
+  /// Desant efondrèman chak blok, bò kanonik X/O.
+  final List<double> fallDyX;
+  final List<double> fallDyO;
+  final List<_Dust> dust;
+  final Offset shake;
+
+  /// Desant katapilt/gèrye ak wotè kay la (mwen / advèsè).
+  final double topDyMine;
+  final double topDyOther;
+
+  /// Segond depi fen pati a afiche; null = pati a poko fini.
+  final double? finishT;
+  final bool? winnerIsMe;
+
+  double _sx(double canonicalX) =>
+      KatapiltRules.worldToScreenX(canonicalX, iAmX);
 
   @override
   void paint(Canvas canvas, Size size) {
     final scale = size.width / KatapiltRules.sceneW;
     canvas.scale(scale);
+    canvas.translate(shake.dx, shake.dy);
     _sky(canvas);
     _landscape(canvas);
     _tower(canvas, true);
     _tower(canvas, false);
+    _dustClouds(canvas);
+    _finishFx(canvas);
     _aim(canvas);
     _projectiles(canvas);
+    canvas.translate(-shake.dx, -shake.dy);
     _hud(canvas, true);
     _hud(canvas, false);
+  }
+
+  void _dustClouds(Canvas canvas) {
+    for (final d in dust) {
+      final k = (d.age / 0.85).clamp(0, 1).toDouble();
+      final center = Offset(d.x + d.vx * d.age, d.y - d.age * 26);
+      canvas.drawCircle(
+        center,
+        9 + k * 22,
+        Paint()
+          ..color = const Color(0xFFD6C7B2).withValues(alpha: 0.5 * (1 - k)),
+      );
+      canvas.drawCircle(
+        center + const Offset(10, 4),
+        6 + k * 15,
+        Paint()
+          ..color = const Color(0xFFB8A88F).withValues(alpha: 0.4 * (1 - k)),
+      );
+    }
+  }
+
+  /// Fen pati a: lafimen k ap monte sou kay pèdan an,
+  /// selebrasyon (konfeti/etensèl) bò genyan an.
+  void _finishFx(Canvas canvas) {
+    final ft = finishT;
+    if (ft == null || winnerIsMe == null) return;
+    final loserLeft = !winnerIsMe!;
+    final loserCx = KatapiltRules.towerCx(loserLeft);
+    // Lafimen gri k ap monte pandan plizyè segond.
+    for (var i = 0; i < 7; i++) {
+      final rise = ((ft * 34 + i * 46) % 300).toDouble();
+      final alpha = (0.42 * (1 - rise / 300)).clamp(0, 0.42).toDouble();
+      canvas.drawCircle(
+        Offset(loserCx + math.sin(ft * 1.4 + i * 2.1) * 22,
+            KatapiltRules.platformTop - 70 - rise),
+        20 + rise * 0.09,
+        Paint()..color = const Color(0xFF4B5563).withValues(alpha: alpha),
+      );
+    }
+    // Eksplozyon final la nan premye moman an.
+    if (ft < 0.7) {
+      final k = (ft / 0.7).clamp(0, 1).toDouble();
+      final center = Offset(loserCx, KatapiltRules.platformTop - 150);
+      canvas.drawCircle(
+        center,
+        130 * (0.3 + k * 0.9),
+        Paint()
+          ..color = const Color(0xFFF97316).withValues(alpha: 0.7 * (1 - k)),
+      );
+      canvas.drawCircle(
+        center,
+        70 * (0.3 + k * 0.9),
+        Paint()
+          ..color = const Color(0xFFFDE047).withValues(alpha: 0.85 * (1 - k)),
+      );
+    }
+    // Konfeti selebrasyon bò genyan an.
+    final winCx = KatapiltRules.towerCx(!loserLeft);
+    const colors = [
+      Color(0xFFF5C542),
+      Color(0xFF4ADE80),
+      Color(0xFF38BDF8),
+      Color(0xFFF472B6),
+    ];
+    for (var i = 0; i < 36; i++) {
+      final fall = ((ft * (70 + (i % 5) * 18) + i * 53) % 340).toDouble();
+      final x = winCx - 130 + (i * 37) % 260 + math.sin(ft * 3 + i) * 8;
+      final y = 180 + fall;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(ft * 4 + i);
+      canvas.drawRect(
+        const Rect.fromLTWH(-5, -3, 10, 6),
+        Paint()..color = colors[i % 4],
+      );
+      canvas.restore();
+    }
   }
 
   void _sky(Canvas canvas) {
@@ -1383,10 +1707,16 @@ class _KatapiltPainter extends CustomPainter {
     }
   }
 
+  /// [left] = bò ekran an (mwen agoch). Bò kanonik la soti
+  /// nan miwa a: kolòn blok yo vire ak menm worldToScreenX la,
+  /// kidonk devan kay la rete devan sou toude ekran yo.
   void _tower(Canvas canvas, bool left) {
     final cx = KatapiltRules.towerCx(left);
     final facing = left ? 1 : -1;
-    final hp = left ? _hpLeft : _hpRight;
+    final canonicalLeft = iAmX ? left : !left;
+    final hp = canonicalLeft ? state.hpX : state.hpO;
+    final fallDy = canonicalLeft ? fallDyX : fallDyO;
+    final topDy = left ? topDyMine : topDyOther;
     // Platfòm wòch.
     final platform = Path()
       ..moveTo(cx - 118, KatapiltRules.platformTop)
@@ -1414,7 +1744,11 @@ class _KatapiltPainter extends CustomPainter {
     for (var i = 0; i < defs.length; i++) {
       if (i < hp.length && hp[i] <= 0) continue;
       final b = defs[i];
-      final p = KatapiltRules.blockPos(b, left);
+      final base = KatapiltRules.blockPos(b, canonicalLeft);
+      final p = (
+        x: KatapiltRules.blockScreenX(b, canonicalLeft, iAmX),
+        y: base.y + (i < fallDy.length ? fallDy[i] : 0),
+      );
       final rect = Rect.fromLTWH(
         p.x,
         p.y,
@@ -1497,7 +1831,7 @@ class _KatapiltPainter extends CustomPainter {
       }
     }
     // Boukliye pwoteksyon.
-    final shieldOn = state.shieldActive(iAmX ? left : !left);
+    final shieldOn = state.shieldActive(canonicalLeft);
     if (shieldOn) {
       canvas.drawOval(
         Rect.fromCenter(center: Offset(cx, 452), width: 250, height: 300),
@@ -1511,22 +1845,28 @@ class _KatapiltPainter extends CustomPainter {
           ..strokeWidth = 3.5,
       );
     }
-    _catapult(canvas, cx, facing, left);
-    _character(canvas, cx, facing, left);
+    _catapult(canvas, cx, facing, left, topDy);
+    // Pose fen pati a: genyan an selebre, pèdan an bese tèt
+    // epi tonbe; HP 0 san fen ofisyèl = menm defèt la.
+    final pct = canonicalLeft ? displayPctX : displayPctO;
+    final pose = finishT != null && winnerIsMe != null
+        ? (left == winnerIsMe ? 'winner' : 'loser')
+        : (pct <= 0.5 ? 'loser' : 'normal');
+    _character(canvas, cx, facing, left, topDy, pose, finishT ?? 0);
     // Flanbo.
     for (final fx in [cx - 96, cx + 96]) {
       canvas.drawRect(
-        Rect.fromLTWH(fx - 3, KatapiltRules.slabTop - 30, 6, 30),
+        Rect.fromLTWH(fx - 3, KatapiltRules.slabTop - 30 + topDy, 6, 30),
         Paint()..color = const Color(0xFF5E3312),
       );
       final flicker = math.sin(time * 11 + fx) * 2.4;
       canvas.drawCircle(
-        Offset(fx, KatapiltRules.slabTop - 40 + flicker * 0.3),
+        Offset(fx, KatapiltRules.slabTop - 40 + topDy + flicker * 0.3),
         11 + flicker * 0.4,
         Paint()..color = const Color(0xFFF97316),
       );
       canvas.drawCircle(
-        Offset(fx, KatapiltRules.slabTop - 40),
+        Offset(fx, KatapiltRules.slabTop - 40 + topDy),
         6,
         Paint()..color = const Color(0xFFFDE047),
       );
@@ -1559,22 +1899,22 @@ class _KatapiltPainter extends CustomPainter {
     );
   }
 
-  void _catapult(Canvas canvas, double cx, int facing, bool left) {
-    final pivot = Offset(cx + facing * 30, KatapiltRules.slabTop - 14);
+  void _catapult(Canvas canvas, double cx, int facing, bool left, double dy) {
+    final pivot = Offset(cx + facing * 30, (KatapiltRules.slabTop + dy) - 14);
     final wood = Paint()..color = const Color(0xFF8A4B21);
     final dark = Paint()..color = const Color(0xFF5E3312);
     // Baz + wou.
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(cx - 52, KatapiltRules.slabTop - 22, 104, 13),
+        Rect.fromLTWH(cx - 52, (KatapiltRules.slabTop + dy) - 22, 104, 13),
         const Radius.circular(5),
       ),
       wood,
     );
     for (final wx in [cx - 38, cx + 38]) {
-      canvas.drawCircle(Offset(wx, KatapiltRules.slabTop - 6), 13, dark);
+      canvas.drawCircle(Offset(wx, (KatapiltRules.slabTop + dy) - 6), 13, dark);
       canvas.drawCircle(
-        Offset(wx, KatapiltRules.slabTop - 6),
+        Offset(wx, (KatapiltRules.slabTop + dy) - 6),
         5,
         Paint()..color = const Color(0xFFF5C542),
       );
@@ -1602,7 +1942,7 @@ class _KatapiltPainter extends CustomPainter {
       canvas.drawCircle(
         Offset(
           cx - facing * (18 + i * 17),
-          KatapiltRules.slabTop - 30 + (i == 1 ? -9 : 0),
+          (KatapiltRules.slabTop + dy) - 30 + (i == 1 ? -9 : 0),
         ),
         9.5,
         Paint()..color = const Color(0xFF3A4048),
@@ -1610,10 +1950,27 @@ class _KatapiltPainter extends CustomPainter {
     }
   }
 
-  void _character(Canvas canvas, double cx, int facing, bool left) {
-    final feetY = KatapiltRules.slabTop;
+  /// Pose: normal / winner (sote, bra anlè, selebrasyon) /
+  /// loser (bese tèt, bra tonbe, kò a woule tonbe atè).
+  void _character(Canvas canvas, double cx, int facing, bool left, double dy,
+      String pose, double poseT) {
+    final feetY = KatapiltRules.slabTop + dy;
     final x = cx - facing * 50;
-    final bob = math.sin(time * 2.2 + (left ? 0 : 2)) * 1.6;
+    final winner = pose == 'winner';
+    final loser = pose == 'loser';
+    // Pwogrè defèt la: bese tèt anvan, apre tonbe nèt.
+    final bow = loser ? (poseT / 0.55).clamp(0, 1).toDouble() : 0.0;
+    final fall = loser ? ((poseT - 0.45) / 0.75).clamp(0, 1).toDouble() : 0.0;
+    final jump = winner ? -math.sin(poseT * 6).abs() * 20 : 0.0;
+    final bob =
+        (winner || loser) ? jump : math.sin(time * 2.2 + (left ? 0 : 2)) * 1.6;
+    canvas.save();
+    if (fall > 0) {
+      final ease = fall * fall * (3 - 2 * fall);
+      canvas.translate(x, feetY);
+      canvas.rotate(-facing * ease * 1.25);
+      canvas.translate(-x, -feetY + ease * 6);
+    }
     final skin = Paint()..color = const Color(0xFF8D5524);
     final tunic = Paint()
       ..color = left ? const Color(0xFF2563EB) : const Color(0xFFDC2626);
@@ -1680,18 +2037,32 @@ class _KatapiltPainter extends CustomPainter {
       ..color = skin.color
       ..strokeWidth = 10
       ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(x - 15, feetY - 78 + bob),
-      Offset(x - 22, feetY - 48 + bob),
-      armPaint,
-    );
-    canvas.drawLine(
-      Offset(x + 15, feetY - 78 + bob),
-      Offset(x + facing * 26, feetY - 58 + bob),
-      armPaint,
-    );
+    if (winner) {
+      // Toude bra anlè, l ap selebre.
+      canvas.drawLine(Offset(x - 15, feetY - 78 + bob),
+          Offset(x - 30, feetY - 112 + bob), armPaint);
+      canvas.drawLine(Offset(x + 15, feetY - 78 + bob),
+          Offset(x + 30, feetY - 112 + bob), armPaint);
+    } else if (loser) {
+      // Bra yo tonbe, san fòs.
+      canvas.drawLine(Offset(x - 15, feetY - 78 + bob + bow * 8),
+          Offset(x - 20, feetY - 40 + bob), armPaint);
+      canvas.drawLine(Offset(x + 15, feetY - 78 + bob + bow * 8),
+          Offset(x + 20, feetY - 40 + bob), armPaint);
+    } else {
+      canvas.drawLine(
+        Offset(x - 15, feetY - 78 + bob),
+        Offset(x - 22, feetY - 48 + bob),
+        armPaint,
+      );
+      canvas.drawLine(
+        Offset(x + 15, feetY - 78 + bob),
+        Offset(x + facing * 26, feetY - 58 + bob),
+        armPaint,
+      );
+    }
     // Tèt + figi.
-    final head = Offset(x, feetY - 102 + bob);
+    final head = Offset(x + facing * bow * 7, feetY - 102 + bob + bow * 15);
     canvas.drawCircle(head, 17, skin);
     canvas.drawCircle(
       head + Offset(facing * 6, -1),
@@ -1717,21 +2088,21 @@ class _KatapiltPainter extends CustomPainter {
       Paint()..color = const Color(0xFFC7D0DA),
     );
     canvas.drawRect(
-      Rect.fromLTWH(x - 19, head.dy - 4, 38, 5),
+      Rect.fromLTWH(head.dx - 19, head.dy - 4, 38, 5),
       Paint()..color = const Color(0xFF9AA3AD),
     );
     final plume = Path()
-      ..moveTo(x - facing * 4, head.dy - 18)
+      ..moveTo(head.dx - facing * 4, head.dy - 18)
       ..quadraticBezierTo(
-        x - facing * 22,
+        head.dx - facing * 22,
         head.dy - 30,
-        x - facing * 30,
+        head.dx - facing * 30,
         head.dy - 14,
       )
       ..quadraticBezierTo(
-        x - facing * 16,
+        head.dx - facing * 16,
         head.dy - 16,
-        x - facing * 4,
+        head.dx - facing * 4,
         head.dy - 12,
       )
       ..close();
@@ -1739,32 +2110,37 @@ class _KatapiltPainter extends CustomPainter {
       plume,
       Paint()..color = left ? const Color(0xFF3B82F6) : const Color(0xFFEF4444),
     );
+    canvas.restore();
   }
 
   void _aim(Canvas canvas) {
     final shot = aimShot;
     if (shot == null) return;
+    // Trajectoire kanonik apati bò pa m nan; chak pwen pase
+    // nan menm miwa a lè n desine l.
     final traj = KatapiltRules.trajectory(
-      true,
+      iAmX,
       shot.angle,
       shot.power,
-      hpLeft: _hpLeft,
-      hpRight: _hpRight,
+      hpLeft: state.hpX,
+      hpRight: state.hpO,
+      originDy: topDyMine,
     );
     for (var i = 0; i < traj.points.length; i++) {
       final p = traj.points[i];
       final r = 7.5 - (i / traj.points.length) * 2.5;
       canvas.drawCircle(
-        Offset(p.x, p.y),
+        Offset(_sx(p.x), p.y),
         r + 1.6,
         Paint()..color = Colors.black.withValues(alpha: 0.28),
       );
-      canvas.drawCircle(Offset(p.x, p.y), r, Paint()..color = Colors.white);
+      canvas.drawCircle(
+          Offset(_sx(p.x), p.y), r, Paint()..color = Colors.white);
     }
     // Makè jòn k ap bat kote l ap tonbe.
     final pulse = 13 + math.sin(time * 7) * 3;
     canvas.drawCircle(
-      Offset(traj.hitX, traj.hitY),
+      Offset(_sx(traj.hitX), traj.hitY),
       pulse,
       Paint()
         ..color = const Color(0xFFFACC15)
@@ -1772,7 +2148,7 @@ class _KatapiltPainter extends CustomPainter {
         ..strokeWidth = 4,
     );
     canvas.drawCircle(
-      Offset(traj.hitX, traj.hitY),
+      Offset(_sx(traj.hitX), traj.hitY),
       4.5,
       Paint()..color = const Color(0xFFFACC15),
     );
@@ -1783,7 +2159,7 @@ class _KatapiltPainter extends CustomPainter {
       if (p.done) {
         // Eksplozyon/enpak.
         final t = (p.hitAge / 0.55).clamp(0, 1);
-        final center = Offset(p.hitX ?? p.x, p.hitY ?? p.y);
+        final center = Offset(_sx(p.hitX ?? p.x), p.hitY ?? p.y);
         final baseR = p.kind == 'boom'
             ? 74.0
             : p.kind == 'fire'
@@ -1819,13 +2195,44 @@ class _KatapiltPainter extends CustomPainter {
             debris,
           );
         }
+        // Lafimen k ap monte apre eksplozyon an fin pase.
+        if (p.hitAge > 0.3) {
+          final s = ((p.hitAge - 0.3) / 0.95).clamp(0, 1).toDouble();
+          for (var i = 0; i < 5; i++) {
+            canvas.drawCircle(
+              center +
+                  Offset(math.sin(i * 2.4 + s * 3) * 16, -s * (46 + i * 13)),
+              12 + s * 20 + i * 2,
+              Paint()
+                ..color =
+                    const Color(0xFF6B7280).withValues(alpha: 0.34 * (1 - s)),
+            );
+          }
+        }
         continue;
       }
-      final pos = Offset(p.x, p.y);
+      final pos = Offset(_sx(p.x), p.y);
+      // smokeTrail: lafimen dèyè boulet la, pwen kanonik yo
+      // pase nan menm miwa a (worldToScreenX).
+      for (var i = 0; i < p.trail.length; i += 2) {
+        final tp = p.trail[i];
+        final k = i / p.trail.length;
+        canvas.drawCircle(
+          Offset(_sx(tp.dx), tp.dy),
+          4 + k * 8,
+          Paint()
+            ..color = (p.kind == 'normal'
+                    ? const Color(0xFF9CA3AF)
+                    : const Color(0xFF6B7280))
+                .withValues(alpha: 0.10 + k * 0.22),
+        );
+      }
       if (p.kind != 'normal') {
-        // Flanm dèyè boulet la.
+        // Flanm dèyè boulet la (vitès ekran an = miwa vitès
+        // kanonik la: vx chanje siy lè m O).
+        final screenVx = iAmX ? p.vx : -p.vx;
         for (var i = 1; i <= 4; i++) {
-          final back = pos - Offset(p.vx, p.vy) * (0.016 * i);
+          final back = pos - Offset(screenVx, p.vy) * (0.016 * i);
           canvas.drawCircle(
             back,
             13 - i * 2.2,
@@ -1855,8 +2262,11 @@ class _KatapiltPainter extends CustomPainter {
   void _hud(Canvas canvas, bool left) {
     final isMe = left;
     final name = isMe ? myName : otherName;
-    final pct = state.hpPct(iAmX ? left : !left).round();
-    final ammo = (iAmX ? left : !left) ? state.ammoX : state.ammoO;
+    final canonicalLeft = iAmX ? left : !left;
+    // HP lerp la: pousantaj la desann dousman apre t_impact.
+    final pct =
+        (canonicalLeft ? displayPctX : displayPctO).round().clamp(0, 100);
+    final ammo = canonicalLeft ? state.ammoX : state.ammoO;
     final x = left ? 14.0 : 1280.0 - 14 - 330;
     final rect = RRect.fromRectAndRadius(
       Rect.fromLTWH(x, 12, 330, 92),
@@ -1916,7 +2326,7 @@ class _KatapiltPainter extends CustomPainter {
     }
     _text(
       canvas,
-      '${labels.ball} ${ammo['normal'] ?? 0}   ${labels.fire} ${ammo['fire'] ?? 0}   ${labels.boom} ${ammo['boom'] ?? 0}',
+      '${labels.ball} ${ammo['normal'] ?? 0}   ${labels.fire} ${(ammo['fire'] ?? 0).clamp(0, KatapiltRules.startFire)}   ${labels.boom} ${ammo['boom'] ?? 0}',
       Offset(x + 16, 74),
       19,
       FontWeight.w600,
