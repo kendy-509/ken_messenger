@@ -377,6 +377,16 @@ void main() {
     });
   });
 
+  test('mediaUrls: lis JSON plizyè foto + ansyen sèl referans', () {
+    const multi = CapsuleSecret(
+        kind: CapsuleSecretKind.photo,
+        mediaUrl: '["r2://chat/a.jpg","r2://chat/b.jpg"]');
+    expect(multi.mediaUrls, ['r2://chat/a.jpg', 'r2://chat/b.jpg']);
+    const single = CapsuleSecret(
+        kind: CapsuleSecretKind.photo, mediaUrl: 'r2://chat/a.jpg');
+    expect(single.mediaUrls, ['r2://chat/a.jpg']);
+  });
+
   group('showCapsuleSheet', () {
     testWidgets('tèks vid = erè; dat/lè/minit chwazi = draft la ale',
         (tester) async {
@@ -413,25 +423,17 @@ void main() {
       expect(find.text('Dans 1 h'), findsNothing);
       expect(find.text('Autres horaires'), findsNothing);
       expect(find.text("Dans 24 h"), findsNothing);
-      // San dat chwazi, voye a refize ak mesaj klè a.
-      await tester.ensureVisible(find.text("Envoyer la capsule"));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text("Envoyer la capsule"));
+      // Chwa minit/èdtan egzak la vizib (Kendy 2026-12-26).
+      expect(find.text('minutes'), findsOneWidget);
+      expect(find.text('heures'), findsOneWidget);
+      expect(find.text('Ajouter des photos'), findsOneWidget);
+      await tester.scrollUntilVisible(find.byIcon(Icons.add_rounded), 120,
+          scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.byIcon(Icons.add_rounded));
       await tester.pump();
-      expect(find.text("Choisissez d'abord la date et l'heure exactes."),
-          findsWidgets);
+      expect(find.text('6'), findsWidgets);
       expect(sent, isNull);
-      // Pèsonalize: selektè dat la, apre selektè lè/minit la.
       final before = DateTime.now();
-      await tester.ensureVisible(find.text('Choisir date & heure'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Choisir date & heure'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-      // Rezime etap 3 a montre dat/lè/minit egzak yo.
       expect(find.textContaining("Le message s'ouvrira"), findsOneWidget);
       await tester.ensureVisible(find.text("Envoyer la capsule"));
       await tester.pumpAndSettle();
@@ -440,7 +442,7 @@ void main() {
       expect(sent, isNotNull);
       expect(sent!.text, 'Pou demen');
       expect(sent!.mode, CapsuleMode.capsule);
-      final expected = before.add(const Duration(hours: 1));
+      final expected = before.add(const Duration(minutes: 6));
       expect(
         sent!.unlockAt.difference(expected).inMinutes.abs(),
         lessThan(2),

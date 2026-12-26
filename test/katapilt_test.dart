@@ -506,5 +506,26 @@ void main() {
       await pumpSteps(tester, 600);
       expect(find.text('OU GENYEN !'), findsOneWidget);
     });
+    testWidgets('defèt a 1%: 2 blok rete, pa bloke', (tester) async {
+      // Kendy 2026-12-26: moun nan touche atè a men rete 2-3
+      // blok, HP a 1%, defèt la pa t deklare. Papòt 2% la
+      // korije l: menm si sèvè a poko fini, kat la parèt apre
+      // tonbe a.
+      final updates = StreamController<KatapiltState>();
+      addTearDown(updates.close);
+      await pumpBattle(tester, updates: updates);
+      final hpO = List<double>.filled(37, 0);
+      hpO[0] = 10;
+      hpO[1] = 9; // 19/1904 = 1%
+      final st = katState(seq: 2, hpO: hpO);
+      expect(st.hpPct(false), closeTo(1.0, 0.1));
+      expect(st.defeatSide, isFalse);
+      expect(st.isEffectivelyFinished, isTrue);
+      updates.add(st);
+      await pumpSteps(tester, 1000);
+      expect(find.text('OU GENYEN !'), findsNothing);
+      await pumpSteps(tester, 1600);
+      expect(find.text('OU GENYEN !'), findsOneWidget);
+    });
   });
 }

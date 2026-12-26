@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'app_settings.dart';
 import 'cached_image.dart';
@@ -52,11 +53,13 @@ class CapsuleDraft {
     required this.mode,
     required this.unlockAt,
     required this.text,
+    this.photos = const [],
   });
 
   final CapsuleMode mode;
   final DateTime unlockAt;
   final String text;
+  final List<List<int>> photos;
 }
 
 /// Louvri fèy kreyasyon kapsil/planifye a. Retounen true si
@@ -94,13 +97,72 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
   // Pa gen lè pa defò: moun lan pèsonalize dat, lè ak minit li
   // egzakteman nan selektè a (lòd Kendy 2026-12-26).
   DateTime? _unlockAt;
+  // Chwa Kendy 2026-12-26: minit egzak (1, 2, 3, 4...) oswa
+  // èdtan, oswa dat & lè egzak. Defò: minit.
+  String _unit = 'minutes';
+  int _amount = 5;
   bool _sending = false;
   String? _error;
+  final List<List<int>> _photos = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _unlockAt = DateTime.now().add(const Duration(minutes: 5));
+  }
 
   @override
   void dispose() {
     _textController.dispose();
     super.dispose();
+  }
+
+  void _applyDuration() {
+    if (_unit == 'date') return;
+    final amount = _amount.clamp(1, _unit == 'minutes' ? 10080 : 720);
+    setState(() {
+      _amount = amount;
+      _unlockAt = DateTime.now().add(_unit == 'minutes'
+          ? Duration(minutes: amount)
+          : Duration(hours: amount));
+      _error = null;
+    });
+  }
+
+  Widget _unitChip(String unit, String labelKey) {
+    final selected = _unit == unit;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _unit = unit);
+          if (unit != 'date') _applyDuration();
+        },
+        child: AnimatedContainer(
+          duration: kenMotionDuration(context, 200),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            gradient: selected ? _capsuleGradient : null,
+            color: selected
+                ? null
+                : (dark ? const Color(0xFF1F2430) : const Color(0xFFF1F3F8)),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            _t(labelKey),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: selected
+                  ? Colors.white
+                  : (dark ? Colors.white : Colors.black87),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _pickDateTime() async {
@@ -179,9 +241,24 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     }
   }
 
+  Future<void> _pickPhotos() async {
+    final picked = await ImagePicker().pickMultiImage(
+      imageQuality: 82,
+      maxWidth: 1440,
+      limit: 10,
+    );
+    if (picked.isEmpty || !mounted) return;
+    final bytes = <List<int>>[];
+    for (final file in picked.take(10 - _photos.length)) {
+      bytes.add(await file.readAsBytes());
+    }
+    if (!mounted) return;
+    setState(() => _photos.addAll(bytes));
+  }
+
   Future<void> _send() async {
     final text = _textController.text.trim();
-    if (text.isEmpty) {
+    if (text.isEmpty && _photos.isEmpty) {
       setState(() => _error = _t('capsuleEmptyText'));
       return;
     }
@@ -198,7 +275,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
       _sending = true;
       _error = null;
     });
-    final draft = CapsuleDraft(mode: _mode, unlockAt: unlockAt, text: text);
+    final draft = CapsuleDraft(mode: _mode, unlockAt: unlockAt, text: text, photos: List.of(_photos));
     try {
       final onSend = widget.onSend;
       if (onSend != null) {
@@ -209,6 +286,10 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
           mode: draft.mode,
           unlockAt: draft.unlockAt,
           text: draft.text,
+          mediaBytesList: draft.photos,
+          secretKind: draft.photos.isEmpty
+              ? CapsuleSecretKind.text
+              : CapsuleSecretKind.photo,
         );
       }
       if (!mounted) return;
@@ -464,6 +545,61 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                           contentPadding: const EdgeInsets.all(16),
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _pickPhotos,
+                        icon: const Icon(Icons.photo_library_rounded, size: 20),
+                        label: Text(_t('announcementAddPhotos')),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _violet,
+                          side: const BorderSide(color: _violet, width: 1.2),
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                        ),
+                      ),
+                      if (_photos.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 76,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _photos.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (context, i) => Stack(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Image.memory(
+                                    Uint8List.fromList(_photos[i]),
+                                    width: 76,
+                                    height: 76,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 2,
+                                  right: 2,
+                                  child: GestureDetector(
+                                    onTap: () =>
+                                        setState(() => _photos.removeAt(i)),
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        color: Colors.black54,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      padding: const EdgeInsets.all(3),
+                                      child: const Icon(Icons.close_rounded,
+                                          color: Colors.white, size: 15),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       _stepTitle(
                         2,
@@ -471,8 +607,90 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                             ? 'capsuleStepWhenOpen'
                             : 'capsuleStepWhenSend',
                       ),
-                      // Yon sèl bouton klè: moun lan pèsonalize dat li,
-                      // lè li ak minit li egzakteman (lòd Kendy).
+                      Row(
+                        children: [
+                          _unitChip('minutes', 'capsuleUnitMinutes'),
+                          const SizedBox(width: 8),
+                          _unitChip('hours', 'capsuleUnitHours'),
+                          const SizedBox(width: 8),
+                          _unitChip('date', 'capsulePickDateTime'),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (_unit != 'date') ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton.filledTonal(
+                              onPressed: _amount > 1
+                                  ? () {
+                                      _amount--;
+                                      _applyDuration();
+                                    }
+                                  : null,
+                              icon: const Icon(Icons.remove_rounded),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 110,
+                              child: TextField(
+                                key: const ValueKey('capsuleAmount'),
+                                controller: TextEditingController(
+                                    text: '$_amount')
+                                  ..selection = TextSelection.collapsed(
+                                      offset: '$_amount'.length),
+                                keyboardType: TextInputType.number,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w800,
+                                  fontFamily: 'Roboto',
+                                  fontFeatures: [
+                                    FontFeature.tabularFigures()
+                                  ],
+                                ),
+                                decoration: InputDecoration(
+                                  suffixText: _unit == 'minutes'
+                                      ? 'min'
+                                      : _t('capsuleUnitHours'),
+                                  filled: true,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    borderSide: BorderSide.none,
+                                  ),
+                                ),
+                                onChanged: (value) {
+                                  final parsed = int.tryParse(value);
+                                  if (parsed != null && parsed > 0) {
+                                    _amount = parsed;
+                                    _applyDuration();
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            IconButton.filledTonal(
+                              onPressed: () {
+                                _amount++;
+                                _applyDuration();
+                              },
+                              icon: const Icon(Icons.add_rounded),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _unlockAt == null
+                              ? ''
+                              : _formatDateTime(_unlockAt!),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: 'Roboto',
+                          ),
+                        ),
+                      ] else
                       KenPressScale(
                         child: OutlinedButton.icon(
                           onPressed: _pickDateTime,
@@ -907,21 +1125,49 @@ class _CapsuleCardState extends State<CapsuleCard>
         ),
         const SizedBox(height: 10),
         if (secret.kind == CapsuleSecretKind.photo &&
-            secret.mediaUrl != null) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: CachedNetImage(
-              url: secret.mediaUrl!,
-              height: 220,
-              fit: BoxFit.cover,
-              placeholder: Container(
-                height: 220,
-                color: Colors.white.withValues(alpha: 0.15),
-                child: const Icon(
-                  Icons.photo_rounded,
-                  color: Colors.white70,
-                  size: 40,
-                ),
+            secret.mediaUrls.isNotEmpty) ...[
+          GestureDetector(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => _CapsulePhotoViewer(urls: secret.mediaUrls),
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Stack(
+                children: [
+                  CachedNetImage(
+                    url: secret.mediaUrls.first,
+                    height: 220,
+                    fit: BoxFit.cover,
+                    placeholder: Container(
+                      height: 220,
+                      color: Colors.white.withValues(alpha: 0.15),
+                      child: const Icon(Icons.photo_rounded,
+                          color: Colors.white70, size: 40),
+                    ),
+                  ),
+                  if (secret.mediaUrls.length > 1)
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '1/${secret.mediaUrls.length}',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -1186,6 +1432,47 @@ class _ScheduledBannerState extends State<ScheduledBanner> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+
+/// Visualiser foto kapsil la: pase dwèt (swipe) ant foto yo,
+/// zoom ak dwèt, kontè 1/N.
+class _CapsulePhotoViewer extends StatefulWidget {
+  const _CapsulePhotoViewer({required this.urls});
+  final List<String> urls;
+  @override
+  State<_CapsulePhotoViewer> createState() => _CapsulePhotoViewerState();
+}
+
+class _CapsulePhotoViewerState extends State<_CapsulePhotoViewer> {
+  int _index = 0;
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('${_index + 1}/${widget.urls.length}'),
+      ),
+      body: SafeArea(
+        child: PageView.builder(
+          itemCount: widget.urls.length,
+          onPageChanged: (i) => setState(() => _index = i),
+          itemBuilder: (context, i) => InteractiveViewer(
+            child: Center(
+              child: CachedNetImage(
+                url: widget.urls[i],
+                fit: BoxFit.contain,
+                placeholder: const Icon(Icons.photo_rounded,
+                    color: Colors.white54, size: 48),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

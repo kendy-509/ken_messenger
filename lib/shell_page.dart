@@ -12,6 +12,8 @@ import 'auth_service.dart';
 import 'call_service.dart';
 import 'chat_page.dart';
 import 'chat_service.dart';
+import 'game_service.dart';
+import 'ken_avatar.dart';
 import 'live_location_service.dart';
 import 'contacts_page.dart';
 import 'ken_emoji_catalog.dart';
@@ -941,6 +943,27 @@ class _HomeTabState extends State<_HomeTab> {
                       );
                     },
                   ),
+                  // Envitasyon jwèt k ap tann yo: vizib nan akèy la
+                  // tankou mesaj, menm si moun nan pa sou kontak la
+                  // (Kendy 2026-12-26). Entrer/Refuser klè sou kat la.
+                  StreamBuilder<List<GameSession>>(
+                    stream: GameService.instance.pendingInvitesStream(),
+                    builder: (context, snap) {
+                      final invites = snap.data ?? const <GameSession>[];
+                      if (invites.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        children: [
+                          for (final invite in invites)
+                            GameInviteCard(
+                              key: ValueKey('game-invite-${invite.id}'),
+                              session: invite,
+                              dark: dark,
+                            ),
+                          const SizedBox(height: 6),
+                        ],
+                      );
+                    },
+                  ),
                   Expanded(
                     child: ValueListenableBuilder<Set<String>>(
                       valueListenable: VaultService.instance.hiddenIds,
@@ -1214,6 +1237,178 @@ String chatPreview(ConversationSummary summary) {
       '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
     _ => '$prefix$body',
   };
+}
+
+
+/// Kat envitasyon jwèt nan akèy la: foto/silwèt, non anrejistre
+/// oswa nimewo a sèlman (pa non piblik la), jwèt la, Entrer /
+/// Refuser. Entrer aksepte epi louvri diskisyon an (banyè jwèt
+/// la la); Refuser fèmen envitasyon an sou sèvè a.
+class GameInviteCard extends StatefulWidget {
+  const GameInviteCard({super.key, required this.session, required this.dark});
+
+  final GameSession session;
+  final bool dark;
+
+  @override
+  State<GameInviteCard> createState() => GameInviteCardState();
+}
+
+class GameInviteCardState extends State<GameInviteCard> {
+  bool _busy = false;
+  Map<String, dynamic>? _profile;
+
+  String get _inviterId => widget.session.isInvited
+      ? widget.session.inviterId
+      : (widget.session.rematchRequestedBy ?? widget.session.inviterId);
+
+  @override
+  void initState() {
+    super.initState();
+    GameService.instance.inviterProfile(_inviterId).then((profile) {
+      if (mounted) setState(() => _profile = profile);
+    });
+  }
+
+  Future<void> _respond(bool accept) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (widget.session.isInvited) {
+        await GameService.instance.respond(widget.session.id, accept);
+      } else if (accept) {
+        await GameService.instance.rematch(widget.session.id);
+      } else {
+        await GameService.instance.leave(widget.session.id);
+      }
+      if (!mounted || !accept) return;
+      final phone = (_profile?['phone'] ?? '').toString();
+      safePush(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ChatPage(
+            dark: widget.dark,
+            otherId: _inviterId,
+            name: AuthService.instance.resolveCachedDisplayName(
+              phone: phone,
+              profileId: _inviterId,
+            ),
+            phone: phone,
+            photoUrl: _profile?['photo_url']?.toString(),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final dark = widget.dark;
+    final phone = (_profile?['phone'] ?? '').toString();
+    final name = phone.isEmpty
+        ? 'Ken Messenger'
+        : AuthService.instance.resolveCachedDisplayName(
+            phone: phone,
+            profileId: _inviterId,
+          );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF1B2430) : Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: KenDesign.accent.withValues(alpha: 0.45),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: KenDesign.accent.withValues(alpha: 0.18),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          KenAvatar(
+            radius: 24,
+            photoUrl: _profile?['photo_url']?.toString(),
+            dark: dark,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: dark ? Colors.white : const Color(0xFF111114),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '🎮 ${t('gameInvitesYou')} · ${widget.session.gameName}',
+                  maxLines: 2,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: dark ? Colors.white70 : const Color(0xFF5B6472),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    FilledButton(
+                      onPressed: _busy ? null : () => _respond(true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: KenDesign.accent,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(t('gameEnter')),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _respond(false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor:
+                            dark ? Colors.white : const Color(0xFF111114),
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(t('gameRefuse')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Ranje « Archivées » anlè lis la lè gen diskisyon achive.

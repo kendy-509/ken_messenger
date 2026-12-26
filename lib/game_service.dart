@@ -71,9 +71,8 @@ class GameSession {
   bool get isKnife => game == 'knife_hit';
   bool get isMorpion => game == 'morpion';
   bool get isKatapilt => game == 'katapilt';
-  bool get isDuel => game == 'duel_twati';
   String get gameName =>
-      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : (isVrai ? AppSettings.instance.t('gameVrai') : (isLudo ? AppSettings.instance.t('gameLudo') : (isKnife ? AppSettings.instance.t('gameKnife') : (isMorpion ? AppSettings.instance.t('gameMorpion') : (isKatapilt ? AppSettings.instance.t('gameKatapilt') : (isDuel ? AppSettings.instance.t('gameDuel') : 'Tic-Tac-Toe'))))))));
+      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : (isVrai ? AppSettings.instance.t('gameVrai') : (isLudo ? AppSettings.instance.t('gameLudo') : (isKnife ? AppSettings.instance.t('gameKnife') : (isMorpion ? AppSettings.instance.t('gameMorpion') : (isKatapilt ? AppSettings.instance.t('gameKatapilt') : 'Tic-Tac-Toe')))))));
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;
@@ -233,6 +232,93 @@ class GameService {
     // Push envitasyon an: lòt moun lan resevwa l menm app fèmen.
     PushService.notifyGameInvite(session.id);
     return session;
+  }
+
+  /// Envitasyon jwèt k ap tann mwen (ak revanj yo mande m):
+  /// yo parèt nan akèy/Discussions la tankou mesaj, menm si
+  /// moun nan pa sou kontak mwen (Kendy 2026-12-26). Realtime
+  /// sou game_sessions (RLS patisipan sèlman) + SELECT inisyal.
+  Stream<List<GameSession>> pendingInvitesStream() {
+    return Stream.multi((multi) {
+      var closed = false;
+      Timer? debounce;
+      Future<void> fetch() async {
+        final me = myId;
+        if (me == null || closed) return;
+        try {
+          final invited = await _client
+              .from('game_sessions')
+              .select()
+              .eq('invitee_id', me)
+              .eq('status', 'invited')
+              .order('created_at', ascending: false)
+              .limit(10)
+              .timeout(const Duration(seconds: 15));
+          final rematches = await _client
+              .from('game_sessions')
+              .select()
+              .eq('status', 'finished')
+              .neq('rematch_requested_by', me)
+              .or('inviter_id.eq.$me,invitee_id.eq.$me')
+              .order('updated_at', ascending: false)
+              .limit(10)
+              .timeout(const Duration(seconds: 15));
+          if (closed) return;
+          final seen = <String>{};
+          final out = <GameSession>[];
+          for (final row in [...invited, ...rematches]) {
+            final session =
+                GameSession.fromRow(Map<String, dynamic>.from(row));
+            // Duel retire: ansyen envitasyon duel_twati pa parèt.
+            if (session.game == 'duel_twati') continue;
+            if (session.isInvited && session.isStaleInvite) continue;
+            if (session.rematchRequestedBy == null &&
+                !session.isInvited) {
+              continue;
+            }
+            if (seen.add(session.id)) out.add(session);
+          }
+          multi.add(out);
+        } catch (_) {
+          // Offline: kat la rete jan l ye a, pa ekran erè.
+        }
+      }
+
+      final channel = _client
+          .channel('game-invites-home')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'game_sessions',
+            callback: (_) {
+              debounce?.cancel();
+              debounce = Timer(const Duration(milliseconds: 300), fetch);
+            },
+          )
+          .subscribe();
+      fetch();
+      multi.onCancel = () {
+        closed = true;
+        debounce?.cancel();
+        _client.removeChannel(channel);
+      };
+    });
+  }
+
+  /// Pwofil moun ki envite a (nimewo + foto sèlman): non an
+  /// deside pa règ kontak la, pa non piblik la.
+  Future<Map<String, dynamic>?> inviterProfile(String userId) async {
+    try {
+      final row = await _client
+          .from('profiles')
+          .select('id, phone, photo_url')
+          .eq('id', userId)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 15));
+      return row == null ? null : Map<String, dynamic>.from(row);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<GameSession> respond(String sessionId, bool accept) =>

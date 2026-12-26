@@ -49,6 +49,13 @@ class KatapiltRules {
   static const int startShield = 2;
   static const double shieldSeconds = 7;
 
+  /// Papòt defèt: kay ki desann a 2% HP oswa anba (2-3 blok
+  /// rete) pèdi, menm si HP a poko 0 nèt. San papòt sa a pati
+  /// a te rete bloke a 1%: moun nan tonbe touche atè a men
+  /// defèt la pa janm deklare (Kendy 2026-12-26). Sèvè a gen
+  /// menm papòt la nan katapilt_shoot (SQL koreksyon v2).
+  static const double defeatPct = 2.0;
+
   /// Blok yo nan lòd layout la (sèlman sa ki egziste).
   static List<KatapiltBlockDef> get blocks {
     final out = <KatapiltBlockDef>[];
@@ -406,6 +413,19 @@ class KatapiltState {
     final alive = hp.fold(0.0, (s, v) => s + math.max(0, v));
     return (alive / KatapiltRules.totalHp * 100).clamp(0, 100);
   }
+
+  /// Bò ki pèdi pa papòt la: true = X pèdi, false = O pèdi,
+  /// null = poko gen defèt. Bò ki pi ba a sèlman, anba papòt la.
+  bool? get defeatSide {
+    final px = hpPct(true);
+    final po = hpPct(false);
+    if (po <= KatapiltRules.defeatPct && po < px) return false;
+    if (px <= KatapiltRules.defeatPct && px < po) return true;
+    return null;
+  }
+
+  /// Fen efikas: sèvè a fini, oswa papòt defèt la rive.
+  bool get isEffectivelyFinished => isFinished || defeatSide != null;
 
   bool shieldActive(bool x) {
     final until = x ? shieldUntilX : shieldUntilO;

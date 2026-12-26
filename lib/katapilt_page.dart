@@ -225,6 +225,16 @@ class _KatapiltTableState extends State<KatapiltTable>
   String Function(String) get t => AppSettings.instance.t;
   bool get _iAmX => widget.session.xPlayerId == _myId;
 
+  /// Ganyan efikas: sèvè a, oswa papòt defèt 2% la (kay la
+  /// kraze ase, moun nan tonbe touche atè, defèt deklare menm
+  /// si 2-3 blok rete a 1%).
+  bool? _winnerIsMe(KatapiltState st) {
+    if (st.winnerId != null) return st.winnerId == _myId;
+    final loser = st.defeatSide;
+    if (loser == null) return null;
+    return loser != _iAmX;
+  }
+
   // Mwen toujou agoch, advèsè a adwat, jan konsepsyon an ye a.
   Map<String, int> get _myAmmo => _iAmX ? _state!.ammoX : _state!.ammoO;
   int get _myShield => _iAmX ? _state!.shieldX : _state!.shieldO;
@@ -262,7 +272,7 @@ class _KatapiltTableState extends State<KatapiltTable>
       _displayPctO = _state!.hpPct(false);
       _topDyMine = _topDyFor(_iAmX);
       _topDyOther = _topDyFor(!_iAmX);
-      if (_state!.isFinished) _finishAt = 0;
+      if (_state!.isEffectivelyFinished) _finishAt = 0;
       _debugSub = widget.debugStateUpdates?.listen(_applyState);
     } else {
       _refresh();
@@ -394,13 +404,14 @@ class _KatapiltTableState extends State<KatapiltTable>
   }
 
   void _onDisplayedFinished(KatapiltState st) {
-    if (st.isFinished && _finishAt == null) {
+    if (st.isEffectivelyFinished && _finishAt == null) {
       _finishAt = _time;
-      GameFx.play(strength: st.winnerId == _myId ? 3 : 1);
+      GameFx.play(strength: _winnerIsMe(st) == true ? 3 : 1);
       // Eksplozyon final sou kay pèdan an + lafimen (painter).
-      if (!_finalFxDone && st.winnerId != null) {
+      if (!_finalFxDone && _winnerIsMe(st) != null) {
         _finalFxDone = true;
-        final loserX = st.winnerId != widget.session.xPlayerId;
+        final loserX = st.defeatSide ??
+            (st.winnerId != widget.session.xPlayerId);
         final cx = KatapiltRules.towerCx(loserX);
         _shakeAge = 0;
         _shakeAmp = 12;
@@ -413,7 +424,7 @@ class _KatapiltTableState extends State<KatapiltTable>
         }
       }
     }
-    if (!st.isFinished) {
+    if (!st.isEffectivelyFinished) {
       _finishAt = null;
       _finalFxDone = false;
     }
@@ -586,7 +597,12 @@ class _KatapiltTableState extends State<KatapiltTable>
   }
 
   bool get _canShoot {
-    if (_state == null || !_state!.isActive || _busy) return false;
+    if (_state == null ||
+        !_state!.isActive ||
+        _state!.defeatSide != null ||
+        _busy) {
+      return false;
+    }
     if (DateTime.now().difference(_lastMyShot).inMilliseconds < 1000) {
       return false;
     }
@@ -809,9 +825,7 @@ class _KatapiltTableState extends State<KatapiltTable>
                                 finishT: _finishAt == null
                                     ? null
                                     : _time - _finishAt!,
-                                winnerIsMe: st.winnerId == null
-                                    ? null
-                                    : st.winnerId == _myId,
+                                winnerIsMe: _winnerIsMe(st),
                                 labels: (
                                   ball: t('katapiltBall'),
                                   fire: t('katapiltFire'),
@@ -1070,7 +1084,7 @@ class _KatapiltTableState extends State<KatapiltTable>
                               ),
                             ),
                           ),
-                        if (st.isFinished &&
+                        if (st.isEffectivelyFinished &&
                             (_finishAt == null || _time - _finishAt! > 1.95))
                           Positioned.fill(
                             child: Container(
@@ -1092,9 +1106,9 @@ class _KatapiltTableState extends State<KatapiltTable>
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        st.winnerId == null
+                                        _winnerIsMe(st) == null
                                             ? t('katapiltDraw')
-                                            : st.winnerId == _myId
+                                            : _winnerIsMe(st)!
                                                 ? t('katapiltYouWin')
                                                 : t('katapiltYouLose'),
                                         style: TextStyle(

@@ -184,6 +184,22 @@ class CapsuleSecret {
 
   /// Referans medya a ( `r2://...` oswa ansyen URL https ).
   final String? mediaUrl;
+
+  /// Tout foto yo: secret_media_url ka yon lis JSON (plizyè foto,
+  /// Kendy 2026-12-26) oswa yon sèl referans (ansyen kapsil yo).
+  List<String> get mediaUrls {
+    final raw = mediaUrl?.trim();
+    if (raw == null || raw.isEmpty) return const [];
+    if (raw.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+        }
+      } catch (_) {}
+    }
+    return [raw];
+  }
 }
 
 /// RPC a refize ouvèti a: lè sèvè a poko rive, oswa moun lan pa
@@ -385,6 +401,7 @@ class CapsuleService {
     required DateTime unlockAt,
     String? text,
     List<int>? mediaBytes,
+    List<List<int>>? mediaBytesList,
     CapsuleSecretKind secretKind = CapsuleSecretKind.text,
     String? mediaExtension,
     String? mediaContentType,
@@ -396,8 +413,11 @@ class CapsuleService {
         (trimmed == null || trimmed.isEmpty)) {
       throw ArgumentError('capsule text is empty');
     }
-    if (secretKind != CapsuleSecretKind.text &&
-        (mediaBytes == null || mediaBytes.isEmpty)) {
+    final allMedia = <List<int>>[
+      if (mediaBytes != null && mediaBytes.isNotEmpty) mediaBytes,
+      ...?mediaBytesList?.where((b) => b.isNotEmpty),
+    ];
+    if (secretKind != CapsuleSecretKind.text && allMedia.isEmpty) {
       throw ArgumentError('capsule media is empty');
     }
     if (!unlockAt.isAfter(DateTime.now())) {
@@ -406,9 +426,10 @@ class CapsuleService {
 
     final messageId = _newUuid();
     String? mediaRef;
+    final uploadedRefs = <String>[];
     var messageInserted = false;
     try {
-      if (mediaBytes != null && mediaBytes.isNotEmpty) {
+      if (allMedia.isNotEmpty) {
         final ext = (mediaExtension ??
                 (secretKind == CapsuleSecretKind.voice ? 'm4a' : 'jpg'))
             .replaceAll('.', '')
@@ -417,15 +438,18 @@ class CapsuleService {
             (secretKind == CapsuleSecretKind.voice
                 ? 'audio/mp4'
                 : 'image/jpeg');
-        // Kle o aza, diferan de message_id a: B konnen message_id a
-        // depi kat kadnase a parèt, li pa dwe ka devine referans la.
-        mediaRef = await R2MediaService.instance.uploadBytes(
-          kind: 'chat',
-          key: 'chat/$uid/capsule-${_newUuid()}.$ext',
-          bytes: mediaBytes,
-          contentType: contentType,
-          conversationId: conversationId,
-        );
+        for (final bytes in allMedia) {
+          uploadedRefs.add(await R2MediaService.instance.uploadBytes(
+            kind: 'chat',
+            key: 'chat/$uid/capsule-${_newUuid()}.$ext',
+            bytes: bytes,
+            contentType: contentType,
+            conversationId: conversationId,
+          ));
+        }
+        mediaRef = uploadedRefs.length == 1
+            ? uploadedRefs.single
+            : jsonEncode(uploadedRefs);
       }
 
       final payload = CapsulePayload(
@@ -477,8 +501,8 @@ class CapsuleService {
               .eq('sender_id', uid);
         } catch (_) {}
       }
-      if (mediaRef != null) {
-        await R2MediaService.instance.deleteRef(mediaRef);
+      for (final ref in uploadedRefs) {
+        await R2MediaService.instance.deleteRef(ref);
       }
       rethrow;
     }

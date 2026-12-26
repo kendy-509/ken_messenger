@@ -10,7 +10,6 @@ import 'balon_page.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'kat_page.dart';
-import 'duel_page.dart';
 import 'katapilt_page.dart';
 import 'knife_page.dart';
 import 'kesyon_page.dart';
@@ -172,10 +171,10 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 !session.isStaleActive
             ? session
             : null;
-        // Advèsè a kite Katapilt/Duel: lòt la soti tou
+        // Advèsè a kite Katapilt: lòt la soti tou
         // otomatikman, mesaj klè, pa rete bloke nan batay la.
         if (session != null &&
-            (session.isKatapilt || session.isDuel) &&
+            session.isKatapilt &&
             session.status == 'abandoned' &&
             _liveSessionId == session.id &&
             _selfLeftId != session.id &&
@@ -245,34 +244,6 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
             }),
             onRematch: () =>
                 _run(() => GameService.instance.rematch(katapiltSession.id)),
-          );
-        }
-        // Ken Duel Twati: antre dirèk nan batay la apre
-        // envitasyon an aksepte, landscape san lobby, menm
-        // jan ak Katapilt Kay.
-        final duelSession = liveSession ?? (showResult ? session : null);
-        if (duelSession != null &&
-            duelSession.isDuel &&
-            (duelSession.isActive || duelSession.isFinished)) {
-          return DuelTable(
-            key: ValueKey('duel-${duelSession.id}'),
-            session: duelSession,
-            myName: widget.myName,
-            otherName: widget.otherName,
-            onLeave: () => _run(() async {
-              _selfLeftId = duelSession.id;
-              final left = await GameService.instance.leave(duelSession.id);
-              if (mounted) setState(() => _forceHub = true);
-              return left;
-            }),
-            onOtherGames: () => _run(() async {
-              _selfLeftId = duelSession.id;
-              final left = await GameService.instance.leave(duelSession.id);
-              if (mounted) setState(() => _forceHub = true);
-              return left;
-            }),
-            onRematch: () =>
-                _run(() => GameService.instance.rematch(duelSession.id)),
           );
         }
         if (liveSession == null && !showResult) return _buildHubPage();
@@ -410,7 +381,6 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
     final all = <_HubGame>[
       g('katapilt', 0, const KatapiltLogo(), t('gameKatapilt'),
           t('katapiltSubtitle')),
-      g('duel_twati', 0, const DuelLogo(), t('gameDuel'), t('duelSubtitle')),
       g('knife_hit', 0, const KnifeLogo(), t('gameKnife'), t('knifeSubtitle')),
       g('balon', 0, const BalonLogo(), t('gameBalon'), t('balonSubtitle')),
       g('morpion', 1, const MorpionLogo(), t('gameMorpion'),
