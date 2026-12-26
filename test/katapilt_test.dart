@@ -100,9 +100,26 @@ void main() {
     });
 
     test('domaj: eksplozyon pi laj, dife pi fò', () {
-      expect(KatapiltRules.damageOf('boom').radius, 100);
-      expect(KatapiltRules.damageOf('fire').maxDamage, 50);
-      expect(KatapiltRules.damageOf('normal').radius, 62);
+      expect(KatapiltRules.damageOf('boom').radius, 120);
+      expect(KatapiltRules.damageOf('normal').penetration, 55);
+      expect(KatapiltRules.damageOf('fire').maxDamage, 65);
+      expect(KatapiltRules.damageOf('boom').maxDamage, 48);
+      // De boulet nòmal kraze yon blok bwa (42 HP): premye a
+      // fêlé l (<72% rete), dezyèm nan kraze l.
+      expect(KatapiltRules.damageOf('normal').maxDamage, 38);
+      expect(KatapiltRules.damageOf('normal').radius, 78);
+    });
+
+    test('boulet travèse moun/katapilt, pwòp kay pa bloke tir la', () {
+      // Tir ba/fèb: anvan li te frape pwòp blok devan yo.
+      final low = KatapiltRules.trajectory(true, 6, 20);
+      expect(low.hitLeft, isNot(isTrue));
+      // Kolizyon sou plas moun/katapilt advèsè a (anlè kay la)
+      // pa janm yon frape moun: sèlman blok yo konte.
+      final cx = KatapiltRules.towerCx(false);
+      final hit = KatapiltRules.collide(cx + 50, KatapiltRules.slabTop - 60, 13,
+          shooterLeft: true);
+      expect(hit?.kind, isNot('person'));
     });
 
     test('clampShot pa janm voye ang/fòs deyò limit sèvè a', () {

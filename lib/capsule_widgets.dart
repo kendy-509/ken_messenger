@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:video_player/video_player.dart';
 
 import 'app_settings.dart';
 import 'cached_image.dart';
 import 'capsule_service.dart';
+import 'r2_media_service.dart';
 import 'ui_polish.dart';
 import 'voice_player_service.dart';
 
@@ -54,12 +57,16 @@ class CapsuleDraft {
     required this.unlockAt,
     required this.text,
     this.photos = const [],
+    this.videos = const [],
   });
 
   final CapsuleMode mode;
   final DateTime unlockAt;
   final String text;
   final List<List<int>> photos;
+
+  /// Videyo yo (max 15 segond, menm règ diskisyon an).
+  final List<({List<int> bytes, String ext})> videos;
 }
 
 /// Louvri fèy kreyasyon kapsil/planifye a. Retounen true si
@@ -104,6 +111,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
   bool _sending = false;
   String? _error;
   final List<List<int>> _photos = [];
+  final List<({List<int> bytes, String ext})> _videos = [];
 
   @override
   void initState() {
@@ -256,9 +264,39 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     setState(() => _photos.addAll(bytes));
   }
 
+  /// Videyo kapsil la: menm règ 15 segond diskisyon an.
+  /// Videyo pi long pase 15 segond refize klè, li pa monte.
+  Future<void> _pickVideo() async {
+    if (_photos.length + _videos.length >= 10) return;
+    final picked =
+        await ImagePicker().pickVideo(source: ImageSource.gallery);
+    if (picked == null || !mounted) return;
+    final controller = VideoPlayerController.file(File(picked.path));
+    try {
+      await controller.initialize().timeout(const Duration(seconds: 15));
+      final seconds = controller.value.duration.inMilliseconds / 1000;
+      if (seconds > 15.5) {
+        if (mounted) setState(() => _error = _t('capsuleVideoTooLong'));
+        return;
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = _t('capsuleError'));
+      return;
+    } finally {
+      await controller.dispose();
+    }
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    final ext = picked.path.split('.').last.toLowerCase();
+    setState(() {
+      _error = null;
+      _videos.add((bytes: bytes, ext: ext.isEmpty ? 'mp4' : ext));
+    });
+  }
+
   Future<void> _send() async {
     final text = _textController.text.trim();
-    if (text.isEmpty && _photos.isEmpty) {
+    if (text.isEmpty && _photos.isEmpty && _videos.isEmpty) {
       setState(() => _error = _t('capsuleEmptyText'));
       return;
     }
@@ -275,7 +313,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
       _sending = true;
       _error = null;
     });
-    final draft = CapsuleDraft(mode: _mode, unlockAt: unlockAt, text: text, photos: List.of(_photos));
+    final draft = CapsuleDraft(mode: _mode, unlockAt: unlockAt, text: text, photos: List.of(_photos), videos: List.of(_videos));
     try {
       final onSend = widget.onSend;
       if (onSend != null) {
@@ -286,8 +324,23 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
           mode: draft.mode,
           unlockAt: draft.unlockAt,
           text: draft.text,
-          mediaBytesList: draft.photos,
-          secretKind: draft.photos.isEmpty
+          mediaItems: [
+            for (final photo in draft.photos)
+              (
+                bytes: photo,
+                ext: 'jpg',
+                contentType: 'image/jpeg',
+                isVideo: false
+              ),
+            for (final video in draft.videos)
+              (
+                bytes: video.bytes,
+                ext: video.ext,
+                contentType: 'video/${video.ext == 'mov' ? 'quicktime' : 'mp4'}',
+                isVideo: true
+              ),
+          ],
+          secretKind: draft.photos.isEmpty && draft.videos.isEmpty
               ? CapsuleSecretKind.text
               : CapsuleSecretKind.photo,
         );
@@ -546,18 +599,59 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: _pickPhotos,
-                        icon: const Icon(Icons.photo_library_rounded, size: 20),
-                        label: Text(_t('announcementAddPhotos')),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: _violet,
-                          side: const BorderSide(color: _violet, width: 1.2),
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16)),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _pickPhotos,
+                              icon: const Icon(Icons.photo_library_rounded,
+                                  size: 20),
+                              label: Text(_t('announcementAddPhotos')),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _violet,
+                                side: const BorderSide(
+                                    color: _violet, width: 1.2),
+                                minimumSize: const Size.fromHeight(48),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16)),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _pickVideo,
+                              icon: const Icon(Icons.videocam_rounded,
+                                  size: 20),
+                              label: Text(_t('capsuleAddVideo')),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _violet,
+                                side: const BorderSide(
+                                    color: _violet, width: 1.2),
+                                minimumSize: const Size.fromHeight(48),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16)),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      if (_videos.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (var i = 0; i < _videos.length; i++)
+                              Chip(
+                                avatar: const Icon(Icons.play_circle_rounded,
+                                    size: 18, color: _violet),
+                                label: Text('${_t('capsuleVideo')} ${i + 1}'),
+                                onDeleted: () =>
+                                    setState(() => _videos.removeAt(i)),
+                              ),
+                          ],
+                        ),
+                      ],
                       if (_photos.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         SizedBox(
@@ -1125,19 +1219,26 @@ class _CapsuleCardState extends State<CapsuleCard>
         ),
         const SizedBox(height: 10),
         if (secret.kind == CapsuleSecretKind.photo &&
-            secret.mediaUrls.isNotEmpty) ...[
+            secret.mediaItems.isNotEmpty) ...[
           GestureDetector(
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => _CapsulePhotoViewer(urls: secret.mediaUrls),
+                builder: (_) => _CapsulePhotoViewer(items: secret.mediaItems),
               ),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(16),
               child: Stack(
                 children: [
-                  CachedNetImage(
-                    url: secret.mediaUrls.first,
+                  secret.mediaItems.first.isVideo
+                      ? Container(
+                          height: 220,
+                          color: Colors.black54,
+                          child: const Icon(Icons.play_circle_rounded,
+                              color: Colors.white, size: 64),
+                        )
+                      : CachedNetImage(
+                    url: secret.mediaItems.first.url,
                     height: 220,
                     fit: BoxFit.cover,
                     placeholder: Container(
@@ -1147,7 +1248,7 @@ class _CapsuleCardState extends State<CapsuleCard>
                           color: Colors.white70, size: 40),
                     ),
                   ),
-                  if (secret.mediaUrls.length > 1)
+                  if (secret.mediaItems.length > 1)
                     Positioned(
                       right: 8,
                       bottom: 8,
@@ -1159,7 +1260,7 @@ class _CapsuleCardState extends State<CapsuleCard>
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '1/${secret.mediaUrls.length}',
+                          '1/${secret.mediaItems.length}',
                           style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,
@@ -1438,11 +1539,11 @@ class _ScheduledBannerState extends State<ScheduledBanner> {
 }
 
 
-/// Visualiser foto kapsil la: pase dwèt (swipe) ant foto yo,
-/// zoom ak dwèt, kontè 1/N.
+/// Visualiser foto + videyo kapsil la: pase dwèt (swipe) ant
+/// yo, zoom foto ak dwèt, videyo jwe/peze pou pòz, kontè 1/N.
 class _CapsulePhotoViewer extends StatefulWidget {
-  const _CapsulePhotoViewer({required this.urls});
-  final List<String> urls;
+  const _CapsulePhotoViewer({required this.items});
+  final List<({String url, bool isVideo})> items;
   @override
   State<_CapsulePhotoViewer> createState() => _CapsulePhotoViewerState();
 }
@@ -1456,22 +1557,96 @@ class _CapsulePhotoViewerState extends State<_CapsulePhotoViewer> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text('${_index + 1}/${widget.urls.length}'),
+        title: Text('${_index + 1}/${widget.items.length}'),
       ),
       body: SafeArea(
         child: PageView.builder(
-          itemCount: widget.urls.length,
+          itemCount: widget.items.length,
           onPageChanged: (i) => setState(() => _index = i),
-          itemBuilder: (context, i) => InteractiveViewer(
-            child: Center(
-              child: CachedNetImage(
-                url: widget.urls[i],
-                fit: BoxFit.contain,
-                placeholder: const Icon(Icons.photo_rounded,
-                    color: Colors.white54, size: 48),
-              ),
-            ),
-          ),
+          itemBuilder: (context, i) => widget.items[i].isVideo
+              ? _CapsuleVideoPage(url: widget.items[i].url)
+              : InteractiveViewer(
+                  child: Center(
+                    child: CachedNetImage(
+                      url: widget.items[i].url,
+                      fit: BoxFit.contain,
+                      placeholder: const Icon(Icons.photo_rounded,
+                          color: Colors.white54, size: 48),
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CapsuleVideoPage extends StatefulWidget {
+  const _CapsuleVideoPage({required this.url});
+  final String url;
+  @override
+  State<_CapsuleVideoPage> createState() => _CapsuleVideoPageState();
+}
+
+class _CapsuleVideoPageState extends State<_CapsuleVideoPage> {
+  VideoPlayerController? _controller;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_init());
+  }
+
+  Future<void> _init() async {
+    try {
+      final resolved = await R2MediaService.instance.resolve(widget.url);
+      if (resolved == null || !mounted) {
+        if (mounted) setState(() => _failed = true);
+        return;
+      }
+      final controller =
+          VideoPlayerController.networkUrl(Uri.parse(resolved));
+      await controller.initialize().timeout(const Duration(seconds: 20));
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _controller = controller);
+      await controller.play();
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (_failed) {
+      return const Center(
+        child: Icon(Icons.videocam_off_rounded,
+            color: Colors.white54, size: 48),
+      );
+    }
+    if (controller == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return GestureDetector(
+      onTap: () => setState(() {
+        controller.value.isPlaying ? controller.pause() : controller.play();
+      }),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: controller.value.aspectRatio == 0
+              ? 16 / 9
+              : controller.value.aspectRatio,
+          child: VideoPlayer(controller),
         ),
       ),
     );

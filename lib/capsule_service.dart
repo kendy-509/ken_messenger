@@ -187,18 +187,34 @@ class CapsuleSecret {
 
   /// Tout foto yo: secret_media_url ka yon lis JSON (plizyè foto,
   /// Kendy 2026-12-26) oswa yon sèl referans (ansyen kapsil yo).
-  List<String> get mediaUrls {
+  List<String> get mediaUrls =>
+      mediaItems.map((e) => e.url).toList(growable: false);
+
+  /// Foto + videyo yo (Kendy 2026-12-26): videyo yo make ak
+  /// prefiks `v:` nan lis JSON la, konsa secret_kind rete
+  /// 'photo' sou sèvè a epi okenn SQL pa nesesè. Ansyen kapsil
+  /// foto yo rete lizib jan yo ye a.
+  List<({String url, bool isVideo})> get mediaItems {
     final raw = mediaUrl?.trim();
     if (raw == null || raw.isEmpty) return const [];
+    List<String> entries;
     if (raw.startsWith('[')) {
       try {
         final decoded = jsonDecode(raw);
-        if (decoded is List) {
-          return decoded.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
-        }
-      } catch (_) {}
+        entries = decoded is List
+            ? decoded.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+            : [raw];
+      } catch (_) {
+        entries = [raw];
+      }
+    } else {
+      entries = [raw];
     }
-    return [raw];
+    return entries
+        .map((e) => e.startsWith('v:')
+            ? (url: e.substring(2), isVideo: true)
+            : (url: e, isVideo: false))
+        .toList(growable: false);
   }
 }
 
@@ -402,6 +418,8 @@ class CapsuleService {
     String? text,
     List<int>? mediaBytes,
     List<List<int>>? mediaBytesList,
+    List<({List<int> bytes, String ext, String contentType, bool isVideo})>?
+        mediaItems,
     CapsuleSecretKind secretKind = CapsuleSecretKind.text,
     String? mediaExtension,
     String? mediaContentType,
@@ -416,6 +434,7 @@ class CapsuleService {
     final allMedia = <List<int>>[
       if (mediaBytes != null && mediaBytes.isNotEmpty) mediaBytes,
       ...?mediaBytesList?.where((b) => b.isNotEmpty),
+      ...?mediaItems?.where((e) => e.bytes.isNotEmpty).map((e) => e.bytes),
     ];
     if (secretKind != CapsuleSecretKind.text && allMedia.isEmpty) {
       throw ArgumentError('capsule media is empty');
@@ -438,14 +457,30 @@ class CapsuleService {
             (secretKind == CapsuleSecretKind.voice
                 ? 'audio/mp4'
                 : 'image/jpeg');
-        for (final bytes in allMedia) {
-          uploadedRefs.add(await R2MediaService.instance.uploadBytes(
-            kind: 'chat',
-            key: 'chat/$uid/capsule-${_newUuid()}.$ext',
-            bytes: bytes,
-            contentType: contentType,
-            conversationId: conversationId,
-          ));
+        final items = mediaItems
+            ?.where((e) => e.bytes.isNotEmpty)
+            .toList(growable: false);
+        if (items != null && items.isNotEmpty) {
+          for (final item in items) {
+            final ref = await R2MediaService.instance.uploadBytes(
+              kind: 'chat',
+              key: 'chat/$uid/capsule-${_newUuid()}.${item.ext}',
+              bytes: item.bytes,
+              contentType: item.contentType,
+              conversationId: conversationId,
+            );
+            uploadedRefs.add(item.isVideo ? 'v:$ref' : ref);
+          }
+        } else {
+          for (final bytes in allMedia) {
+            uploadedRefs.add(await R2MediaService.instance.uploadBytes(
+              kind: 'chat',
+              key: 'chat/$uid/capsule-${_newUuid()}.$ext',
+              bytes: bytes,
+              contentType: contentType,
+              conversationId: conversationId,
+            ));
+          }
         }
         mediaRef = uploadedRefs.length == 1
             ? uploadedRefs.single

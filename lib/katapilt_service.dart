@@ -128,7 +128,7 @@ class KatapiltRules {
       x += vx * dt;
       y += vy * dt;
       if (i % 2 == 0) pts.add((x: x, y: y));
-      final hit = collide(x, y, 13, hpLeft: hpLeft, hpRight: hpRight);
+      final hit = collide(x, y, 13, hpLeft: hpLeft, hpRight: hpRight, shooterLeft: left);
       if (hit != null || x < -80 || x > sceneW + 80 || y > sceneH + 60) {
         return KatapiltTrajectory(
           points: pts,
@@ -148,14 +148,20 @@ class KatapiltRules {
     );
   }
 
+  /// Kolizyon: boulet la TRAVÈSE moun nan ak katapilt la san
+  /// domaj sou yo (Kendy 2026-12-26: yo te sèvi obstak, boulet
+  /// yo te frape sou yo olye yo kraze kay la). Sèlman blok
+  /// kay ADVÈSÈ a frape; pwòp kay tirè a pa janm bloke tir la.
   static ({String kind, double x, double y, bool? left})? collide(
     double x,
     double y,
     double r, {
     List<double>? hpLeft,
     List<double>? hpRight,
+    bool? shooterLeft,
   }) {
     for (final left in [true, false]) {
+      if (shooterLeft != null && left == shooterLeft) continue;
       final hp = left ? hpLeft : hpRight;
       final defs = blocks;
       // Blok ki pèdi sipò yo efondre: kolizyon an swiv pozisyon
@@ -180,6 +186,7 @@ class KatapiltRules {
       }
     }
     for (final left in [true, false]) {
+      if (shooterLeft != null && left == shooterLeft) continue;
       final cx = towerCx(left);
       if (x > cx - 118 &&
           x < cx + 118 &&
@@ -199,13 +206,22 @@ class KatapiltRules {
     return null;
   }
 
-  /// Domaj yon tir fè sou blok yo, menm chif ak konsepsyon an:
-  /// reyon 62/84/100, domaj maksimòm 38/50/34.
-  static ({double radius, double maxDamage}) damageOf(String kind) {
+  /// Domaj yon tir fè sou blok yo. Kendy 2026-12-26: blok
+  /// devan yo te vin obstak, boulet la pa t ka kraze sa dèyè
+  /// yo (reyon 62 depi fas devan an te rive sou 2 kolòn
+  /// sèlman). Kounya sant domaj la PENETRE anndan kay la
+  /// (penetration px nan direksyon tir la) epi reyon an pi
+  /// gwo: tir la kraze devan AN AK dèyè yo. De boulet nòmal
+  /// kraze yon blok (premye a fêlé l, dezyèm nan kraze l);
+  /// dife/eksplozyon gen plis puisans (Kendy 2026-12-26).
+  /// Menm chif yo nan
+  /// SQL katapilt_shoot v3 a.
+  static ({double radius, double maxDamage, double penetration}) damageOf(
+      String kind) {
     return switch (kind) {
-      'fire' => (radius: 84, maxDamage: 50),
-      'boom' => (radius: 100, maxDamage: 34),
-      _ => (radius: 62, maxDamage: 38),
+      'fire' => (radius: 100, maxDamage: 65, penetration: 70),
+      'boom' => (radius: 120, maxDamage: 48, penetration: 85),
+      _ => (radius: 78, maxDamage: 38, penetration: 55),
     };
   }
 

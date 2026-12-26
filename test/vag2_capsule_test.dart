@@ -385,6 +385,38 @@ void main() {
     const single = CapsuleSecret(
         kind: CapsuleSecretKind.photo, mediaUrl: 'r2://chat/a.jpg');
     expect(single.mediaUrls, ['r2://chat/a.jpg']);
+    // Foto + videyo melanje: prefiks v: = videyo.
+    const mixed = CapsuleSecret(
+        kind: CapsuleSecretKind.photo,
+        mediaUrl: '["r2://chat/a.jpg","v:r2://chat/b.mp4"]');
+    expect(mixed.mediaItems.length, 2);
+    expect(mixed.mediaItems[0].isVideo, isFalse);
+    expect(mixed.mediaItems[1].isVideo, isTrue);
+    expect(mixed.mediaItems[1].url, 'r2://chat/b.mp4');
+  });
+
+  testWidgets('foto kapsil foto+videyo', (tester) async {
+    tester.view.physicalSize = const Size(780, 1688);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showCapsuleSheet(context,
+                  conversationId: 'conv1', onSend: (_) async {}),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await expectLater(find.byType(MaterialApp),
+        matchesGoldenFile('goldens/kapsil-foto-videyo.png'));
   });
 
   group('showCapsuleSheet', () {
@@ -427,6 +459,7 @@ void main() {
       expect(find.text('minutes'), findsOneWidget);
       expect(find.text('heures'), findsOneWidget);
       expect(find.text('Ajouter des photos'), findsOneWidget);
+      expect(find.text('Ajouter une vidéo (15 s max)'), findsOneWidget);
       await tester.scrollUntilVisible(find.byIcon(Icons.add_rounded), 120,
           scrollable: find.byType(Scrollable).first);
       await tester.tap(find.byIcon(Icons.add_rounded));
