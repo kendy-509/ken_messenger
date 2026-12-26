@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'cached_image.dart';
+import 'emoji_3d.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'ken_log.dart';
@@ -859,7 +860,7 @@ class _KnifeTableState extends State<KnifeTable>
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(emoji, style: const TextStyle(fontSize: 15)),
+          KenEmoji3D(emoji, size: 19),
           const SizedBox(width: 9),
           Expanded(
             child: Text(

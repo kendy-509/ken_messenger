@@ -1,6 +1,11 @@
 package com.kendy.ken_messenger
 
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
+import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
+import android.os.Environment
+import android.provider.MediaStore
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -11,6 +16,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import android.net.Uri
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.content.FileProvider
@@ -25,6 +32,9 @@ class MainActivity : FlutterActivity() {
     // Pwen 2: kaptire ekran (API 34+). Callback la estoke kòm Any
     // pou ansyen API yo pa janm chaje tip API 34 la.
     private var screenCaptureSink: EventChannel.EventSink? = null
+    // Preview son notifikasyon an: dènye Ringtone k ap jwe a,
+    // pou nouvo preview a kanpe ansyen an.
+    private var previewRingtone: Ringtone? = null
     private var screenCaptureCallback: Any? = null
 
     override fun onResume() {
@@ -214,6 +224,22 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // Preview son notifikasyon an: Dart voye URI son sistèm
+        // lan (pa defò = notification_sound), isit la
+        // RingtoneManager jwe vrè son telefòn lan. Nouvo preview
+        // kanpe ansyen an, epi li kanpe pou kont li apre 1,5 s
+        // maksimòm pou son yo pa dire twòp ni depase limit la.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "ken_messenger/notification_sound"
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "play") {
+                val uriText = call.argument<String>("uri") ?: ""
+                result.success(playNotificationPreview(uriText))
+            } else {
+                result.notImplemented()
+            }
+        }
         // Vrè non/modèl telefòn lan pou lis aparèy/sesyon yo.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/device")
             .setMethodCallHandler { call, result ->
@@ -253,6 +279,28 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+
+        // Sove foto/videyo nan galeri a (diskisyon + statut):
+        // MediaStore API 29+ san pèmisyon laj; ansyen API yo
+        // mande WRITE_EXTERNAL_STORAGE (maxSdk 28) sèlman lè
+        // moun lan peze bouton an, Dart jere demann lan.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/gallery")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "save") {
+                    val path = call.argument<String>("path") ?: ""
+                    val fileName = call.argument<String>("fileName") ?: ""
+                    val mimeType = call.argument<String>("mimeType") ?: ""
+                    val isVideo = call.argument<Boolean>("isVideo") ?: false
+                    Thread {
+                        val outcome = saveToGallery(path, fileName, mimeType, isVideo)
+                        Handler(Looper.getMainLooper()).post {
+                            result.success(outcome)
+                        }
+                    }.start()
+                } else {
+                    result.notImplemented()
+                }
+            }
         try {
             contentResolver.registerContentObserver(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -265,6 +313,28 @@ class MainActivity : FlutterActivity() {
             )
         } catch (e: Exception) {
             // Obsèvatè a pa janm bloke demaraj app la.
+        }
+    }
+
+    /// Jwe yon son kòm preview (maks 1,5 segond).
+    private fun playNotificationPreview(uriText: String): Boolean {
+        return try {
+            previewRingtone?.stop()
+            val uri = Uri.parse(uriText)
+            val ringtone = RingtoneManager.getRingtone(this, uri)
+                ?: return false
+            previewRingtone = ringtone
+            ringtone.play()
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    if (previewRingtone === ringtone) ringtone.stop()
+                } catch (e: Exception) {
+                    // Deja kanpe: anyen pou fè.
+                }
+            }, 1500)
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -516,6 +586,86 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(intent)
             "ok"
+        } catch (e: Exception) {
+            "error"
+        }
+    }
+
+
+    /// Sove yon fichye medya nan galeri telefòn lan.
+    /// Retounen "ok", "permission_needed" (API 28- sèlman)
+    /// oswa "error". Dosye KenMessenger nan Pictures/Movies.
+    private fun saveToGallery(
+        path: String,
+        fileName: String,
+        mimeType: String,
+        isVideo: Boolean
+    ): String {
+        val source = File(path)
+        if (path.isEmpty() || fileName.isEmpty() || !source.exists()) {
+            return "error"
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val collection = if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val relativePath = if (isVideo) {
+                    Environment.DIRECTORY_MOVIES + "/KenMessenger"
+                } else {
+                    Environment.DIRECTORY_PICTURES + "/KenMessenger"
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(collection, values)
+                    ?: return "error"
+                try {
+                    val output = contentResolver.openOutputStream(uri)
+                        ?: return "error"
+                    output.use { out ->
+                        source.inputStream().use { input ->
+                            input.copyTo(out)
+                        }
+                    }
+                } catch (e: Exception) {
+                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+                    return "error"
+                }
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(uri, done, null, null)
+                "ok"
+            } else {
+                if (checkSelfPermission(
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    return "permission_needed"
+                }
+                val base = Environment.getExternalStoragePublicDirectory(
+                    if (isVideo) Environment.DIRECTORY_MOVIES
+                    else Environment.DIRECTORY_PICTURES
+                )
+                val dir = File(base, "KenMessenger")
+                if (!dir.exists()) dir.mkdirs()
+                val dest = File(dir, fileName)
+                source.inputStream().use { input ->
+                    dest.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                MediaScannerConnection.scanFile(
+                    this, arrayOf(dest.absolutePath), arrayOf(mimeType), null
+                )
+                "ok"
+            }
         } catch (e: Exception) {
             "error"
         }

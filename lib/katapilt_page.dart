@@ -1,0 +1,1815 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'app_settings.dart';
+import 'game_fx.dart';
+import 'game_mic.dart';
+import 'game_service.dart';
+import 'katapilt_service.dart';
+import 'ken_log.dart';
+
+/// Katapilt Kay anndan Ken Messenger: menm konsepsyon Kendy te
+/// apwouve a — landscape plen ekran, antre dirèk nan batay la
+/// apre envitasyon an (san lobby), tan reyèl san tou pa tou,
+/// vize dous ak liy pwentiye aksesib, boulet rapid, boulet dife,
+/// eksplozyon, pwoteksyon, anviwònman konplè, moun pi reyèl,
+/// HUD Mikwo/Rekòmanse/Son/Kite anlè san bare tir yo, ikon
+/// nòmal an sèk. Sèvè a deside chak tir; kliyan an anime.
+class KatapiltLogo extends StatelessWidget {
+  const KatapiltLogo({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 46,
+      height: 46,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF7EC8F7), Color(0xFF3E9BE0)],
+        ),
+        borderRadius: BorderRadius.circular(13),
+      ),
+      child: CustomPaint(painter: _KatapiltLogoPainter()),
+    );
+  }
+}
+
+class _KatapiltLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final wood = Paint()..color = const Color(0xFF8A4B21);
+    final dark = Paint()..color = const Color(0xFF5E3312);
+    // Tou a.
+    canvas.drawRect(Rect.fromLTWH(6, 22, 13, 18), wood);
+    canvas.drawRect(Rect.fromLTWH(27, 22, 13, 18), wood);
+    canvas.drawRect(Rect.fromLTWH(6, 18, 13, 5), dark);
+    canvas.drawRect(Rect.fromLTWH(27, 18, 13, 5), dark);
+    // Katapilt + boulet an lè a.
+    canvas.drawLine(
+      const Offset(10, 18),
+      const Offset(22, 8),
+      Paint()
+        ..color = const Color(0xFF5E3312)
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      const Offset(27, 7),
+      4.5,
+      Paint()..color = const Color(0xFF2B2F36),
+    );
+    canvas.drawCircle(
+      const Offset(25.5, 5.5),
+      1.4,
+      Paint()..color = Colors.white70,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _Projectile {
+  _Projectile({
+    required this.kind,
+    required this.fromLeft,
+    required this.angle,
+    required this.power,
+    required this.hpLeft,
+    required this.hpRight,
+  }) {
+    final origin = KatapiltRules.launchOrigin(fromLeft);
+    x = origin.x;
+    y = origin.y;
+    final vel = KatapiltRules.velocity(fromLeft, angle, power);
+    vx = vel.vx;
+    vy = vel.vy;
+  }
+
+  final String kind;
+  final bool fromLeft;
+  final double angle;
+  final double power;
+  final List<double> hpLeft;
+  final List<double> hpRight;
+  double x = 0;
+  double y = 0;
+  double vx = 0;
+  double vy = 0;
+  double age = 0;
+  bool done = false;
+  double? hitX;
+  double? hitY;
+  double hitAge = 0;
+}
+
+class KatapiltTable extends StatefulWidget {
+  const KatapiltTable({
+    super.key,
+    required this.session,
+    required this.myName,
+    required this.otherName,
+    this.initialState,
+    this.onLeave,
+    this.onRestart,
+    this.onRematch,
+    this.onOtherGames,
+  });
+
+  final GameSession session;
+  final String myName;
+  final String otherName;
+
+  /// Tès widget sèlman: eta inisyal, okenn apèl sèvè.
+  @visibleForTesting
+  final KatapiltState? initialState;
+  final VoidCallback? onLeave;
+  final VoidCallback? onRestart;
+  final VoidCallback? onRematch;
+  final VoidCallback? onOtherGames;
+
+  @override
+  State<KatapiltTable> createState() => _KatapiltTableState();
+}
+
+class _KatapiltTableState extends State<KatapiltTable>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  KatapiltState? _state;
+  bool _refreshing = false;
+  bool _refreshQueued = false;
+  int _appliedSeq = -1;
+  int _animatedShotSeq = 0;
+  String? _lastSig;
+  StreamSubscription<GameSession?>? _sessionSub;
+  late final AnimationController _ticker;
+  double _time = 0;
+  Duration _lastTick = Duration.zero;
+  final List<_Projectile> _projectiles = [];
+  String _selected = 'normal';
+  bool _aiming = false;
+  Offset _aimStart = Offset.zero;
+  Offset _aimPull = Offset.zero;
+  DateTime _lastMyShot = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _busy = false;
+
+  String get _myId {
+    try {
+      return GameService.instance.myId ?? widget.session.xPlayerId;
+    } catch (_) {
+      return widget.session.xPlayerId;
+    }
+  }
+
+  String Function(String) get t => AppSettings.instance.t;
+  bool get _iAmX => widget.session.xPlayerId == _myId;
+
+  // Mwen toujou agoch, advèsè a adwat, jan konsepsyon an ye a.
+  List<double> get _myHp => _iAmX ? _state!.hpX : _state!.hpO;
+  List<double> get _otherHp => _iAmX ? _state!.hpO : _state!.hpX;
+  Map<String, int> get _myAmmo => _iAmX ? _state!.ammoX : _state!.ammoO;
+  int get _myShield => _iAmX ? _state!.shieldX : _state!.shieldO;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Landscape plen ekran pandan batay la sèlman.
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _ticker =
+        AnimationController(vsync: this, duration: const Duration(days: 1))
+          ..addListener(_onTick)
+          ..forward();
+    final injected = widget.initialState;
+    if (injected != null) {
+      _state = injected;
+      _appliedSeq = injected.seq;
+      _animatedShotSeq = injected.lastShot?.seq ?? 0;
+    } else {
+      _refresh();
+      _sessionSub = GameService.instance
+          .sessionStream(widget.session.conversationId)
+          .listen((s) {
+        if (s == null || s.id != widget.session.id) return;
+        final sig = '${s.status}|${s.updatedAt}';
+        if (sig != _lastSig) {
+          _lastSig = sig;
+          _refresh();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sessionSub?.cancel();
+    _ticker.dispose();
+    // Retounen nan portrait nòmal app la.
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.initialState == null) {
+      _refresh();
+    }
+  }
+
+  void _onTick() {
+    final now = _ticker.lastElapsedDuration ?? Duration.zero;
+    var dt = (now - _lastTick).inMicroseconds / 1e6;
+    _lastTick = now;
+    if (dt <= 0 || dt > 0.1) dt = 1 / 60;
+    _time += dt;
+    for (final p in _projectiles) {
+      if (p.done) {
+        p.hitAge += dt;
+        continue;
+      }
+      p.age += dt;
+      p.vy += KatapiltRules.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      final hit = KatapiltRules.collide(
+        p.x,
+        p.y,
+        13,
+        hpLeft: p.hpLeft,
+        hpRight: p.hpRight,
+      );
+      if (hit != null ||
+          p.x < -80 ||
+          p.x > KatapiltRules.sceneW + 80 ||
+          p.y > KatapiltRules.sceneH + 60) {
+        p.done = true;
+        p.hitX = hit?.x ?? p.x;
+        p.hitY = hit?.y ?? p.y;
+        GameFx.play(strength: p.kind == 'normal' ? 2 : 3);
+      }
+    }
+    _projectiles.removeWhere((p) => p.done && p.hitAge > 0.55);
+    if (mounted) setState(() {});
+  }
+
+  void _applyState(KatapiltState st) {
+    if (st.seq < _appliedSeq) return;
+    _appliedSeq = st.seq;
+    final shot = st.lastShot;
+    if (shot != null && shot.seq > _animatedShotSeq) {
+      _animatedShotSeq = shot.seq;
+      final byMe = shot.byX == _iAmX;
+      // Tir pa m lan deja anime lokalman lè m lage dwèt la.
+      if (!byMe) {
+        _projectiles.add(
+          _Projectile(
+            kind: shot.kind,
+            fromLeft: false,
+            angle: shot.angle,
+            power: shot.power,
+            hpLeft: _iAmX ? st.hpX : st.hpO,
+            hpRight: _iAmX ? st.hpO : st.hpX,
+          ),
+        );
+        GameFx.play(strength: 1);
+      }
+    }
+    if (!mounted) return;
+    setState(() => _state = st);
+    if (st.isFinished && st.winnerId != null) {
+      GameFx.play(strength: st.winnerId == _myId ? 3 : 1);
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing) {
+      _refreshQueued = true;
+      return;
+    }
+    _refreshing = true;
+    try {
+      final st = await KatapiltService.instance.view(widget.session.id);
+      if (mounted) _applyState(st);
+    } catch (e) {
+      logError('katapilt_view', e);
+    } finally {
+      _refreshing = false;
+      if (_refreshQueued && mounted) {
+        _refreshQueued = false;
+        _refresh();
+      }
+    }
+  }
+
+  ({double angle, double power})? get _aimShot {
+    if (!_aiming) return null;
+    // Rale dèyè/anba pou vize devan/anlè, jan konsepsyon an ye a.
+    final pull = _aimPull;
+    final len = pull.distance;
+    if (len < 14) return null;
+    final clamped =
+        len > KatapiltRules.pullMax ? pull / len * KatapiltRules.pullMax : pull;
+    final vel = -clamped * KatapiltRules.powerScale;
+    var ang = math.atan2(-vel.dy, vel.dx);
+    ang = ang.clamp(0.10, 1.43);
+    final power = (clamped.distance / KatapiltRules.pullMax * 100).clamp(
+      0,
+      100,
+    );
+    return (angle: ang * 180 / math.pi, power: power.toDouble());
+  }
+
+  bool get _canShoot {
+    if (_state == null || !_state!.isActive || _busy) return false;
+    if (DateTime.now().difference(_lastMyShot).inMilliseconds < 950) {
+      return false;
+    }
+    return (_myAmmo[_selected] ?? 0) > 0;
+  }
+
+  Future<void> _fire() async {
+    final shot = _aimShot;
+    _aiming = false;
+    _aimPull = Offset.zero;
+    if (shot == null || !_canShoot) {
+      if (mounted) setState(() {});
+      return;
+    }
+    _lastMyShot = DateTime.now();
+    final kind = _selected;
+    // Animasyon touswit, sèvè a valide an paralèl.
+    _projectiles.add(
+      _Projectile(
+        kind: kind,
+        fromLeft: true,
+        angle: shot.angle,
+        power: shot.power,
+        hpLeft: List.of(_myHp),
+        hpRight: List.of(_otherHp),
+      ),
+    );
+    GameFx.play(strength: 2);
+    if ((_myAmmo[kind] ?? 0) <= 1 && kind != 'normal') {
+      _selected = 'normal';
+    }
+    setState(() {});
+    if (widget.initialState != null) return;
+    try {
+      final st = await KatapiltService.instance.shoot(
+        widget.session.id,
+        kind,
+        shot.angle,
+        shot.power,
+      );
+      if (mounted) _applyState(st);
+    } catch (e) {
+      logError('katapilt_shoot', e);
+      _refresh();
+    }
+  }
+
+  Future<void> _activateShield() async {
+    if (_state == null || !_state!.isActive || _myShield <= 0 || _busy) {
+      return;
+    }
+    GameFx.play(strength: 2);
+    if (widget.initialState != null) return;
+    setState(() => _busy = true);
+    try {
+      final st = await KatapiltService.instance.shield(widget.session.id);
+      if (mounted) _applyState(st);
+    } catch (e) {
+      logError('katapilt_shield', e);
+      _refresh();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmQuit() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(t('katapiltQuitTitle')),
+        content: Text(t('katapiltQuitBody')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'stay'),
+            child: Text(t('katapiltStay')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'other'),
+            child: Text(t('katapiltOtherGames')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'quit'),
+            child: Text(t('katapiltQuitYes')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'quit') widget.onLeave?.call();
+    if (choice == 'other') widget.onOtherGames?.call();
+  }
+
+  Future<void> _confirmRestart() async {
+    if (_state == null || !_state!.isActive) return;
+    final ask = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(t('katapiltRestartTitle')),
+        content: Text(t('katapiltRestartBody')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(t('katapiltStay')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(t('katapiltRestartAsk')),
+          ),
+        ],
+      ),
+    );
+    if (ask != true || !mounted) return;
+    if (widget.initialState != null) {
+      setState(() => _state = _state!.withRestartRequest(_myId));
+      return;
+    }
+    try {
+      final st =
+          await KatapiltService.instance.restartRequest(widget.session.id);
+      if (mounted) _applyState(st);
+    } catch (e) {
+      logError('katapilt_restart_request', e);
+      _refresh();
+    }
+  }
+
+  Future<void> _respondRestart(bool accept) async {
+    if (widget.initialState != null) {
+      setState(() => _state = _state!.withRestartRequest(null));
+      return;
+    }
+    try {
+      final st = await KatapiltService.instance
+          .restartRespond(widget.session.id, accept);
+      if (mounted) _applyState(st);
+    } catch (e) {
+      logError('katapilt_restart_respond', e);
+      _refresh();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = _state;
+    return Scaffold(
+      backgroundColor: const Color(0xFF87CEEB),
+      body: st == null
+          ? const Center(child: CircularProgressIndicator())
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final scale = math.min(
+                  constraints.maxWidth / KatapiltRules.sceneW,
+                  constraints.maxHeight / KatapiltRules.sceneH,
+                );
+                final sceneW = KatapiltRules.sceneW * scale;
+                final sceneH = KatapiltRules.sceneH * scale;
+                return Center(
+                  child: SizedBox(
+                    width: sceneW,
+                    height: sceneH,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onPanStart: (d) {
+                              if (!st.isActive) return;
+                              _aiming = true;
+                              _aimStart = d.localPosition / scale;
+                              _aimPull = Offset.zero;
+                              setState(() {});
+                            },
+                            onPanUpdate: (d) {
+                              if (!_aiming) return;
+                              _aimPull = d.localPosition / scale - _aimStart;
+                              setState(() {});
+                            },
+                            onPanEnd: (_) => _fire(),
+                            onPanCancel: () {
+                              _aiming = false;
+                              _aimPull = Offset.zero;
+                              setState(() {});
+                            },
+                            child: CustomPaint(
+                              painter: _KatapiltPainter(
+                                state: st,
+                                iAmX: _iAmX,
+                                myName: widget.myName.isEmpty
+                                    ? t('you')
+                                    : widget.myName,
+                                otherName: widget.otherName,
+                                time: _time,
+                                projectiles: _projectiles,
+                                aimShot: _aimShot,
+                                labels: (
+                                  ball: t('katapiltBall'),
+                                  fire: t('katapiltFire'),
+                                  boom: t('katapiltBoom'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Zouti anlè nan mitan: Mikwo · Rekòmanse · Son · Kite.
+                        Positioned(
+                          top: 8 * scale,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 14 * scale,
+                                vertical: 8 * scale,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC1B2430),
+                                borderRadius: BorderRadius.circular(20 * scale),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                  width: 1.6,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  _toolCircle(
+                                    scale,
+                                    label: t('katapiltMic'),
+                                    child: GameVoiceButton(
+                                      sessionId: widget.session.id,
+                                    ),
+                                  ),
+                                  _toolCircle(
+                                    scale,
+                                    label: t('katapiltRestart'),
+                                    icon: Icons.restart_alt_rounded,
+                                    onTap: _confirmRestart,
+                                  ),
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable: GameFx.sound,
+                                    builder: (context, sound, _) => _toolCircle(
+                                      scale,
+                                      label: t('katapiltSound'),
+                                      icon: sound
+                                          ? Icons.volume_up_rounded
+                                          : Icons.volume_off_rounded,
+                                      onTap: () => GameFx.sound.value = !sound,
+                                    ),
+                                  ),
+                                  _toolCircle(
+                                    scale,
+                                    label: t('katapiltQuit'),
+                                    icon: Icons.grid_view_rounded,
+                                    onTap: _confirmQuit,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Zam yo anba agoch: ikon nòmal an sèk + badj.
+                        Positioned(
+                          left: 14 * scale,
+                          bottom: 18 * scale,
+                          child: Container(
+                            padding: EdgeInsets.fromLTRB(
+                              16 * scale,
+                              14 * scale,
+                              4 * scale,
+                              10 * scale,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC1B2430),
+                              borderRadius: BorderRadius.circular(20 * scale),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.35),
+                                width: 1.6,
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                _weaponCircle(
+                                  scale,
+                                  'normal',
+                                  t('katapiltBall'),
+                                  _myAmmo['normal'] ?? 0,
+                                ),
+                                _weaponCircle(
+                                  scale,
+                                  'fire',
+                                  t('katapiltFire'),
+                                  _myAmmo['fire'] ?? 0,
+                                ),
+                                _weaponCircle(
+                                  scale,
+                                  'boom',
+                                  t('katapiltBoom'),
+                                  _myAmmo['boom'] ?? 0,
+                                ),
+                                _weaponCircle(
+                                  scale,
+                                  'shield',
+                                  t('katapiltShield'),
+                                  _myShield,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (st.restartRequestedBy != null && st.isActive)
+                          Positioned(
+                            top: 112 * scale,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Container(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 22 * scale,
+                                  vertical: 10 * scale,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xE61B2430),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: const Color(0xFFF5C542),
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      st.restartRequestedBy == _myId
+                                          ? t('katapiltRestartWaiting')
+                                          : t('katapiltRestartOtherAsk'),
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 20 * scale,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    SizedBox(width: 16 * scale),
+                                    if (st.restartRequestedBy == _myId)
+                                      TextButton(
+                                        onPressed: () => _respondRestart(false),
+                                        child: Text(
+                                          t('katapiltCancelRequest'),
+                                        ),
+                                      )
+                                    else ...[
+                                      FilledButton(
+                                        onPressed: () => _respondRestart(true),
+                                        child: Text(t('katapiltAccept')),
+                                      ),
+                                      SizedBox(width: 8 * scale),
+                                      OutlinedButton(
+                                        onPressed: () => _respondRestart(false),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        child: Text(t('katapiltRefuse')),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (_aimShot != null)
+                          Positioned(
+                            bottom: 96 * scale,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Container(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 26 * scale,
+                                  vertical: 10 * scale,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xE61B2430),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: const Color(0xFFF5C542),
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${t('katapiltAngle')} ${_aimShot!.angle.round()}° · ${t('katapiltPower')} ${_aimShot!.power.round()}%',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 24 * scale,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (st.isFinished)
+                          Positioned.fill(
+                            child: Container(
+                              color: Colors.black.withValues(alpha: 0.45),
+                              child: Center(
+                                child: Container(
+                                  padding: EdgeInsets.all(28 * scale),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xF21B2430),
+                                    borderRadius: BorderRadius.circular(
+                                      24 * scale,
+                                    ),
+                                    border: Border.all(
+                                      color: const Color(0xFFF5C542),
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        st.winnerId == null
+                                            ? t('katapiltDraw')
+                                            : st.winnerId == _myId
+                                                ? t('katapiltYouWin')
+                                                : t('katapiltYouLose'),
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 40 * scale,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                      SizedBox(height: 18 * scale),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          FilledButton(
+                                            onPressed: () =>
+                                                widget.onRematch?.call(),
+                                            child: Text(t('katapiltRematch')),
+                                          ),
+                                          SizedBox(width: 12 * scale),
+                                          OutlinedButton(
+                                            onPressed: () =>
+                                                widget.onOtherGames?.call(),
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            child: Text(
+                                              t('katapiltOtherGames'),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  Widget _toolCircle(
+    double scale, {
+    required String label,
+    IconData? icon,
+    Widget? child,
+    VoidCallback? onTap,
+  }) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 7 * scale),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: const Color(0xE62B3442),
+            shape: CircleBorder(
+              side: BorderSide(
+                color: Colors.white.withValues(alpha: 0.55),
+                width: 1.6,
+              ),
+            ),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: SizedBox(
+                width: 52 * scale,
+                height: 52 * scale,
+                child:
+                    child ?? Icon(icon, color: Colors.white, size: 26 * scale),
+              ),
+            ),
+          ),
+          SizedBox(height: 3 * scale),
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 13 * scale,
+              fontWeight: FontWeight.w600,
+              shadows: const [Shadow(color: Colors.black54, blurRadius: 4)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _weaponCircle(double scale, String kind, String label, int count) {
+    final selected = kind != 'shield' && _selected == kind;
+    return Padding(
+      padding: EdgeInsets.only(right: 12 * scale),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Material(
+                color: const Color(0xE62B3442),
+                shape: CircleBorder(
+                  side: BorderSide(
+                    color: selected
+                        ? const Color(0xFFF5C542)
+                        : Colors.white.withValues(alpha: 0.55),
+                    width: selected ? 3.4 : 1.6,
+                  ),
+                ),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: count <= 0
+                      ? null
+                      : () {
+                          if (kind == 'shield') {
+                            _activateShield();
+                          } else {
+                            setState(() => _selected = kind);
+                          }
+                        },
+                  child: SizedBox(
+                    width: 72 * scale,
+                    height: 72 * scale,
+                    child: CustomPaint(painter: _WeaponIconPainter(kind)),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: -6 * scale,
+                right: -4 * scale,
+                child: Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 7 * scale,
+                    vertical: 2 * scale,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF5C542),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 15 * scale,
+                      fontWeight: FontWeight.w900,
+                      color: const Color(0xFF3A2A00),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 4 * scale),
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 14 * scale,
+              fontWeight: FontWeight.w600,
+              shadows: const [Shadow(color: Colors.black54, blurRadius: 4)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeaponIconPainter extends CustomPainter {
+  _WeaponIconPainter(this.kind);
+  final String kind;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width * 0.27;
+    switch (kind) {
+      case 'fire':
+        final flame = Path()
+          ..moveTo(c.dx, c.dy - r * 1.25)
+          ..quadraticBezierTo(
+            c.dx + r,
+            c.dy - r * 0.2,
+            c.dx + r * 0.72,
+            c.dy + r * 0.55,
+          )
+          ..quadraticBezierTo(
+            c.dx + r * 0.4,
+            c.dy + r * 1.05,
+            c.dx,
+            c.dy + r * 1.05,
+          )
+          ..quadraticBezierTo(
+            c.dx - r * 0.4,
+            c.dy + r * 1.05,
+            c.dx - r * 0.72,
+            c.dy + r * 0.55,
+          )
+          ..quadraticBezierTo(c.dx - r, c.dy - r * 0.2, c.dx, c.dy - r * 1.25);
+        canvas.drawPath(flame, Paint()..color = const Color(0xFFF97316));
+        canvas.drawCircle(
+          Offset(c.dx, c.dy + r * 0.45),
+          r * 0.42,
+          Paint()..color = const Color(0xFFFACC15),
+        );
+      case 'boom':
+        canvas.drawCircle(c, r, Paint()..color = const Color(0xFF1F2430));
+        canvas.drawCircle(
+          Offset(c.dx - r * 0.35, c.dy - r * 0.35),
+          r * 0.28,
+          Paint()..color = Colors.white70,
+        );
+        final fuse = Paint()
+          ..color = const Color(0xFFB45309)
+          ..strokeWidth = size.width * 0.045
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        canvas.drawArc(
+          Rect.fromCircle(
+            center: Offset(c.dx + r * 0.35, c.dy - r * 1.05),
+            radius: r * 0.55,
+          ),
+          math.pi * 0.9,
+          math.pi * 0.9,
+          false,
+          fuse,
+        );
+        final spark = Paint()
+          ..color = const Color(0xFFF59E0B)
+          ..strokeWidth = size.width * 0.04
+          ..strokeCap = StrokeCap.round;
+        final s = Offset(c.dx + r * 0.95, c.dy - r * 1.35);
+        for (var i = 0; i < 6; i++) {
+          final a = i * math.pi / 3;
+          canvas.drawLine(
+            s,
+            s + Offset(math.cos(a), math.sin(a)) * r * 0.42,
+            spark,
+          );
+        }
+      case 'shield':
+        final shield = Path()
+          ..moveTo(c.dx, c.dy - r * 1.2)
+          ..lineTo(c.dx + r * 0.95, c.dy - r * 0.75)
+          ..quadraticBezierTo(
+            c.dx + r * 0.95,
+            c.dy + r * 0.45,
+            c.dx,
+            c.dy + r * 1.2,
+          )
+          ..quadraticBezierTo(
+            c.dx - r * 0.95,
+            c.dy + r * 0.45,
+            c.dx - r * 0.95,
+            c.dy - r * 0.75,
+          )
+          ..close();
+        canvas.drawPath(shield, Paint()..color = const Color(0xFF38BDF8));
+        final cross = Paint()..color = Colors.white;
+        canvas.drawRect(
+          Rect.fromCenter(center: c, width: r * 0.42, height: r * 1.35),
+          cross,
+        );
+        canvas.drawRect(
+          Rect.fromCenter(center: c, width: r * 1.15, height: r * 0.42),
+          cross,
+        );
+      default:
+        canvas.drawCircle(c, r, Paint()..color = const Color(0xFF2B2F36));
+        canvas.drawCircle(
+          Offset(c.dx - r * 0.35, c.dy - r * 0.35),
+          r * 0.3,
+          Paint()..color = Colors.white70,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WeaponIconPainter old) => old.kind != kind;
+}
+
+/// Sèn batay la: menm anviwònman konplè ak konsepsyon an.
+class _KatapiltPainter extends CustomPainter {
+  _KatapiltPainter({
+    required this.state,
+    required this.iAmX,
+    required this.myName,
+    required this.otherName,
+    required this.time,
+    required this.projectiles,
+    required this.aimShot,
+    required this.labels,
+  });
+
+  final KatapiltState state;
+  final bool iAmX;
+  final String myName;
+  final String otherName;
+  final double time;
+  final List<_Projectile> projectiles;
+  final ({double angle, double power})? aimShot;
+  final ({String ball, String fire, String boom}) labels;
+
+  List<double> get _hpLeft => iAmX ? state.hpX : state.hpO;
+  List<double> get _hpRight => iAmX ? state.hpO : state.hpX;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / KatapiltRules.sceneW;
+    canvas.scale(scale);
+    _sky(canvas);
+    _landscape(canvas);
+    _tower(canvas, true);
+    _tower(canvas, false);
+    _aim(canvas);
+    _projectiles(canvas);
+    _hud(canvas, true);
+    _hud(canvas, false);
+  }
+
+  void _sky(Canvas canvas) {
+    final sky = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF6EC1F2), Color(0xFFBFE6FB)],
+      ).createShader(const Rect.fromLTWH(0, 0, 1280, 720));
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 1280, 720), sky);
+    // Solèy ak reyon k ap respire.
+    // Solèy la deplase agoch zouti anlè yo pou tèks yo lizib.
+    const sun = Offset(452, 158);
+    final rayPaint = Paint()
+      ..color = const Color(0xFFFDE68A).withValues(alpha: 0.75)
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 12; i++) {
+      final a = i * math.pi / 6 + time * 0.05;
+      final r1 = 46 + math.sin(time * 2 + i) * 3;
+      canvas.drawLine(
+        sun + Offset(math.cos(a), math.sin(a)) * r1,
+        sun + Offset(math.cos(a), math.sin(a)) * (r1 + 16),
+        rayPaint,
+      );
+    }
+    canvas.drawCircle(sun, 42, Paint()..color = const Color(0xFFFDE047));
+    canvas.drawCircle(sun, 36, Paint()..color = const Color(0xFFFACC15));
+    // Nyaj k ap bouje.
+    final cloudPaint = Paint()..color = Colors.white;
+    for (var i = 0; i < 5; i++) {
+      final baseX = (i * 310 + time * (7 + i * 2)) % 1500 - 110;
+      final y = 150.0 + (i % 3) * 42;
+      final s = 0.8 + (i % 3) * 0.22;
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(baseX, y),
+          width: 150 * s,
+          height: 46 * s,
+        ),
+        cloudPaint,
+      );
+      canvas.drawCircle(Offset(baseX - 34 * s, y - 12 * s), 27 * s, cloudPaint);
+      canvas.drawCircle(Offset(baseX + 30 * s, y - 16 * s), 32 * s, cloudPaint);
+    }
+    // Zwazo.
+    final bird = Paint()
+      ..color = const Color(0xFF334155)
+      ..strokeWidth = 2.4
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 4; i++) {
+      final x = (i * 340 + time * 26) % 1400 - 60;
+      final y = 120.0 + i * 26 + math.sin(time * 2 + i) * 5;
+      final flap = math.sin(time * 9 + i * 1.7) * 5;
+      canvas.drawLine(Offset(x - 11, y - flap), Offset(x, y), bird);
+      canvas.drawLine(Offset(x, y), Offset(x + 11, y - flap), bird);
+    }
+  }
+
+  void _landscape(Canvas canvas) {
+    // Montay.
+    final mountain = Path()
+      ..moveTo(300, 560)
+      ..lineTo(640, 300)
+      ..lineTo(980, 560)
+      ..close();
+    canvas.drawPath(mountain, Paint()..color = const Color(0xFF7FA8C9));
+    final snow = Path()
+      ..moveTo(586, 352)
+      ..lineTo(640, 300)
+      ..lineTo(694, 352)
+      ..lineTo(664, 338)
+      ..lineTo(640, 356)
+      ..lineTo(616, 338)
+      ..close();
+    canvas.drawPath(snow, Paint()..color = Colors.white);
+    final side = Paint()..color = const Color(0xFF93B8D4);
+    canvas.drawPath(
+      Path()
+        ..moveTo(60, 580)
+        ..lineTo(300, 380)
+        ..lineTo(500, 580)
+        ..close(),
+      side,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(780, 580)
+        ..lineTo(1010, 390)
+        ..lineTo(1240, 580)
+        ..close(),
+      side,
+    );
+    // Ti mòn vèt.
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(430, 690), width: 760, height: 330),
+      Paint()..color = const Color(0xFF8ED081),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(880, 700), width: 760, height: 340),
+      Paint()..color = const Color(0xFF7BC96F),
+    );
+    // Lak k ap briye.
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(640, 656), width: 500, height: 54),
+      Paint()..color = const Color(0xFF4FB3E8),
+    );
+    final shine = Paint()
+      ..color = Colors.white.withValues(alpha: 0.55)
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 6; i++) {
+      final x = 470 + i * 62 + math.sin(time * 1.6 + i * 2) * 9;
+      final y = 644.0 + (i % 3) * 11;
+      canvas.drawLine(Offset(x, y), Offset(x + 34, y), shine);
+    }
+    // Tè + flè.
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 688, 1280, 32),
+      Paint()..color = const Color(0xFF57A639),
+    );
+    final flowerColors = [
+      const Color(0xFFF472B6),
+      const Color(0xFFFACC15),
+      Colors.white,
+      const Color(0xFFC084FC),
+    ];
+    for (var i = 0; i < 46; i++) {
+      final x = (i * 173) % 1260 + 10.0;
+      final y = 696 + (i * 37) % 18;
+      canvas.drawCircle(
+        Offset(x, y.toDouble()),
+        2.6,
+        Paint()..color = flowerColors[i % 4],
+      );
+    }
+    // Pyebwa.
+    for (final tx in [330.0, 408.0, 872.0, 950.0, 38.0, 1242.0]) {
+      _tree(canvas, tx, 688, tx < 100 || tx > 1200 ? 1.25 : 1.0);
+    }
+    // Wòch.
+    final rock = Paint()..color = const Color(0xFF9AA3AD);
+    for (final rx in [300.0, 790.0, 840.0]) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(rx, 664, 52, 24),
+          const Radius.circular(7),
+        ),
+        rock,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(rx + 12, 646, 34, 20),
+          const Radius.circular(6),
+        ),
+        Paint()..color = const Color(0xFFB6BFC9),
+      );
+    }
+  }
+
+  void _tree(Canvas canvas, double x, double groundY, double s) {
+    final sway = math.sin(time * 1.3 + x) * 2.2;
+    canvas.drawRect(
+      Rect.fromLTWH(x - 6 * s, groundY - 52 * s, 12 * s, 52 * s),
+      Paint()..color = const Color(0xFF7A4A21),
+    );
+    final greens = [
+      const Color(0xFF2E7D32),
+      const Color(0xFF43A047),
+      const Color(0xFF66BB6A),
+    ];
+    for (var i = 0; i < 3; i++) {
+      canvas.drawCircle(
+        Offset(
+          x + sway + (i - 1) * 22 * s,
+          groundY - (78 + (i == 1 ? 20 : 0)) * s,
+        ),
+        (30 - i * 2) * s,
+        Paint()..color = greens[i],
+      );
+    }
+  }
+
+  void _tower(Canvas canvas, bool left) {
+    final cx = KatapiltRules.towerCx(left);
+    final facing = left ? 1 : -1;
+    final hp = left ? _hpLeft : _hpRight;
+    // Platfòm wòch.
+    final platform = Path()
+      ..moveTo(cx - 118, KatapiltRules.platformTop)
+      ..lineTo(cx + 118, KatapiltRules.platformTop)
+      ..lineTo(cx + 92, 682)
+      ..lineTo(cx - 92, 682)
+      ..close();
+    canvas.drawPath(platform, Paint()..color = const Color(0xFF8B95A1));
+    canvas.drawRect(
+      Rect.fromLTWH(cx - 122, KatapiltRules.platformTop - 8, 244, 12),
+      Paint()..color = const Color(0xFFA7B0BA),
+    );
+    for (var i = 0; i < 4; i++) {
+      final y = KatapiltRules.platformTop + 22 + i * 22;
+      canvas.drawLine(
+        Offset(cx - 104 + i * 5, y),
+        Offset(cx + 104 - i * 5, y),
+        Paint()
+          ..color = const Color(0xFF6E7885)
+          ..strokeWidth = 2,
+      );
+    }
+    // Blok yo.
+    final defs = KatapiltRules.blocks;
+    for (var i = 0; i < defs.length; i++) {
+      if (i < hp.length && hp[i] <= 0) continue;
+      final b = defs[i];
+      final p = KatapiltRules.blockPos(b, left);
+      final rect = Rect.fromLTWH(
+        p.x,
+        p.y,
+        KatapiltRules.blockW,
+        KatapiltRules.blockH,
+      );
+      final wood =
+          b.type == 'W' || b.type == 'n' || b.type == 'd' || b.type == 'B';
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = wood ? const Color(0xFFB06A32) : const Color(0xFF9AA3AD),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(p.x, p.y, KatapiltRules.blockW, 5),
+        Paint()
+          ..color = wood ? const Color(0xFFC98248) : const Color(0xFFB9C2CC),
+      );
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = const Color(0xFF5E4630).withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+      if (b.type == 'n') {
+        // Fenèt.
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(center: rect.center, width: 13, height: 17),
+            const Radius.circular(5),
+          ),
+          Paint()..color = const Color(0xFF26303C),
+        );
+        canvas.drawCircle(
+          rect.center + const Offset(-2, -3),
+          2.2,
+          Paint()..color = const Color(0xFFFDE68A),
+        );
+      } else if (b.type == 'd') {
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            Rect.fromLTWH(p.x + 8, p.y + 7, 18, 24),
+            topLeft: const Radius.circular(9),
+            topRight: const Radius.circular(9),
+          ),
+          Paint()..color = const Color(0xFF4A2E17),
+        );
+        canvas.drawCircle(
+          Offset(p.x + 21, p.y + 20),
+          2,
+          Paint()..color = const Color(0xFFF5C542),
+        );
+      }
+      // Fant lè blok la blese.
+      final ratio = i < hp.length ? hp[i] / b.maxHp : 1.0;
+      if (ratio < 0.72) {
+        final crack = Paint()
+          ..color = Colors.black.withValues(alpha: 0.5)
+          ..strokeWidth = 1.6
+          ..style = PaintingStyle.stroke;
+        final seed = (left ? 0 : 100) + b.row * 10 + b.col;
+        canvas.drawLine(
+          Offset(p.x + 6 + seed % 8, p.y + 3),
+          Offset(p.x + 16 + seed % 6, p.y + 15),
+          crack,
+        );
+        canvas.drawLine(
+          Offset(p.x + 16 + seed % 6, p.y + 15),
+          Offset(p.x + 10 + seed % 9, p.y + 28),
+          crack,
+        );
+        if (ratio < 0.4) {
+          canvas.drawLine(
+            Offset(p.x + 26, p.y + 5),
+            Offset(p.x + 20, p.y + 20),
+            crack,
+          );
+        }
+      }
+    }
+    // Boukliye pwoteksyon.
+    final shieldOn = state.shieldActive(iAmX ? left : !left);
+    if (shieldOn) {
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, 452), width: 250, height: 300),
+        Paint()..color = const Color(0xFF22D3EE).withValues(alpha: 0.16),
+      );
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, 452), width: 250, height: 300),
+        Paint()
+          ..color = const Color(0xFF22D3EE).withValues(alpha: 0.8)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.5,
+      );
+    }
+    _catapult(canvas, cx, facing, left);
+    _character(canvas, cx, facing, left);
+    // Flanbo.
+    for (final fx in [cx - 96, cx + 96]) {
+      canvas.drawRect(
+        Rect.fromLTWH(fx - 3, KatapiltRules.slabTop - 30, 6, 30),
+        Paint()..color = const Color(0xFF5E3312),
+      );
+      final flicker = math.sin(time * 11 + fx) * 2.4;
+      canvas.drawCircle(
+        Offset(fx, KatapiltRules.slabTop - 40 + flicker * 0.3),
+        11 + flicker * 0.4,
+        Paint()..color = const Color(0xFFF97316),
+      );
+      canvas.drawCircle(
+        Offset(fx, KatapiltRules.slabTop - 40),
+        6,
+        Paint()..color = const Color(0xFFFDE047),
+      );
+    }
+    // Drapo.
+    final flagX = cx - facing * 78;
+    canvas.drawRect(
+      Rect.fromLTWH(flagX, KatapiltRules.platformTop - 6, 4, 58),
+      Paint()..color = const Color(0xFF5E3312),
+    );
+    final wave = math.sin(time * 5 + cx) * 3;
+    final flag = Path()
+      ..moveTo(flagX + 4, KatapiltRules.platformTop - 4)
+      ..quadraticBezierTo(
+        flagX + 4 + facing * 20,
+        KatapiltRules.platformTop + 2 + wave,
+        flagX + 4 + facing * 34,
+        KatapiltRules.platformTop + 8,
+      )
+      ..quadraticBezierTo(
+        flagX + 4 + facing * 18,
+        KatapiltRules.platformTop + 16 - wave,
+        flagX + 4,
+        KatapiltRules.platformTop + 22,
+      )
+      ..close();
+    canvas.drawPath(
+      flag,
+      Paint()..color = left ? const Color(0xFF2563EB) : const Color(0xFFDC2626),
+    );
+  }
+
+  void _catapult(Canvas canvas, double cx, int facing, bool left) {
+    final pivot = Offset(cx + facing * 30, KatapiltRules.slabTop - 14);
+    final wood = Paint()..color = const Color(0xFF8A4B21);
+    final dark = Paint()..color = const Color(0xFF5E3312);
+    // Baz + wou.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(cx - 52, KatapiltRules.slabTop - 22, 104, 13),
+        const Radius.circular(5),
+      ),
+      wood,
+    );
+    for (final wx in [cx - 38, cx + 38]) {
+      canvas.drawCircle(Offset(wx, KatapiltRules.slabTop - 6), 13, dark);
+      canvas.drawCircle(
+        Offset(wx, KatapiltRules.slabTop - 6),
+        5,
+        Paint()..color = const Color(0xFFF5C542),
+      );
+    }
+    // Bra a.
+    final armPaint = Paint()
+      ..color = const Color(0xFFA8642E)
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round;
+    final armEnd = pivot + Offset(facing * 44, -38);
+    canvas.drawLine(pivot, armEnd, armPaint);
+    canvas.drawCircle(pivot, 8, dark);
+    // Boulet pare nan gode a + pil boulet.
+    canvas.drawCircle(
+      armEnd + Offset(facing * 4, -6),
+      12,
+      Paint()..color = const Color(0xFF2B2F36),
+    );
+    canvas.drawCircle(
+      armEnd + Offset(facing * 4 - 4, -10),
+      3.6,
+      Paint()..color = Colors.white70,
+    );
+    for (var i = 0; i < 3; i++) {
+      canvas.drawCircle(
+        Offset(
+          cx - facing * (18 + i * 17),
+          KatapiltRules.slabTop - 30 + (i == 1 ? -9 : 0),
+        ),
+        9.5,
+        Paint()..color = const Color(0xFF3A4048),
+      );
+    }
+  }
+
+  void _character(Canvas canvas, double cx, int facing, bool left) {
+    final feetY = KatapiltRules.slabTop;
+    final x = cx - facing * 50;
+    final bob = math.sin(time * 2.2 + (left ? 0 : 2)) * 1.6;
+    final skin = Paint()..color = const Color(0xFF8D5524);
+    final tunic = Paint()
+      ..color = left ? const Color(0xFF2563EB) : const Color(0xFFDC2626);
+    final dark = Paint()..color = const Color(0xFF26303C);
+    // Lonbraj.
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(x, feetY + 3), width: 52, height: 10),
+      Paint()..color = Colors.black.withValues(alpha: 0.22),
+    );
+    // Janm + bot.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x - 13, feetY - 44 + bob, 11, 40),
+        const Radius.circular(5),
+      ),
+      dark,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x + 3, feetY - 44 + bob, 11, 40),
+        const Radius.circular(5),
+      ),
+      dark,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x - 15, feetY - 8, 17, 8),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFF4A2E17),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x + 1, feetY - 8, 17, 8),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFF4A2E17),
+    );
+    // Tinik + senti + sang.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x - 17, feetY - 86 + bob, 34, 48),
+        const Radius.circular(9),
+      ),
+      tunic,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(x - 17, feetY - 52 + bob, 34, 8),
+      Paint()..color = const Color(0xFF4A2E17),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(x - 5, feetY - 52 + bob, 10, 8),
+      Paint()..color = const Color(0xFFF5C542),
+    );
+    canvas.drawLine(
+      Offset(x - 14, feetY - 84 + bob),
+      Offset(x + 14, feetY - 56 + bob),
+      Paint()
+        ..color = const Color(0xFF5E3312)
+        ..strokeWidth = 6,
+    );
+    // Bra.
+    final armPaint = Paint()
+      ..color = skin.color
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(x - 15, feetY - 78 + bob),
+      Offset(x - 22, feetY - 48 + bob),
+      armPaint,
+    );
+    canvas.drawLine(
+      Offset(x + 15, feetY - 78 + bob),
+      Offset(x + facing * 26, feetY - 58 + bob),
+      armPaint,
+    );
+    // Tèt + figi.
+    final head = Offset(x, feetY - 102 + bob);
+    canvas.drawCircle(head, 17, skin);
+    canvas.drawCircle(
+      head + Offset(facing * 6, -1),
+      2.1,
+      Paint()..color = const Color(0xFF1F2430),
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: head + const Offset(0, 5), radius: 7),
+      0.25,
+      2.2,
+      false,
+      Paint()
+        ..color = const Color(0xFF5E3312)
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke,
+    );
+    // Kas metal ak plim.
+    canvas.drawArc(
+      Rect.fromCircle(center: head, radius: 18.5),
+      math.pi,
+      math.pi,
+      false,
+      Paint()..color = const Color(0xFFC7D0DA),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(x - 19, head.dy - 4, 38, 5),
+      Paint()..color = const Color(0xFF9AA3AD),
+    );
+    final plume = Path()
+      ..moveTo(x - facing * 4, head.dy - 18)
+      ..quadraticBezierTo(
+        x - facing * 22,
+        head.dy - 30,
+        x - facing * 30,
+        head.dy - 14,
+      )
+      ..quadraticBezierTo(
+        x - facing * 16,
+        head.dy - 16,
+        x - facing * 4,
+        head.dy - 12,
+      )
+      ..close();
+    canvas.drawPath(
+      plume,
+      Paint()..color = left ? const Color(0xFF3B82F6) : const Color(0xFFEF4444),
+    );
+  }
+
+  void _aim(Canvas canvas) {
+    final shot = aimShot;
+    if (shot == null) return;
+    final traj = KatapiltRules.trajectory(
+      true,
+      shot.angle,
+      shot.power,
+      hpLeft: _hpLeft,
+      hpRight: _hpRight,
+    );
+    for (var i = 0; i < traj.points.length; i++) {
+      final p = traj.points[i];
+      final r = 7.5 - (i / traj.points.length) * 2.5;
+      canvas.drawCircle(
+        Offset(p.x, p.y),
+        r + 1.6,
+        Paint()..color = Colors.black.withValues(alpha: 0.28),
+      );
+      canvas.drawCircle(Offset(p.x, p.y), r, Paint()..color = Colors.white);
+    }
+    // Makè jòn k ap bat kote l ap tonbe.
+    final pulse = 13 + math.sin(time * 7) * 3;
+    canvas.drawCircle(
+      Offset(traj.hitX, traj.hitY),
+      pulse,
+      Paint()
+        ..color = const Color(0xFFFACC15)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4,
+    );
+    canvas.drawCircle(
+      Offset(traj.hitX, traj.hitY),
+      4.5,
+      Paint()..color = const Color(0xFFFACC15),
+    );
+  }
+
+  void _projectiles(Canvas canvas) {
+    for (final p in projectiles) {
+      if (p.done) {
+        // Eksplozyon/enpak.
+        final t = (p.hitAge / 0.55).clamp(0, 1);
+        final center = Offset(p.hitX ?? p.x, p.hitY ?? p.y);
+        final baseR = p.kind == 'boom'
+            ? 74.0
+            : p.kind == 'fire'
+                ? 56.0
+                : 40.0;
+        canvas.drawCircle(
+          center,
+          baseR * (0.35 + t * 0.85),
+          Paint()
+            ..color = (p.kind == 'normal'
+                    ? const Color(0xFFD6C7B2)
+                    : const Color(0xFFF97316))
+                .withValues(alpha: 0.75 * (1 - t)),
+        );
+        canvas.drawCircle(
+          center,
+          baseR * 0.5 * (0.35 + t * 0.85),
+          Paint()
+            ..color = const Color(0xFFFDE047).withValues(alpha: 0.85 * (1 - t)),
+        );
+        continue;
+      }
+      final pos = Offset(p.x, p.y);
+      if (p.kind != 'normal') {
+        // Flanm dèyè boulet la.
+        for (var i = 1; i <= 4; i++) {
+          final back = pos - Offset(p.vx, p.vy) * (0.016 * i);
+          canvas.drawCircle(
+            back,
+            13 - i * 2.2,
+            Paint()
+              ..color =
+                  const Color(0xFFF97316).withValues(alpha: 0.55 - i * 0.11),
+          );
+        }
+      }
+      final r = p.kind == 'boom' ? 16.5 : (p.kind == 'fire' ? 15.0 : 13.5);
+      canvas.drawCircle(
+        pos,
+        r,
+        Paint()
+          ..color = p.kind == 'fire'
+              ? const Color(0xFFEA580C)
+              : const Color(0xFF2B2F36),
+      );
+      canvas.drawCircle(
+        pos + Offset(-r * 0.35, -r * 0.35),
+        r * 0.3,
+        Paint()..color = Colors.white70,
+      );
+    }
+  }
+
+  void _hud(Canvas canvas, bool left) {
+    final isMe = left;
+    final name = isMe ? myName : otherName;
+    final pct = state.hpPct(iAmX ? left : !left).round();
+    final ammo = (iAmX ? left : !left) ? state.ammoX : state.ammoO;
+    final x = left ? 14.0 : 1280.0 - 14 - 330;
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(x, 12, 330, 92),
+      const Radius.circular(16),
+    );
+    canvas.drawRRect(rect, Paint()..color = const Color(0xE61B2430));
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.35)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+    canvas.drawCircle(
+      Offset(x + 24, 38),
+      8,
+      Paint()..color = left ? const Color(0xFF3B82F6) : const Color(0xFFEF4444),
+    );
+    _text(
+      canvas,
+      name.toUpperCase(),
+      Offset(x + 42, 22),
+      25,
+      FontWeight.w800,
+      Colors.white,
+      maxWidth: 205,
+    );
+    _text(
+      canvas,
+      '$pct%',
+      Offset(x + 330 - 74, 22),
+      25,
+      FontWeight.w800,
+      Colors.white,
+    );
+    // Ba lavi.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x + 16, 56, 298, 13),
+        const Radius.circular(999),
+      ),
+      Paint()..color = const Color(0xFF374151),
+    );
+    final barColor = pct > 50
+        ? const Color(0xFF4ADE80)
+        : pct > 25
+            ? const Color(0xFFFACC15)
+            : const Color(0xFFF87171);
+    if (pct > 0) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x + 16, 56, 298 * pct / 100, 13),
+          const Radius.circular(999),
+        ),
+        Paint()..color = barColor,
+      );
+    }
+    _text(
+      canvas,
+      '${labels.ball} ${ammo['normal'] ?? 0}   ${labels.fire} ${ammo['fire'] ?? 0}   ${labels.boom} ${ammo['boom'] ?? 0}',
+      Offset(x + 16, 74),
+      19,
+      FontWeight.w600,
+      Colors.white,
+      maxWidth: 300,
+    );
+  }
+
+  void _text(
+    Canvas canvas,
+    String text,
+    Offset pos,
+    double size,
+    FontWeight weight,
+    Color color, {
+    double maxWidth = 400,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+            fontSize: size,
+            fontWeight: weight,
+            color: color,
+            fontFamily: 'Roboto'),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxWidth);
+    painter.paint(canvas, pos);
+  }
+
+  @override
+  bool shouldRepaint(covariant _KatapiltPainter old) => true;
+}

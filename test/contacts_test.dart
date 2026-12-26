@@ -77,7 +77,7 @@ void main() {
     expect(find.text('Contacts'), findsOneWidget);
     expect(find.text('Mes contacts'), findsOneWidget);
     expect(
-      find.text('Rechercher un nom ou composer un numéro'),
+      find.text('Rechercher nom ou numéro...'),
       findsOneWidget,
     );
 

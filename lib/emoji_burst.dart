@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'emoji_3d.dart';
+
 /// Vag 2 #8 — Eksplozyon Emoji: lè yon mesaj se YON SÈL emoji
 /// (egz. ❤️) oswa yon reyaksyon double-tap rive, emoji a eksploze
 /// sou ekran diskisyon an: 12–18 kopi monte, grandi, disparèt
@@ -312,7 +314,7 @@ class _EmojiBurstOverlayState extends State<EmojiBurstOverlay>
           angle: spec.rotation * eased,
           child: Transform.scale(
             scale: scale,
-            child: Text(emoji, style: TextStyle(fontSize: spec.size)),
+            child: KenEmoji3D(emoji, size: spec.size * 1.15),
           ),
         ),
       ),

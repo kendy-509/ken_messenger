@@ -133,8 +133,42 @@ class AuthService {
     }
   }
 
+  /// Id itilizatè fo pou tès sèlman: li pèmèt foto/tès UI yo montre
+  /// eta kontak ANREJISTRE a san yon kont reyèl. Li toujou null nan
+  /// app la; se sèlman [debugSeedSavedContactForTest] ki mete l.
+  String? _testUserId;
+
+  /// Tès sèlman: simen yon kontak anrejistre fo nan kach la, menm jan
+  /// sèvè a ta chaje l, pou ekran Pwofil kontak la montre eta
+  /// anrejistre a (Modifye non an / Siprime / Siyale).
+  @visibleForTesting
+  void debugSeedSavedContactForTest({
+    required String phone,
+    required String name,
+    String? profileId,
+  }) {
+    _testUserId = 'test-user';
+    _cachedContactsUserId = 'test-user';
+    _cachedNamesByPhone[phone] = name;
+    final normalized = KmConfig.normalizePhone(phone);
+    if (normalized.isNotEmpty) _cachedNamesByPhone[normalized] = name;
+    final id = profileId?.trim() ?? '';
+    if (id.isNotEmpty) _cachedNamesByProfileId[id] = name;
+    _publishContactNames();
+  }
+
+  /// Tès sèlman: retire kontak fo [debugSeedSavedContactForTest] la.
+  @visibleForTesting
+  void debugClearSavedContactsForTest() {
+    _testUserId = null;
+    _cachedContactsUserId = null;
+    _cachedNamesByPhone.clear();
+    _cachedNamesByProfileId.clear();
+    _publishContactNames();
+  }
+
   String? savedContactNameFor({required String phone, String? profileId}) {
-    final uid = _tryUserId();
+    final uid = _tryUserId() ?? _testUserId;
     if (uid == null || _cachedContactsUserId != uid) return null;
     final cleanPhone = phone.trim();
     final byPhone = cleanPhone.isEmpty ? null : _cachedNamesByPhone[cleanPhone];

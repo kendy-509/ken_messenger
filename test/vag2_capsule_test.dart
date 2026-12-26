@@ -378,7 +378,7 @@ void main() {
   });
 
   group('showCapsuleSheet', () {
-    testWidgets('tèks vid = erè; tèks + chip +24h = draft la ale',
+    testWidgets('tèks vid = erè; dat/lè/minit chwazi = draft la ale',
         (tester) async {
       CapsuleDraft? sent;
       await tester.pumpWidget(
@@ -409,11 +409,30 @@ void main() {
       expect(sent, isNull);
 
       await tester.enterText(find.byType(TextField).first, 'Pou demen');
-      await tester.ensureVisible(find.text("Dans 24 h"));
+      // Okenn chip rapid ankò, yon sèl bouton dat & lè.
+      expect(find.text('Dans 1 h'), findsNothing);
+      expect(find.text('Autres horaires'), findsNothing);
+      expect(find.text("Dans 24 h"), findsNothing);
+      // San dat chwazi, voye a refize ak mesaj klè a.
+      await tester.ensureVisible(find.text("Envoyer la capsule"));
       await tester.pumpAndSettle();
-      await tester.tap(find.text("Dans 24 h"));
+      await tester.tap(find.text("Envoyer la capsule"));
       await tester.pump();
+      expect(find.text("Choisissez d'abord la date et l'heure exactes."),
+          findsWidgets);
+      expect(sent, isNull);
+      // Pèsonalize: selektè dat la, apre selektè lè/minit la.
       final before = DateTime.now();
+      await tester.ensureVisible(find.text('Choisir date & heure'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choisir date & heure'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      // Rezime etap 3 a montre dat/lè/minit egzak yo.
+      expect(find.textContaining("Le message s'ouvrira"), findsOneWidget);
       await tester.ensureVisible(find.text("Envoyer la capsule"));
       await tester.pumpAndSettle();
       await tester.tap(find.text("Envoyer la capsule"));
@@ -421,7 +440,7 @@ void main() {
       expect(sent, isNotNull);
       expect(sent!.text, 'Pou demen');
       expect(sent!.mode, CapsuleMode.capsule);
-      final expected = before.add(const Duration(hours: 24));
+      final expected = before.add(const Duration(hours: 1));
       expect(
         sent!.unlockAt.difference(expected).inMinutes.abs(),
         lessThan(2),

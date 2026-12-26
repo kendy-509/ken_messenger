@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -20,6 +21,7 @@ import 'voice_room_page.dart';
 import 'security_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
+import 'ui_polish.dart';
 
 /// Paj pwofil la, menm jan ak modèl la: tit Profil, kat foto+non+nimewo,
 /// seksyon Compte / Préférences / Support. Tout bouton fonksyonèl,
@@ -75,300 +77,383 @@ class _ProfilePageState extends State<ProfilePage> {
                   (profile?['display_name'] as String?) ?? 'Ken Messenger';
               final phone = (profile?['phone'] as String?) ?? '';
               final photo = profile?['photo_url'] as String?;
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(22, 14, 22, 116),
-                children: [
-                  Text(
-                    t('profile'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w800,
-                      color: fg,
+              return CustomScrollView(
+                slivers: [
+                  SliverAppBar(
+                    pinned: true,
+                    elevation: 0,
+                    scrolledUnderElevation: 0,
+                    backgroundColor: Colors.transparent,
+                    foregroundColor: fg,
+                    automaticallyImplyLeading: false,
+                    toolbarHeight: 58,
+                    centerTitle: true,
+                    title: Text(
+                      t('profile'),
+                      style: TextStyle(
+                        fontFamily: 'Roboto',
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
+                    flexibleSpace: IgnorePointer(
+                      child: ClipRect(
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                          child: Container(
+                            color: (dark ? Colors.black : Colors.white)
+                                .withValues(alpha: 0.34),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 22),
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: card,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: dark ? 0.35 : 0.06,
-                          ),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        PersonAvatar(
-                          name: name,
-                          radius: 32,
-                          photoUrl: photo,
-                          openOnTap: true,
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
+                  SliverSafeArea(
+                    top: false,
+                    sliver: SliverPadding(
+                      padding: EdgeInsets.fromLTRB(22, 10, 22,
+                          140 + MediaQuery.paddingOf(context).bottom),
+                      sliver: SliverToBoxAdapter(
+                        child: Material(
+                          color: Colors.transparent,
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              Material(
+                                color: Colors.transparent,
+                                child: Container(
+                                  padding: const EdgeInsets.all(18),
+                                  decoration: BoxDecoration(
+                                    color: card,
+                                    borderRadius: BorderRadius.circular(24),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: dark ? 0.35 : 0.06,
+                                        ),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      PersonAvatar(
+                                        name: name,
+                                        radius: 32,
+                                        photoUrl: photo,
+                                        openOnTap: true,
+                                      ),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                        child:
+                                            ValueListenableBuilder<Set<String>>(
+                                          valueListenable: AdminService
+                                              .instance.adminIdsNotifier,
+                                          builder: (context, adminIds, _) {
+                                            final isAdmin =
+                                                AdminService.instance.iAmAdmin;
+                                            return Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                AdminNameRow(
+                                                  name: name,
+                                                  isAdmin: isAdmin,
+                                                  showTitle: false,
+                                                  badgeSize: 21,
+                                                  style: TextStyle(
+                                                    fontFamily: 'Roboto',
+                                                    fontSize: 18,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: fg,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Wrap(
+                                                  spacing: 7,
+                                                  runSpacing: 4,
+                                                  crossAxisAlignment:
+                                                      WrapCrossAlignment.center,
+                                                  children: [
+                                                    if (isAdmin) ...[
+                                                      Text(
+                                                        t('founderAdmin'),
+                                                        style: const TextStyle(
+                                                          fontFamily: 'Roboto',
+                                                          fontSize: 13.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: adminBlue,
+                                                        ),
+                                                      ),
+                                                      const AdminTitleChip(),
+                                                    ],
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  phone,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                      fontFamily: 'Roboto',
+                                                      fontSize: 14,
+                                                      color: sub),
+                                                ),
+                                              ],
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Material(
+                                        color: const Color(0xFF8B7CF0)
+                                            .withValues(
+                                                alpha: dark ? 0.20 : 0.10),
+                                        shape: const CircleBorder(),
+                                        child: IconButton(
+                                          onPressed: () =>
+                                              showVibeSheet(context),
+                                          tooltip: t('vibeTitle'),
+                                          icon: const Icon(
+                                            Icons.auto_awesome_rounded,
+                                            color: Color(0xFF8B7CF0),
+                                            size: 22,
+                                          ),
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                            width: 42,
+                                            height: 42,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Material(
+                                        color: const Color(0xFF2F7CF6)
+                                            .withValues(
+                                                alpha: dark ? 0.20 : 0.10),
+                                        shape: const CircleBorder(),
+                                        child: IconButton(
+                                          onPressed: () => _push(context,
+                                              QrProfilePage(dark: dark)),
+                                          tooltip: t('qrProfile'),
+                                          icon: const Icon(
+                                            Icons.qr_code_2_rounded,
+                                            color: Color(0xFF2F7CF6),
+                                            size: 22,
+                                          ),
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                            width: 42,
+                                            height: 42,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                               ValueListenableBuilder<Set<String>>(
                                 valueListenable:
                                     AdminService.instance.adminIdsNotifier,
-                                builder: (context, adminIds, _) {
-                                  final isAdmin =
-                                      AdminService.instance.iAmAdmin;
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      AdminNameRow(
-                                        name: name,
-                                        isAdmin: isAdmin,
-                                        badgeSize: 21,
-                                        style: TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w800,
-                                          color: fg,
-                                        ),
-                                      ),
-                                      if (isAdmin) ...[
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          t('founderAdmin'),
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: adminBlue,
+                                builder: (context, _, __) => AdminService
+                                        .instance.iAmAdmin
+                                    ? Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          _SectionTitle(
+                                              t('administration'), fg),
+                                          _Group(
+                                            dark: dark,
+                                            children: [
+                                              _Row(
+                                                dark: dark,
+                                                icon: Icons
+                                                    .admin_panel_settings_rounded,
+                                                label: t('adminPanel'),
+                                                onTap: () => _push(
+                                                  context,
+                                                  AdminPanelPage(dark: dark),
+                                                ),
+                                              ),
+                                              _Row(
+                                                dark: dark,
+                                                icon: Icons.campaign_rounded,
+                                                label: t('announcements'),
+                                                onTap: () => _push(
+                                                  context,
+                                                  AnnouncementsPage(dark: dark),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        ),
-                                      ],
-                                    ],
-                                  );
-                                },
+                                        ],
+                                      )
+                                    : const SizedBox.shrink(),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                phone,
-                                style: TextStyle(fontSize: 14, color: sub),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        // Vag 2 #2: bouton Vibe bò QR la (pa yon
-                        // ranje anplis ki pouse opsyon yo anba).
-                        Material(
-                          color: const Color(0xFF8B7CF0)
-                              .withValues(alpha: dark ? 0.20 : 0.10),
-                          shape: const CircleBorder(),
-                          child: IconButton(
-                            onPressed: () => showVibeSheet(context),
-                            tooltip: t('vibeTitle'),
-                            icon: const Icon(
-                              Icons.auto_awesome_rounded,
-                              color: Color(0xFF8B7CF0),
-                              size: 24,
-                            ),
-                            constraints: const BoxConstraints.tightFor(
-                              width: 46,
-                              height: 46,
-                            ),
-                            padding: EdgeInsets.zero,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Vag 1 #4: bouton ikòn QR pwòp nan kat
-                        // pwofil la (pa yon ranje anplis ki pouse
-                        // opsyon yo anba).
-                        Material(
-                          color: const Color(0xFF2F7CF6)
-                              .withValues(alpha: dark ? 0.20 : 0.10),
-                          shape: const CircleBorder(),
-                          child: IconButton(
-                            onPressed: () =>
-                                _push(context, QrProfilePage(dark: dark)),
-                            tooltip: t('qrProfile'),
-                            icon: const Icon(
-                              Icons.qr_code_2_rounded,
-                              color: Color(0xFF2F7CF6),
-                              size: 24,
-                            ),
-                            constraints: const BoxConstraints.tightFor(
-                              width: 46,
-                              height: 46,
-                            ),
-                            padding: EdgeInsets.zero,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ValueListenableBuilder<Set<String>>(
-                    valueListenable: AdminService.instance.adminIdsNotifier,
-                    builder: (context, _, __) => AdminService.instance.iAmAdmin
-                        ? Column(
-                            children: [
-                              _SectionTitle(t('adminPanel'), fg),
+                              _SectionTitle(t('profileVoice'), fg),
                               _Group(
                                 dark: dark,
                                 children: [
                                   _Row(
                                     dark: dark,
-                                    icon: Icons.admin_panel_settings_rounded,
-                                    label: t('adminPanel'),
-                                    trailing: t('adminTitle'),
+                                    icon: Icons.person_outline_rounded,
+                                    label: t('manageProfile'),
                                     onTap: () => _push(
                                       context,
-                                      AdminPanelPage(dark: dark),
+                                      ManageProfilePage(
+                                          dark: dark, profile: profile),
                                     ),
                                   ),
                                   _Row(
                                     dark: dark,
-                                    icon: Icons.campaign_rounded,
-                                    label: t('announcements'),
+                                    icon: Icons.mic_rounded,
+                                    label: t('introTitle'),
+                                    onTap: () => showIntroSheet(context,
+                                        currentRef: profile?['intro_audio_url']
+                                            as String?),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.headset_mic_rounded,
+                                    label: t('voiceRoom'),
+                                    onTap: () =>
+                                        _push(context, VoiceRoomsPage()),
+                                  ),
+                                ],
+                              ),
+                              _SectionTitle(t('securityPrivacy'), fg),
+                              _Group(
+                                dark: dark,
+                                children: [
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.lock_rounded,
+                                    label: t('vaultTitle'),
+                                    onTap: () =>
+                                        _push(context, VaultPage(dark: dark)),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.lock_outline_rounded,
+                                    label: t('passwordSecurity'),
+                                    onTap: () => _push(
+                                        context, PasswordPage(dark: dark)),
+                                  ),
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable: SecurityService
+                                        .instance.pinEnabledNotifier,
+                                    builder: (context, pinOn, _) => _Row(
+                                      dark: dark,
+                                      icon: Icons.shield_outlined,
+                                      label: t('twoStepTitle'),
+                                      trailing: pinOn
+                                          ? t('twoStepOn')
+                                          : t('twoStepOff'),
+                                      onTap: () => _push(
+                                          context, SecurityPage(dark: dark)),
+                                    ),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.privacy_tip_outlined,
+                                    label: t('privacy'),
+                                    onTap: () => _push(context,
+                                        PrivacySettingsPage(dark: dark)),
+                                  ),
+                                ],
+                              ),
+                              _SectionTitle(t('preferences'), fg),
+                              _Group(
+                                dark: dark,
+                                children: [
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.notifications_none_rounded,
+                                    label: t('notifications'),
+                                    onTap: () => _push(
+                                        context, NotificationsPage(dark: dark)),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.language_rounded,
+                                    label: t('language'),
+                                    trailing: AppSettings.languageNames[
+                                        AppSettings.instance.language.value],
+                                    onTap: () => _push(
+                                        context, LanguagePage(dark: dark)),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.brightness_6_outlined,
+                                    label: t('theme'),
+                                    trailing: dark ? t('dark') : t('light'),
+                                    onTap: () =>
+                                        _push(context, ThemePage(dark: dark)),
+                                  ),
+                                  WeakNetworkSwitchTile(dark: dark),
+                                ],
+                              ),
+                              _SectionTitle(t('support'), fg),
+                              _Group(
+                                dark: dark,
+                                children: [
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.help_outline_rounded,
+                                    label: t('helpCenter'),
+                                    onTap: () =>
+                                        _push(context, HelpPage(dark: dark)),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.info_outline_rounded,
+                                    label: t('about'),
+                                    onTap: () =>
+                                        _push(context, AboutPage(dark: dark)),
+                                  ),
+                                ],
+                              ),
+                              _SectionTitle(t('dangerZone'), fg),
+                              _Group(
+                                dark: dark,
+                                children: [
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.logout_rounded,
+                                    label: t('logout'),
+                                    danger: true,
+                                    onTap: () => _confirmLogout(context),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              _Group(
+                                dark: dark,
+                                children: [
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.delete_forever_rounded,
+                                    label: t('deleteAccount'),
+                                    danger: true,
                                     onTap: () => _push(
                                       context,
-                                      AnnouncementsPage(dark: dark),
+                                      DeleteAccountPage(dark: dark),
                                     ),
                                   ),
                                 ],
                               ),
                             ],
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  _SectionTitle(t('account'), fg),
-                  _Group(
-                    dark: dark,
-                    children: [
-                      _Row(
-                        dark: dark,
-                        icon: Icons.person_outline_rounded,
-                        label: t('manageProfile'),
-                        onTap: () => _push(
-                          context,
-                          ManageProfilePage(dark: dark, profile: profile),
+                          ),
                         ),
                       ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.mic_rounded,
-                        label: t('introTitle'),
-                        onTap: () => showIntroSheet(context,
-                            currentRef: profile?['intro_audio_url'] as String?),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.headset_mic_rounded,
-                        label: 'Salon vocal',
-                        onTap: () => _push(context, VoiceRoomsPage()),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.lock_rounded,
-                        label: t('vaultTitle'),
-                        onTap: () => _push(context, VaultPage(dark: dark)),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.lock_outline_rounded,
-                        label: t('passwordSecurity'),
-                        onTap: () => _push(context, PasswordPage(dark: dark)),
-                      ),
-                      ValueListenableBuilder<bool>(
-                        valueListenable:
-                            SecurityService.instance.pinEnabledNotifier,
-                        builder: (context, pinOn, _) => _Row(
-                          dark: dark,
-                          icon: Icons.shield_outlined,
-                          label: t('twoStepTitle'),
-                          trailing: pinOn ? t('twoStepOn') : t('twoStepOff'),
-                          onTap: () => _push(context, SecurityPage(dark: dark)),
-                        ),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.notifications_none_rounded,
-                        label: t('notifications'),
-                        onTap: () =>
-                            _push(context, NotificationsPage(dark: dark)),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.language_rounded,
-                        label: t('language'),
-                        trailing: AppSettings
-                            .languageNames[AppSettings.instance.language.value],
-                        onTap: () => _push(context, LanguagePage(dark: dark)),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.privacy_tip_outlined,
-                        label: t('privacySettings'),
-                        onTap: () =>
-                            _push(context, PrivacySettingsPage(dark: dark)),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.delete_forever_rounded,
-                        label: t('deleteAccount'),
-                        danger: true,
-                        onTap: () => _push(
-                          context,
-                          DeleteAccountPage(dark: dark),
-                        ),
-                      ),
-                    ],
-                  ),
-                  _SectionTitle(t('preferences'), fg),
-                  _Group(
-                    dark: dark,
-                    children: [
-                      _Row(
-                        dark: dark,
-                        icon: Icons.brightness_6_outlined,
-                        label: t('theme'),
-                        trailing: dark ? t('dark') : t('light'),
-                        onTap: () => _push(context, ThemePage(dark: dark)),
-                      ),
-                      WeakNetworkSwitchTile(dark: dark),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.info_outline_rounded,
-                        label: t('about'),
-                        onTap: () => _push(context, AboutPage(dark: dark)),
-                      ),
-                    ],
-                  ),
-                  _SectionTitle(t('support'), fg),
-                  _Group(
-                    dark: dark,
-                    children: [
-                      _Row(
-                        dark: dark,
-                        icon: Icons.help_outline_rounded,
-                        label: t('helpCenter'),
-                        onTap: () => _push(context, HelpPage(dark: dark)),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.shield_outlined,
-                        label: t('privacy'),
-                        onTap: () => _push(context, PrivacyPage(dark: dark)),
-                      ),
-                      _Row(
-                        dark: dark,
-                        icon: Icons.logout_rounded,
-                        label: t('logout'),
-                        danger: true,
-                        onTap: () => _confirmLogout(context),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               );
@@ -436,8 +521,12 @@ class _SectionTitle extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(4, 26, 4, 10),
         child: Text(
           text,
+          textAlign: TextAlign.left,
           style: TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w800, color: color),
+              fontFamily: 'Roboto',
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: color),
         ),
       );
 }
@@ -461,7 +550,12 @@ class _Group extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(children: children),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: children),
+      ),
     );
   }
 }
@@ -489,32 +583,35 @@ class _Row extends StatelessWidget {
         ? const Color(0xFFE5484D)
         : (dark ? Colors.white : const Color(0xFF111114));
     final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          child: Row(
-            children: [
-              Icon(icon, size: 23, color: fg),
-              const SizedBox(width: 15),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
+    return KenPressScale(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(
+              children: [
+                Icon(icon, size: 23, color: fg),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
                   ),
                 ),
-              ),
-              if (trailing != null)
-                Text(trailing!, style: TextStyle(fontSize: 14, color: sub)),
-              const SizedBox(width: 6),
-              Icon(Icons.arrow_forward_rounded, size: 18, color: sub),
-            ],
+                if (trailing != null)
+                  Text(trailing!, style: TextStyle(fontSize: 14, color: sub)),
+                const SizedBox(width: 6),
+                Icon(Icons.arrow_forward_rounded, size: 18, color: sub),
+              ],
+            ),
           ),
         ),
       ),
@@ -1948,13 +2045,8 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
       required bool value,
       required ValueChanged<bool> onChanged,
     }) {
-      return Container(
-        margin: const EdgeInsets.only(bottom: 12),
+      return Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
-        decoration: BoxDecoration(
-          color: card,
-          borderRadius: BorderRadius.circular(22),
-        ),
         child: Row(
           children: [
             Container(
@@ -1989,6 +2081,14 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
               value: value,
               activeThumbColor: Colors.white,
               activeTrackColor: blue,
+              // Eta etenn lan klè diferan de eta limen an:
+              // tras gri pal, boul blan/gri, pa nwa tankou limen.
+              inactiveThumbColor: dark ? const Color(0xFF9A9AA2) : Colors.white,
+              inactiveTrackColor:
+                  dark ? Colors.white24 : const Color(0xFFE3E3E8),
+              trackOutlineColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
               onChanged: _busy ? null : onChanged,
             ),
           ],
@@ -2006,7 +2106,7 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
           child: GestureDetector(
             onTap: _busy ? null : () => _save({'privacy_photo': value}),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 280),
+              duration: kenMotionDuration(context, 220),
               curve: Curves.easeOutCubic,
               padding: const EdgeInsets.symmetric(vertical: 13),
               decoration: BoxDecoration(
@@ -2050,52 +2150,101 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
           style: TextStyle(fontWeight: FontWeight.w800, color: fg),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 40),
-        children: [
-          toggle(
-            icon: Icons.visibility_off_outlined,
-            title: t('hideOnline'),
-            subtitle: t('hideOnlineSub'),
-            value: _hideOnline,
-            onChanged: (v) => _save({'privacy_hide_online': v}),
-          ),
-          toggle(
-            icon: Icons.schedule_outlined,
-            title: t('hideLastSeen'),
-            subtitle: t('hideLastSeenSub'),
-            value: _hideLastSeen,
-            onChanged: (v) => _save({'privacy_hide_last_seen': v}),
-          ),
-          toggle(
-            icon: Icons.done_all_rounded,
-            title: t('readReceipts'),
-            subtitle: t('readReceiptsSub'),
-            value: _readReceipts,
-            onChanged: (v) => _save({'privacy_read_receipts': v}),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            t('photoVisibility'),
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w800,
-              color: fg,
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+          children: [
+            // 3 reglaj yo rasanble nan yon sèl kat ak separasyon.
+            Container(
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Column(
+                children: [
+                  toggle(
+                    icon: Icons.visibility_off_outlined,
+                    title: t('hideOnline'),
+                    subtitle: t('hideOnlineSub'),
+                    value: _hideOnline,
+                    onChanged: (v) => _save({'privacy_hide_online': v}),
+                  ),
+                  Divider(
+                      height: 1,
+                      indent: 71,
+                      color: dark ? Colors.white12 : Colors.black12),
+                  toggle(
+                    icon: Icons.schedule_outlined,
+                    title: t('hideLastSeen'),
+                    subtitle: t('hideLastSeenSub'),
+                    value: _hideLastSeen,
+                    onChanged: (v) => _save({'privacy_hide_last_seen': v}),
+                  ),
+                  Divider(
+                      height: 1,
+                      indent: 71,
+                      color: dark ? Colors.white12 : Colors.black12),
+                  toggle(
+                    icon: Icons.done_all_rounded,
+                    title: t('readReceipts'),
+                    subtitle: t('readReceiptsSub'),
+                    value: _readReceipts,
+                    onChanged: (v) => _save({'privacy_read_receipts': v}),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              photoOption('everyone', t('photoEveryone'), Icons.public_rounded),
-              const SizedBox(width: 10),
-              photoOption(
-                  'contacts', t('photoContacts'), Icons.contacts_outlined),
-              const SizedBox(width: 10),
-              photoOption(
-                  'nobody', t('photoNobody'), Icons.lock_outline_rounded),
-            ],
-          ),
-        ],
+            const SizedBox(height: 14),
+            Text(
+              t('photoVisibility'),
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                photoOption(
+                    'everyone', t('photoEveryone'), Icons.public_rounded),
+                const SizedBox(width: 10),
+                photoOption(
+                    'contacts', t('photoContacts'), Icons.contacts_outlined),
+                const SizedBox(width: 10),
+                photoOption(
+                    'nobody', t('photoNobody'), Icons.lock_outline_rounded),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.lock_outline_rounded, size: 19, color: blue),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Text(
+                      t('privacyInfo'),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.35,
+                        fontFamily: 'Roboto',
+                        color: sub,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

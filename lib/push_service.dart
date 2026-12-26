@@ -38,7 +38,12 @@ class PushService {
   PushService._();
   static final PushService instance = PushService._();
 
-  static const String messagesChannelId = 'ken_messages';
+  // Chanèl vèsyone: son siyati Ken Messenger la (res/raw).
+  // Ansyen 'ken_messages' la rete kreye anba a pou push sèvè
+  // a ki poko mete ajou a (send-push dwe lonje sou v2 a pou
+  // background la jwe son Ken an tou).
+  static const String messagesChannelId = 'ken_messages_v2';
+  static const String legacyMessagesChannelId = 'ken_messages';
   // Nouvo chanèl: son yon chanèl Android pa ka chanje apre kreyasyon l,
   // ansyen 'ken_calls' la te kreye san son ringtone (son mesaj par defo).
   static const String callsChannelId = 'ken_calls_v2';
@@ -165,6 +170,20 @@ class PushService {
         description: AppSettings.instance.t('pushMessagesChannel'),
         importance: Importance.high,
         playSound: true,
+        sound: const RawResourceAndroidNotificationSound('ken_notification'),
+        enableVibration: true,
+      ),
+    );
+    // Ansyen chanèl la: push sèvè a ki poko mete ajou a toujou
+    // lonje sou li background, li rete ak son sistèm lan jous
+    // send-push pase sou ken_messages_v2.
+    await android?.createNotificationChannel(
+      AndroidNotificationChannel(
+        legacyMessagesChannelId,
+        AppSettings.instance.t('notifMessages'),
+        description: AppSettings.instance.t('pushMessagesChannel'),
+        importance: Importance.high,
+        playSound: true,
         enableVibration: true,
       ),
     );
@@ -244,7 +263,9 @@ class PushService {
     try {
       final active = await _local.getActiveNotifications();
       for (final n in active) {
-        if (n.channelId == messagesChannelId && n.id != null) {
+        if ((n.channelId == messagesChannelId ||
+                n.channelId == legacyMessagesChannelId) &&
+            n.id != null) {
           await _local.cancel(id: n.id!);
         }
       }

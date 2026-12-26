@@ -1,237 +1,268 @@
 import 'package:flutter/material.dart';
 
-/// Panèl emoji lejè anndan chat la (1.0.8+11): griy Flutter pi,
-/// okenn pake, kategori + Récents (memwa sesyon an sèlman).
+import 'app_settings.dart';
+import 'emoji_3d.dart';
+import 'ken_emoji_catalog.dart';
+
+/// **Ken Emoji** — panèl emoji 3D Ken Messenger la (2026-12-26):
+/// Emoji 3D modèn nan tout kategori Unicode yo (figi/emotion,
+/// moun/jès, bèt/nati, manje, vwayaj, aktivite, objè, senbòl,
+/// drapo), resan yo an premye, san rechèch (Kendy 2026-12-26). Sous foto yo: Microsoft
+/// Fluent Emoji, lisans MIT (avi a nan assets/ken_emoji/).
 class EmojiPanel extends StatefulWidget {
   const EmojiPanel({
     super.key,
     required this.dark,
     required this.onPick,
     required this.onBackspace,
+    this.onClose,
   });
 
   final bool dark;
   final ValueChanged<String> onPick;
   final VoidCallback onBackspace;
 
+  /// Fèmen panèl la (ti X la). Peze chan mesaj la fèmen l tou.
+  final VoidCallback? onClose;
+
   static final List<String> recents = <String>[];
 
   static void remember(String emoji) {
     recents.remove(emoji);
     recents.insert(0, emoji);
-    if (recents.length > 24) recents.removeRange(24, recents.length);
+    if (recents.length > 32) recents.removeRange(32, recents.length);
   }
 
   @override
   State<EmojiPanel> createState() => _EmojiPanelState();
 }
 
-const Map<String, List<String>> _categories = {
-  'Émotions': [
-    '😀',
-    '😂',
-    '🤣',
-    '😊',
-    '😍',
-    '🥰',
-    '😘',
-    '😎',
-    '🤔',
-    '😴',
-    '🥳',
-    '😢',
-    '😭',
-    '😡',
-    '🤯',
-    '🥺',
-    '😱',
-    '🙄',
-    '😏',
-    '🤗',
-    '🫡',
-    '🤫',
-    '🫠',
-    '😇',
-  ],
-  'Amour': [
-    '❤️',
-    '🧡',
-    '💛',
-    '💚',
-    '💙',
-    '💜',
-    '🖤',
-    '🤍',
-    '💔',
-    '💕',
-    '💞',
-    '💓',
-    '💗',
-    '💖',
-    '💘',
-    '💝',
-    '😻',
-    '💋',
-    '🌹',
-    '🥀',
-    '💌',
-    '🫶',
-    '💑',
-    '👩‍❤️‍👨',
-  ],
-  'Fête & Fun': [
-    '🎉',
-    '🎊',
-    '🥳',
-    '🎂',
-    '🎁',
-    '🎈',
-    '✨',
-    '⭐',
-    '🌟',
-    '🔥',
-    '💯',
-    '🏆',
-    '🎵',
-    '🎶',
-    '⚽',
-    '🏀',
-    '🎮',
-    '🍕',
-    '🍔',
-    '🍟',
-    '☕',
-    '🍺',
-    '🥂',
-    '🍾',
-  ],
-  'Gestes': [
-    '👍',
-    '👎',
-    '👏',
-    '🙏',
-    '💪',
-    '✌️',
-    '🤞',
-    '👌',
-    '🤙',
-    '👋',
-    '🖐️',
-    '✋',
-    '🤚',
-    '🫰',
-    '🤝',
-    '👊',
-    '✊',
-    '☝️',
-    '👇',
-    '👆',
-    '👉',
-    '👈',
-    '🫵',
-    '💅',
-  ],
-  'Objets': [
-    '📱',
-    '💻',
-    '⌚',
-    '📷',
-    '🎧',
-    '🚗',
-    '✈️',
-    '🏠',
-    '💰',
-    '💎',
-    '🔑',
-    '📌',
-    '📍',
-    '⏰',
-    '📅',
-    '✉️',
-    '📦',
-    '🛒',
-    '💡',
-    '🔒',
-    '🔓',
-    '⚡',
-    '🌈',
-    '☀️',
-  ],
+/// Tit kategori yo nan 4 lang app la.
+const Map<String, Map<String, String>> _categoryTitles = {
+  'fr': {
+    'recents': 'Récents',
+    'Smileys & Emotion': 'Émotions',
+    'People & Body': 'Gestes & personnes',
+    'Animals & Nature': 'Animaux & nature',
+    'Food & Drink': 'Nourriture',
+    'Travel & Places': 'Voyage & lieux',
+    'Activities': 'Activités',
+    'Objects': 'Objets',
+    'Symbols': 'Symboles',
+    'Flags': 'Drapeaux',
+  },
+  'ht': {
+    'recents': 'Resan',
+    'Smileys & Emotion': 'Emosyon',
+    'People & Body': 'Jès & moun',
+    'Animals & Nature': 'Bèt & nati',
+    'Food & Drink': 'Manje',
+    'Travel & Places': 'Vwayaj & kote',
+    'Activities': 'Aktivite',
+    'Objects': 'Objè',
+    'Symbols': 'Senbòl',
+    'Flags': 'Drapo',
+  },
+  'en': {
+    'recents': 'Recent',
+    'Smileys & Emotion': 'Emotions',
+    'People & Body': 'People & gestures',
+    'Animals & Nature': 'Animals & nature',
+    'Food & Drink': 'Food & drink',
+    'Travel & Places': 'Travel & places',
+    'Activities': 'Activities',
+    'Objects': 'Objects',
+    'Symbols': 'Symbols',
+    'Flags': 'Flags',
+  },
+  'es': {
+    'recents': 'Recientes',
+    'Smileys & Emotion': 'Emociones',
+    'People & Body': 'Gestos y personas',
+    'Animals & Nature': 'Animales y naturaleza',
+    'Food & Drink': 'Comida',
+    'Travel & Places': 'Viajes y lugares',
+    'Activities': 'Actividades',
+    'Objects': 'Objetos',
+    'Symbols': 'Símbolos',
+    'Flags': 'Banderas',
+  },
 };
 
 class _EmojiPanelState extends State<EmojiPanel> {
-  String _category = 'Émotions';
+  int _page = 0;
+  late final PageController _pageController;
+
+  // Kategori yo fiks pandan panèl la ouvè: chwazi yon emoji pa
+  // deplase paj yo anba dwèt moun nan.
+  late final List<String> _names;
+
+  @override
+  void initState() {
+    super.initState();
+    // Resan yo an premye lè yo egziste, tankou egzanp Kendy a.
+    _names = <String>[
+      if (EmojiPanel.recents.isNotEmpty) 'recents',
+      ...kenEmojiCategories.keys,
+    ];
+    _pageController = PageController(initialPage: _page);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  static const Map<String, IconData> _categoryIcons = {
+    'recents': Icons.history_rounded,
+    'Smileys & Emotion': Icons.sentiment_satisfied_alt_rounded,
+    'People & Body': Icons.people_alt_rounded,
+    'Animals & Nature': Icons.pets_rounded,
+    'Food & Drink': Icons.restaurant_rounded,
+    'Travel & Places': Icons.flight_rounded,
+    'Activities': Icons.sports_soccer_rounded,
+    'Objects': Icons.lightbulb_outline_rounded,
+    'Symbols': Icons.tag_rounded,
+    'Flags': Icons.flag_rounded,
+  };
+
+  String _title(String key) {
+    final lang = AppSettings.instance.language.value;
+    return _categoryTitles[lang]?[key] ?? _categoryTitles['fr']![key] ?? key;
+  }
+
+  List<String> _emojisFor(String category) {
+    if (category == 'recents') return EmojiPanel.recents;
+    return [
+      for (final e in kenEmojiCategories[category] ?? const <KenEmojiEntry>[])
+        e.emoji,
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final dark = widget.dark;
-    final fg = dark ? Colors.white : Colors.black87;
-    final recents = EmojiPanel.recents;
-    final names = <String>[
-      if (recents.isNotEmpty) 'Récents',
-      ..._categories.keys,
-    ];
-    final emojis = _category == 'Récents'
-        ? recents
-        : (_categories[_category] ?? const <String>[]);
+    final names = _names;
+    if (_page >= names.length) _page = names.length - 1;
+    // Panèl la pa kouvri twòp bagay nan chat la (Kendy): wotè
+    // tankou klavye a, 34% ekran an maksimòm, diskisyon an rete vizib.
+    final screenH = MediaQuery.sizeOf(context).height;
+    // Ti tab bar anba a monte yon ti kras (Kendy 2026-12-26): espas
+    // konfò anba li = wotè ba navigasyon telefòn lan + 12, pou li
+    // pa kole nan tèt anba ekran an ni sou ba navigasyon an. Wotè
+    // panèl la grandi menm kantite a pou griy la pa pèdi plas.
+    // Li dirèkteman nan View la: Scaffold la retire padding anba a
+    // nan MediaQuery a, men ba navigasyon an rete la vre.
+    final view = View.of(context);
+    final navBottom = view.viewPadding.bottom / view.devicePixelRatio;
+    final tabBarBottomSpace = navBottom + 12;
     return Container(
-      height: 264,
+      height: (screenH * 0.34 > 260 ? 260 : screenH * 0.34) + navBottom + 4,
       color: dark ? const Color(0xFF12151D) : Colors.white,
       child: Column(
         children: [
-          SizedBox(
-            height: 44,
-            child: Row(
-              children: [
-                Expanded(
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    children: [
-                      for (final name in names)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 4, vertical: 7),
-                          child: ChoiceChip(
-                            label: Text(name),
-                            selected: _category == name,
-                            showCheckmark: false,
-                            onSelected: (_) => setState(() => _category = name),
-                          ),
-                        ),
-                    ],
-                  ),
+          // Ti etikèt diskrè sèlman, pa antèt, pa X (Kendy).
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Ken Emoji',
+                style: TextStyle(
+                  // Lisib epi fonse (Kendy), toujou piti epi diskrè.
+                  color: dark ? Colors.white : const Color(0xFF1A1D26),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
                 ),
-                IconButton(
-                  onPressed: widget.onBackspace,
-                  icon: Icon(Icons.backspace_outlined, color: fg),
-                ),
-              ],
+              ),
             ),
           ),
+          // Glise monte/desann nan griy la pou wè lòt emoji yo pase;
+          // glise agoch/adwat pou chanje kategori a (chan an).
           Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 8,
-                mainAxisSpacing: 2,
-                crossAxisSpacing: 2,
-              ),
-              itemCount: emojis.length,
-              itemBuilder: (context, i) {
-                final emoji = emojis[i];
-                return InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () {
-                    EmojiPanel.remember(emoji);
-                    widget.onPick(emoji);
-                    setState(() {});
-                  },
-                  child: Center(
-                    child: Text(emoji, style: const TextStyle(fontSize: 27)),
+            child: PageView.builder(
+              key: const ValueKey('ken-emoji-pages'),
+              controller: _pageController,
+              itemCount: names.length,
+              onPageChanged: (i) => setState(() => _page = i),
+              itemBuilder: (context, page) {
+                final emojis = _emojisFor(names[page]);
+                return GridView.builder(
+                  key: ValueKey('ken-emoji-grid-${names[page]}'),
+                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 8,
+                    mainAxisSpacing: 2,
+                    crossAxisSpacing: 2,
                   ),
+                  itemCount: emojis.length,
+                  itemBuilder: (context, i) {
+                    final emoji = emojis[i];
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        EmojiPanel.remember(emoji);
+                        widget.onPick(emoji);
+                        setState(() {});
+                      },
+                      child: Center(
+                        child: KenEmoji3D(emoji, size: 38),
+                      ),
+                    );
+                  },
                 );
               },
+            ),
+          ),
+          // Ba kategori          // Kategori yo nan yon ti chan/ba apa anba a: tab bar fiks,
+          // li pa deranje griy la ni kouvri emoji yo.
+          Container(
+            key: const ValueKey('ken-emoji-tabbar'),
+            height: 46,
+            margin: EdgeInsets.fromLTRB(10, 2, 10, tabBarBottomSpace),
+            decoration: BoxDecoration(
+              color: dark ? const Color(0xFF1D212E) : const Color(0xFFF1F3F8),
+              borderRadius: BorderRadius.circular(23),
+              border: Border.all(
+                color: dark ? const Color(0xFF232837) : const Color(0xFFE6E9F2),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final name in names)
+                  IconButton(
+                    key: ValueKey('ken-emoji-cat-$name'),
+                    tooltip: _title(name),
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 38, height: 44),
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size(38, 40),
+                      backgroundColor: _page == names.indexOf(name)
+                          ? const Color(0xFF2F7CF6).withValues(alpha: 0.16)
+                          : Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                    ),
+                    onPressed: () => _pageController.animateToPage(
+                      names.indexOf(name),
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                    ),
+                    icon: Icon(
+                      _categoryIcons[name] ?? Icons.emoji_emotions_rounded,
+                      size: 23,
+                      color: _page == names.indexOf(name)
+                          ? const Color(0xFF2F7CF6)
+                          : (dark ? Colors.white54 : Colors.black45),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

@@ -35,8 +35,11 @@ import 'r2_media_service.dart';
 import 'live_location_service.dart';
 import 'location_message.dart';
 import 'location_picker_page.dart';
+import 'camera_capture.dart';
 import 'capsule_widgets.dart';
+import 'gallery_save_service.dart';
 import 'chat_theme_service.dart';
+import 'emoji_3d.dart';
 import 'emoji_burst.dart';
 import 'emoji_panel.dart';
 import 'streak_service.dart';
@@ -73,6 +76,32 @@ String formatChatTime(DateTime time) {
   final m = time.minute.toString().padLeft(2, '0');
   return '${h12}h$m';
 }
+
+/// Premye afichaj san net: mesaj kach yo + mesaj an atant yo
+/// (revèy la), san doublon, nan lòd. Sa a se AFICHAJ sèlman:
+/// chemen resepsyon an (realtime, refresh, aperçu) pa touche,
+/// stream lan ranplase lis la lè sèvè a reponn.
+List<ChatMessage> offlineInitialMessages(
+  List<ChatMessage>? cached,
+  List<ChatMessage> pending,
+) {
+  final byId = <String, ChatMessage>{
+    for (final m in cached ?? const <ChatMessage>[]) m.id: m,
+  };
+  for (final m in pending) {
+    byId[m.id] = m;
+  }
+  return byId.values.toList()..sort(compareChatMessages);
+}
+
+/// Done afichaj yo: done stream lan si li la (menm lis vid sèvè a
+/// se verite a), sinon mesaj kach yo. Yon erè stream san net pa
+/// dwe efase mesaj ki sere sou telefòn lan nan ekran an.
+List<ChatMessage>? offlineEffectiveMessages(
+  List<ChatMessage>? streamData,
+  List<ChatMessage> initial,
+) =>
+    streamData ?? (initial.isEmpty ? null : initial);
 
 class ChatPage extends StatefulWidget {
   const ChatPage({
@@ -219,6 +248,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _otherPhotoUrl;
   bool _otherHideOnline = false;
   Stream<({bool typing, bool recording})>? _presenceStream;
+  StreamSubscription<({String messageId, String emoji})>? _bounceSub;
+
+  void _listenEmojiBounce() {
+    _bounceSub?.cancel();
+    _bounceSub = _presence?.emojiBounceStream.listen((event) {
+      EmojiBounceBus.instance.bounce(event.messageId);
+      _burst.burst(event.emoji);
+    });
+  }
   bool _loadingOlder = false;
   bool _lockVerified = false;
   final Set<String> _reactionBusy = {};
@@ -538,6 +576,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (_presence == null) {
         _presence = ChatPresence(convId)..start(_myId);
         _presenceStream = _presence!.stream;
+        _listenEmojiBounce();
       }
       final results = await Future.wait<dynamic>([
         settingsFuture,
@@ -597,6 +636,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_presence == null) {
             _presence = ChatPresence(_conversationId!)..start(_myId);
             _presenceStream = _presence!.stream;
+        _listenEmojiBounce();
           }
         } else if (!_lockVerified) {
           _failed = true;
@@ -623,6 +663,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         .removeListener(_onProfileUpdated);
     _typingTimer?.cancel();
     _scroll.removeListener(_onScroll);
+    _bounceSub?.cancel();
     _presence?.setTyping(_myId, false);
     _presence?.setRecording(_myId, false);
     _presence?.dispose();
@@ -779,23 +820,37 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _pickPhoto() async {
+  Future<void> _pickPhoto({bool camera = false}) async {
     final convId = _conversationId;
     if (convId == null || _pickingMedia) return;
     _pickingMedia = true;
     try {
-      await _pickPhotoOnce(convId);
+      await _pickPhotoOnce(convId, camera: camera);
     } finally {
       _pickingMedia = false;
     }
   }
 
-  Future<void> _pickPhotoOnce(String convId) async {
-    // Pwen 6 Kendy: seleksyone plizyè foto depi nan galeri a.
-    final picked = await ImagePicker().pickMultiImage(
-      imageQuality: 82,
-      maxWidth: 1440,
-    );
+  Future<void> _pickPhotoOnce(String convId, {bool camera = false}) async {
+    // Kamera (Kendy 2026-12-26): pran foto dirèk, menm preview,
+    // lejand, vue unique ak chemen voye R2 a. Galeri a rete la.
+    final List<XFile> picked;
+    if (camera) {
+      if (!await CameraCapture.ensurePermission(context)) return;
+      final shot = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 82,
+        maxWidth: 1440,
+      );
+      if (shot == null) return;
+      picked = [shot];
+    } else {
+      // Pwen 6 Kendy: seleksyone plizyè foto depi nan galeri a.
+      picked = await ImagePicker().pickMultiImage(
+        imageQuality: 82,
+        maxWidth: 1440,
+      );
+    }
     if (picked.isEmpty || !mounted) return;
     final replyTo = _replyTo;
     final sent = await safePush<bool>(
@@ -835,19 +890,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _pickVideo() async {
+  Future<void> _pickVideo({bool camera = false}) async {
     final convId = _conversationId;
     if (convId == null || _pickingMedia) return;
     _pickingMedia = true;
     try {
-      await _pickVideoOnce(convId);
+      await _pickVideoOnce(convId, camera: camera);
     } finally {
       _pickingMedia = false;
     }
   }
 
-  Future<void> _pickVideoOnce(String convId) async {
-    final picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
+  Future<void> _pickVideoOnce(String convId, {bool camera = false}) async {
+    if (camera && !await CameraCapture.ensurePermission(context)) return;
+    final picked = await ImagePicker().pickVideo(
+      source: camera ? ImageSource.camera : ImageSource.gallery,
+      // Videyo kamera a kout: menm limit 15 segond diskisyon an.
+      maxDuration: camera ? const Duration(seconds: 15) : null,
+    );
     if (picked == null || !mounted) return;
     final replyTo = _replyTo;
     final sent = await safePush<bool>(
@@ -1130,6 +1190,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               children: [
                 _SheetOption(
                   dark: widget.dark,
+                  icon: Icons.photo_camera_outlined,
+                  color: _blue,
+                  title: t('cameraPhoto'),
+                  onTap: () {
+                    if (!safePop(sheetContext)) return;
+                    _pickPhoto(camera: true);
+                  },
+                ),
+                _SheetOption(
+                  dark: widget.dark,
+                  icon: Icons.videocam_outlined,
+                  color: const Color(0xFF8B7CF0),
+                  title: t('cameraVideo'),
+                  onTap: () {
+                    if (!safePop(sheetContext)) return;
+                    _pickVideo(camera: true);
+                  },
+                ),
+                _SheetOption(
+                  dark: widget.dark,
                   icon: Icons.image_outlined,
                   color: _blue,
                   title: t('sendPhoto'),
@@ -1282,10 +1362,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           },
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Text(
-                              emoji,
-                              style: const TextStyle(fontSize: 30),
-                            ),
+                            child: KenEmoji3D(emoji, size: 38),
                           ),
                         ),
                     ],
@@ -1330,6 +1407,30 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           onTap: () {
                             if (!safePop(sheetContext)) return;
                             _forwardMessage(message);
+                          },
+                        ),
+                      if (!message.deletedForEveryone &&
+                          !message.viewOnce &&
+                          (message.kind == 'photo' ||
+                              message.kind == 'video') &&
+                          ((message.mediaUrl != null &&
+                                  message.mediaUrl!.isNotEmpty) ||
+                              (message.localMediaPath != null &&
+                                  message.localMediaPath!.isNotEmpty)))
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.download_rounded,
+                          color: _blue,
+                          title: t('saveToGallery'),
+                          onTap: () {
+                            if (!safePop(sheetContext)) return;
+                            unawaited(saveMediaToGalleryWithFeedback(
+                              context,
+                              mediaUrl: message.mediaUrl,
+                              localPath: message.localMediaPath,
+                              isVideo: message.kind == 'video',
+                              viewOnce: message.viewOnce,
+                            ));
                           },
                         ),
                       if (message.isMine(_myId) &&
@@ -1641,7 +1742,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     dark: widget.dark,
                     icon: Icons.notifications_active_rounded,
                     color: const Color(0xFF2F7CF6),
-                    title: 'Son de notification',
+                    title: t('soundTitle'),
                     onTap: () {
                       if (!safePop(sheetContext)) return;
                       showContactSoundSheet(context,
@@ -2546,49 +2647,40 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                             _wallpaper, widget.dark),
                                 child: EmojiBurstOverlay(
                                   controller: _burst,
-                                  child: _loading
-                                      // Skeleton bul yo pandan verifikasyon
-                                      // kadna a / ouvèti a: pa janm ekran vid,
-                                      // pa gen spinner.
+                                  child: _loading &&
+                                          !(_unlocked &&
+                                              convId != null &&
+                                              offlineInitialMessages(
+                                                ChatService.instance
+                                                    .cachedMessages(convId),
+                                                ChatService.instance
+                                                    .pendingFor(convId),
+                                              ).isNotEmpty)
+                                      // Skeleton bul yo sèlman pandan
+                                      // verifikasyon kadna a / ouvèti a
+                                      // san mesaj kach: si kach la gen
+                                      // mesaj epi pa gen kadna, yo
+                                      // parèt touswit san bul gri.
                                       ? SkeletonBubbles(dark: widget.dark)
-                                      : _failed || convId == null
-                                          ? Center(
-                                              child: Column(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Text(
-                                                    t('error'),
-                                                    style: TextStyle(
-                                                      color: p.sub,
-                                                      fontSize: 15,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 14),
-                                                  FilledButton(
-                                                    onPressed: () {
-                                                      setState(() {
-                                                        _failed = false;
-                                                        _loading = true;
-                                                      });
-                                                      _open();
-                                                    },
-                                                    style:
-                                                        FilledButton.styleFrom(
-                                                      backgroundColor: _blue,
-                                                      shape:
-                                                          RoundedRectangleBorder(
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(
-                                                          16,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    child: Text(t('retrySend')),
-                                                  ),
-                                                ],
-                                              ),
-                                            )
+                                      : (_failed || convId == null) &&
+                                              !(convId != null &&
+                                                  offlineInitialMessages(
+                                                    ChatService.instance
+                                                        .cachedMessages(convId),
+                                                    ChatService.instance
+                                                        .pendingFor(convId),
+                                                  ).isNotEmpty)
+                                          // Kach la gen mesaj: yo rete
+                                          // vizib, ekran erè a pa parèt
+                                          // ditou. Kach vid san net:
+                                          // mesaj dous, chan an aksesib.
+                                          ? _offlineSoftEmpty(t, p, () {
+                                              setState(() {
+                                                _failed = false;
+                                                _loading = true;
+                                              });
+                                              _open();
+                                            })
                                           : _buildMessages(convId, t, p),
                                 ),
                               ),
@@ -2617,6 +2709,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       controller: _composer,
                       hasText: _hasText,
                       onPlus: _showPlusSheet,
+                      onCamera: () => _pickPhoto(camera: true),
                       onSend: _sendText,
                       onRecordingChanged: (recording) =>
                           _presence?.setRecording(_myId, recording),
@@ -3183,48 +3276,86 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  /// San net epi kach la vid: mesaj klè dous, pa ekran erè di.
+  /// Chan mesaj la rete aksesib anba a; mesaj ekri a rete an
+  /// atant ak revèy la epi li pati lè net la retounen.
+  Widget _offlineSoftEmpty(
+    String Function(String) t,
+    _Palette p,
+    VoidCallback onRetry,
+  ) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 36),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.wifi_off_rounded, size: 40, color: p.sub),
+            const SizedBox(height: 14),
+            Text(
+              t('offlineEmptyTitle'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.fg,
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              t('offlineEmptyBody'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.sub, fontSize: 14, height: 1.35),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: onRetry,
+              style: FilledButton.styleFrom(
+                backgroundColor: _blue,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: Text(t('retry')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildMessages(String convId, String Function(String) t, _Palette p) {
+    // San net: mesaj kach yo parèt enstantane kòm premye done,
+    // san bul gri, san tann stream/sèvè a. Stream lan (resepsyon
+    // an) rete egzakteman jan l ye a epi li ranplase lis la apre.
+    final initial = offlineInitialMessages(
+      ChatService.instance.cachedMessages(convId),
+      ChatService.instance.pendingFor(convId),
+    );
     return StreamBuilder<List<ChatMessage>>(
       stream: _messagesStream ??= ChatService.instance.messagesStream(convId),
+      initialData: initial.isEmpty ? null : initial,
       builder: (context, snapshot) {
-        // Pandan mesaj yo ap chaje: skeleton bul yo, pa ekran vid.
-        // Erè san kach: mesaj erè + re-esè, pa vid an silans.
-        if (!snapshot.hasData) {
+        // Erè stream san net: mesaj kach yo rete vizib sou
+        // telefòn lan tankou WhatsApp, ekran erè a pa parèt.
+        // Kach vid: mesaj dous san net, pa erè di. Resepsyon an
+        // (stream/realtime/refresh) pa touche: se afichaj sèlman.
+        final effective = offlineEffectiveMessages(snapshot.data, initial);
+        if (effective == null) {
           if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    t('error'),
-                    style: TextStyle(color: p.sub, fontSize: 15),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: () {
-                      // Re-esè vre: resinkronize mesaj yo epi
-                      // re-verifye kadna a an background.
-                      ChatService.instance.resyncConversation(convId);
-                      _open();
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _blue,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: Text(t('retrySend')),
-                  ),
-                ],
-              ),
-            );
+            return _offlineSoftEmpty(t, p, () {
+              // Re-esè vre: resinkronize mesaj yo epi
+              // re-verifye kadna a an background.
+              ChatService.instance.resyncConversation(convId);
+              _open();
+            });
           }
           return SkeletonBubbles(dark: widget.dark);
         }
         // Pajinasyon 60 pa 60 nan sèvis la (defile monte chaje
         // pi ansyen yo): stream lan pote fenèt la nèt.
         final messages = List<ChatMessage>.from(
-          snapshot.data ?? const <ChatMessage>[],
+          effective,
         )..sort(compareChatMessages);
         _lastMessages = messages;
         VoicePlayerService.instance.setQueue([
@@ -3549,13 +3680,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                                 searching ? _searchQuery : '',
                                             otherId: widget.otherId,
                                             otherPhone: widget.phone,
-                                            onTap: () => _selecting
-                                                ? _toggleSelected(message)
-                                                : message.failed
-                                                    ? _showFailedActions(
-                                                        message)
-                                                    : _showMessageActions(
-                                                        message),
+                                            onTap: () {
+                                              if (_selecting) {
+                                                _toggleSelected(message);
+                                                return;
+                                              }
+                                              if (message.failed) {
+                                                _showFailedActions(message);
+                                                return;
+                                              }
+                                              final single =
+                                                  singleEmojiOf(message.body);
+                                              if (single != null &&
+                                                  !message.deletedForEveryone) {
+                                                // Klik: rebondi isit la
+                                                // epi sou lòt telefòn lan.
+                                                EmojiBounceBus.instance
+                                                    .bounce(message.id);
+                                                _burst.burst(single);
+                                                unawaited(_presence
+                                                        ?.sendEmojiBounce(
+                                                            message.id,
+                                                            single) ??
+                                                    Future<void>.value());
+                                                return;
+                                              }
+                                              _showMessageActions(message);
+                                            },
                                             onLongPress: () => _selecting
                                                 ? _toggleSelected(message)
                                                 : message.failed
@@ -3743,6 +3894,10 @@ class ChatBubble extends StatelessWidget {
     final metaColor =
         mine ? Colors.white.withValues(alpha: 0.65) : const Color(0xFF8A8A93);
     final maxWidth = MediaQuery.of(context).size.width * 0.76;
+    // Yon sèl emoji: GWO, san bul (bul minimòm transparan).
+    final bigEmoji = !deleted &&
+        message.kind == 'text' &&
+        singleEmojiOf(message.body) != null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -3774,24 +3929,28 @@ class ChatBubble extends StatelessWidget {
                   onLongPress: onLongPress,
                   child: Container(
                     constraints: BoxConstraints(maxWidth: maxWidth),
-                    padding: message.kind == 'photo' || message.kind == 'video'
-                        ? const EdgeInsets.all(4)
-                        : const EdgeInsets.fromLTRB(14, 9, 14, 7),
+                    padding: bigEmoji
+                        ? const EdgeInsets.all(2)
+                        : message.kind == 'photo' || message.kind == 'video'
+                            ? const EdgeInsets.all(4)
+                            : const EdgeInsets.fromLTRB(14, 9, 14, 7),
                     decoration: BoxDecoration(
-                      color: bubbleColor,
+                      color: bigEmoji ? Colors.transparent : bubbleColor,
                       borderRadius: BorderRadius.only(
                         topLeft: const Radius.circular(22),
                         topRight: const Radius.circular(22),
                         bottomLeft: Radius.circular(mine ? 22 : 6),
                         bottomRight: Radius.circular(mine ? 6 : 22),
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.06),
-                          blurRadius: 10,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
+                      boxShadow: bigEmoji
+                          ? const []
+                          : [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.06),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3943,9 +4102,16 @@ class ChatBubble extends StatelessWidget {
                           ),
                         ],
                       ),
-                      child: Text(
-                        message.reactions.map((r) => r.emoji).join(' '),
-                        style: const TextStyle(fontSize: 14),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final r in message.reactions)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 1),
+                              child: KenEmoji3D(r.emoji, size: 18),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -4099,7 +4265,11 @@ class ChatBubble extends StatelessWidget {
                         context,
                         MaterialPageRoute<void>(
                           builder: (_) =>
-                              _PhotoViewerPage(url: message.mediaUrl!),
+                              _PhotoViewerPage(
+                                url: message.mediaUrl!,
+                                localPath: message.localMediaPath,
+                                viewOnce: message.viewOnce,
+                              ),
                         ),
                       ),
               child: ClipRRect(
@@ -4185,6 +4355,18 @@ class ChatBubble extends StatelessWidget {
           photoUrl: mine ? null : otherPhotoUrl,
         );
       default:
+        final single = singleEmojiOf(message.body);
+        if (single != null) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: KenAnimatedEmoji3D(
+              emoji: single,
+              messageId: message.id,
+              size: 88,
+              motionEnabled: kenMotionEnabled(context),
+            ),
+          );
+        }
         return _highlightedText(message.body, textColor);
     }
   }
@@ -4503,6 +4685,7 @@ class _ComposerBar extends StatefulWidget {
     required this.controller,
     required this.hasText,
     required this.onPlus,
+    required this.onCamera,
     required this.onSend,
     required this.onRecordingChanged,
     required this.onVoiceSend,
@@ -4512,6 +4695,7 @@ class _ComposerBar extends StatefulWidget {
   final TextEditingController controller;
   final bool hasText;
   final VoidCallback onPlus;
+  final VoidCallback onCamera;
   final VoidCallback onSend;
   final void Function(bool recording) onRecordingChanged;
   final Future<void> Function(List<int> bytes, int durationMs) onVoiceSend;
@@ -4748,6 +4932,16 @@ class _ComposerBarState extends State<_ComposerBar> {
                       onTap: widget.onPlus,
                     ),
                     const SizedBox(width: 8),
+                    // Bouton Kamera bò chan mesaj la (Kendy
+                    // 2026-12-26): pran foto dirèk, san galeri.
+                    _CircleButton(
+                      key: const ValueKey('camera'),
+                      dark: widget.dark,
+                      icon: Icons.photo_camera_outlined,
+                      color: p.fg,
+                      onTap: widget.onCamera,
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Container(
                         constraints: const BoxConstraints(minHeight: 52),
@@ -4844,6 +5038,8 @@ class _ComposerBarState extends State<_ComposerBar> {
             dark: widget.dark,
             onPick: (emoji) => insertEmojiAtCursor(widget.controller, emoji),
             onBackspace: () => deleteLastGrapheme(widget.controller),
+            // Ti X la fèmen panèl la; peze chan an fèmen l tou (onTap anlè a).
+            onClose: () => setState(() => _emojiOpen = false),
           ),
       ],
     );
@@ -5380,6 +5576,56 @@ class _VideoBubbleState extends State<_VideoBubble> {
   }
 }
 
+/// Antèt foto/videyo an gran plan. Bouton yo rete anba ba estati
+/// telefòn lan ak yon espas konfò anplis, pou X la ak telechaje a
+/// pa kole nan tèt ekran an (Kendy 2026-12-26).
+class KenMediaViewerAppBar extends StatelessWidget
+    implements PreferredSizeWidget {
+  const KenMediaViewerAppBar({
+    super.key,
+    required this.topInset,
+    required this.onClose,
+    this.actions = const [],
+  });
+
+  final double topInset;
+  final VoidCallback onClose;
+  final List<Widget> actions;
+
+  static const double comfortTop = 12;
+  static const double toolbarHeight = 56;
+
+  @override
+  Size get preferredSize =>
+      Size.fromHeight(topInset + comfortTop + toolbarHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.black,
+      padding: EdgeInsets.only(top: topInset + comfortTop),
+      child: AppBar(
+        primary: false,
+        toolbarHeight: toolbarHeight,
+        backgroundColor: Colors.black,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        foregroundColor: Colors.white,
+        leadingWidth: 60,
+        leading: IconButton(
+          key: const ValueKey('media-viewer-close'),
+          onPressed: onClose,
+          icon: const Icon(Icons.close_rounded, color: Colors.white),
+        ),
+        actions: [
+          ...actions,
+          const SizedBox(width: 8),
+        ],
+      ),
+    );
+  }
+}
+
 /// Videyo an gran plan, menm jan ak foto: tap sou bul la louvri l
 /// plen ekran, jwe touswit, tap ankò mete poz, X fèmen.
 class _VideoViewerPage extends StatefulWidget {
@@ -5439,14 +5685,17 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
     final controller = _controller;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        elevation: 0,
-        foregroundColor: Colors.white,
-        leading: IconButton(
-          onPressed: () => safePop(context),
-          icon: const Icon(Icons.close_rounded, color: Colors.white),
-        ),
+      appBar: KenMediaViewerAppBar(
+        topInset: MediaQuery.viewPaddingOf(context).top,
+        onClose: () => safePop(context),
+        actions: [
+          SaveToGalleryButton(
+            mediaUrl: widget.message.mediaUrl,
+            localPath: widget.message.localMediaPath,
+            isVideo: true,
+            viewOnce: widget.message.viewOnce,
+          ),
+        ],
       ),
       body: Center(
         child: _error
@@ -5482,21 +5731,32 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
 
 /// Foto an gran plan, tout moun ka louvri l.
 class _PhotoViewerPage extends StatelessWidget {
-  const _PhotoViewerPage({required this.url});
+  const _PhotoViewerPage({
+    required this.url,
+    this.localPath,
+    this.viewOnce = false,
+  });
   final String url;
+  final String? localPath;
+
+  /// Vue unique: bouton sove a absan nèt.
+  final bool viewOnce;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        elevation: 0,
-        foregroundColor: Colors.white,
-        leading: IconButton(
-          onPressed: () => safePop(context),
-          icon: const Icon(Icons.close_rounded, color: Colors.white),
-        ),
+      appBar: KenMediaViewerAppBar(
+        topInset: MediaQuery.viewPaddingOf(context).top,
+        onClose: () => safePop(context),
+        actions: [
+          SaveToGalleryButton(
+            mediaUrl: url,
+            localPath: localPath,
+            isVideo: false,
+            viewOnce: viewOnce,
+          ),
+        ],
       ),
       body: Center(
         child: InteractiveViewer(
@@ -6376,7 +6636,7 @@ class _ViewOnceCardState extends State<_ViewOnceCard> {
               await safePush(
                 context,
                 MaterialPageRoute<void>(
-                  builder: (_) => _PhotoViewerPage(url: url),
+                  builder: (_) => _PhotoViewerPage(url: url, viewOnce: true),
                 ),
               );
             }

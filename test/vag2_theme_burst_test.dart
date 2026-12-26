@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ken_messenger/chat_theme_service.dart';
+import 'package:ken_messenger/emoji_3d.dart';
 import 'package:ken_messenger/emoji_burst.dart';
 
 void main() {
@@ -205,14 +206,14 @@ void main() {
           ),
         ),
       );
-      expect(find.text('🔥'), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is KenEmoji3D && w.emoji == '🔥'), findsNothing);
       controller.burst('🔥');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('🔥'), findsWidgets);
+      expect(find.byWidgetPredicate((w) => w is KenEmoji3D && w.emoji == '🔥'), findsWidgets);
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(find.text('🔥'), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is KenEmoji3D && w.emoji == '🔥'), findsNothing);
       controller.dispose();
     });
 
@@ -229,7 +230,7 @@ void main() {
       controller.burst('salut');
       controller.burst('🔥🔥');
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('🔥'), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is KenEmoji3D && w.emoji == '🔥'), findsNothing);
       controller.dispose();
     });
 
@@ -248,7 +249,7 @@ void main() {
       );
       controller.burst('🎉');
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('🎉'), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is KenEmoji3D && w.emoji == '🎉'), findsNothing);
       controller.dispose();
     });
 

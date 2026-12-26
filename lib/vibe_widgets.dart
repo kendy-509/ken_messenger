@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
+import 'emoji_3d.dart';
 import 'nav.dart';
 import 'vibe_service.dart';
 
@@ -112,7 +113,7 @@ class VibeBubble extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(vibe.emoji, style: const TextStyle(fontSize: 12)),
+            KenEmoji3D(vibe.emoji, size: 15),
             if (words.isNotEmpty) ...[
               const SizedBox(width: 3),
               Flexible(
@@ -494,7 +495,7 @@ class _EmojiChip extends StatelessWidget {
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           scale: selected ? 1.18 : 1,
-          child: Text(emoji, style: const TextStyle(fontSize: 24)),
+          child: KenEmoji3D(emoji, size: 30),
         ),
       ),
     );
@@ -577,7 +578,7 @@ class _VibeCard extends StatelessWidget {
                     shape: BoxShape.circle,
                     color: _blue.withValues(alpha: dark ? 0.24 : 0.12),
                   ),
-                  child: Text(vibe.emoji, style: const TextStyle(fontSize: 42)),
+                  child: KenEmoji3D(vibe.emoji, size: 54),
                 ),
               ),
               const SizedBox(height: 14),

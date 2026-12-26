@@ -16,11 +16,14 @@ import 'app_settings.dart';
 import 'auth_service.dart';
 import 'ken_log.dart';
 import 'cached_image.dart';
+import 'camera_capture.dart';
+import 'gallery_save_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'status_service.dart';
 import 'r2_media_service.dart';
 import 'chat_page.dart';
+import 'emoji_3d.dart';
 import 'chat_service.dart';
 import 'vibe_widgets.dart';
 
@@ -520,6 +523,66 @@ void showStatusCreateSheet(BuildContext context, bool dark) {
                             ),
                             _CreateOption(
                               dark: dark,
+                              icon: Icons.photo_camera_outlined,
+                              title: t('cameraPhoto'),
+                              onTap: () async {
+                                final sourceRoute =
+                                    ModalRoute.of(dialogContext);
+                                if (!safePop(dialogContext)) return;
+                                if (!await CameraCapture.ensurePermission(
+                                    context)) {
+                                  return;
+                                }
+                                final picked = await ImagePicker().pickImage(
+                                  source: ImageSource.camera,
+                                  imageQuality: 82,
+                                  maxWidth: 1440,
+                                );
+                                if (picked == null) return;
+                                safePushNavigator(
+                                  navigator,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => StatusPhotoPage(
+                                      dark: dark,
+                                      file: picked,
+                                    ),
+                                  ),
+                                  sourceRoute: sourceRoute,
+                                );
+                              },
+                            ),
+                            _CreateOption(
+                              dark: dark,
+                              icon: Icons.videocam_outlined,
+                              title: t('cameraVideo'),
+                              onTap: () async {
+                                final sourceRoute =
+                                    ModalRoute.of(dialogContext);
+                                if (!safePop(dialogContext)) return;
+                                if (!await CameraCapture.ensurePermission(
+                                    context)) {
+                                  return;
+                                }
+                                final picked = await ImagePicker().pickVideo(
+                                  source: ImageSource.camera,
+                                  // Statut videyo: 14 segond maksimòm.
+                                  maxDuration: const Duration(seconds: 14),
+                                );
+                                if (picked == null) return;
+                                safePushNavigator(
+                                  navigator,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => StatusVideoPage(
+                                      dark: dark,
+                                      file: picked,
+                                    ),
+                                  ),
+                                  sourceRoute: sourceRoute,
+                                );
+                              },
+                            ),
+                            _CreateOption(
+                              dark: dark,
                               icon: Icons.mic_none_rounded,
                               title: t('statusVoice'),
                               onTap: () => open(StatusVoicePage(dark: dark)),
@@ -814,7 +877,7 @@ class _StatusCaptionFieldState extends State<StatusCaptionField> {
                             widget.controller, emoji),
                         child: Center(
                           child:
-                              Text(emoji, style: const TextStyle(fontSize: 27)),
+                              KenEmoji3D(emoji, size: 36),
                         ),
                       ),
                   ],
@@ -3205,7 +3268,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                   child: Column(
                     children: [
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
                         child: Row(
                           children: [
                             for (var i = 0; i < _group.items.length; i++) ...[
@@ -3243,7 +3306,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
                         child: Row(
                           children: [
                             PersonAvatar(
@@ -3287,6 +3350,15 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                                 ],
                               ),
                             ),
+                            if (item.kind == 'photo' ||
+                                item.kind == 'video')
+                              SaveToGalleryButton(
+                                mediaUrl: item.mediaUrl,
+                                isVideo: item.kind == 'video',
+                                color: headerColor,
+                                onSaveStart: _pause,
+                                onSaveEnd: _resume,
+                              ),
                             if (_group.isMine)
                               IconButton(
                                 onPressed: _delete,

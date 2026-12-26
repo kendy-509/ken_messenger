@@ -7,12 +7,13 @@ import 'package:flutter/services.dart';
 import 'app_settings.dart';
 import 'cached_image.dart';
 import 'capsule_service.dart';
+import 'ui_polish.dart';
 import 'voice_player_service.dart';
 
 /// Vag 2 #6 — Widget Kapsil Tan + Mesaj Planifye.
 ///
-/// - [showCapsuleSheet] : fèy kreyasyon an ( mòd + chip lè +
-///   date/time picker ).
+/// - [showCapsuleSheet] : fèy kreyasyon an ( mòd + selektè
+///   dat/lè/minit pèsonalize sèlman, san chip rapid ).
 /// - [CapsuleCard] : kat kadnase a nan diskisyon an ( dégradé
 ///   vyolèt/ble, dekont vivan, shake si w peze twò bonè, ouvèti
 ///   an AnimatedSwitcher scale ).
@@ -89,48 +90,33 @@ class _CapsuleSheet extends StatefulWidget {
 
 class _CapsuleSheetState extends State<_CapsuleSheet> {
   final TextEditingController _textController = TextEditingController();
-  final TextEditingController _customController = TextEditingController();
-  bool _customHours = false;
   CapsuleMode _mode = CapsuleMode.capsule;
-  CapsuleTimeChip? _chip = CapsuleTimeChip.in1Hour;
-  late DateTime _unlockAt;
+  // Pa gen lè pa defò: moun lan pèsonalize dat, lè ak minit li
+  // egzakteman nan selektè a (lòd Kendy 2026-12-26).
+  DateTime? _unlockAt;
   bool _sending = false;
   String? _error;
 
   @override
-  void initState() {
-    super.initState();
-    _unlockAt = capsuleChipTime(CapsuleTimeChip.in1Hour, DateTime.now());
-  }
-
-  @override
   void dispose() {
     _textController.dispose();
-    _customController.dispose();
     super.dispose();
-  }
-
-  void _selectChip(CapsuleTimeChip chip) {
-    HapticFeedback.selectionClick();
-    setState(() {
-      _chip = chip;
-      _unlockAt = capsuleChipTime(chip, DateTime.now());
-      _error = null;
-    });
   }
 
   Future<void> _pickDateTime() async {
     final now = DateTime.now();
     final date = await showDatePicker(
       context: context,
-      initialDate: _unlockAt.isAfter(now) ? _unlockAt : now,
+      initialDate: (_unlockAt?.isAfter(now) ?? false) ? _unlockAt! : now,
       firstDate: DateTime(now.year, now.month, now.day),
       lastDate: DateTime(now.year + 5, now.month, now.day),
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_unlockAt),
+      // Minit egzak: selektè a pèmèt chwazi minit lib.
+      initialTime: TimeOfDay.fromDateTime(
+          _unlockAt ?? now.add(const Duration(hours: 1))),
       builder: (pickerContext, child) => MediaQuery(
         data:
             MediaQuery.of(pickerContext).copyWith(alwaysUse24HourFormat: false),
@@ -142,7 +128,6 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
         DateTime(date.year, date.month, date.day, time.hour, time.minute);
     setState(() {
       if (capsuleUnlockValid(picked, DateTime.now())) {
-        _chip = null;
         _unlockAt = picked;
         _error = null;
       } else {
@@ -151,41 +136,47 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     });
   }
 
-  void _applyCustom() {
-    final amount = int.tryParse(_customController.text.trim());
-    final duration = amount == null
-        ? null
-        : capsuleCustomDuration(amount, hours: _customHours);
-    if (duration == null) {
-      setState(() => _error = _t('capsuleUnlockPast'));
-      return;
-    }
-    HapticFeedback.selectionClick();
-    setState(() {
-      _chip = null;
-      _unlockAt = DateTime.now().add(duration);
-      _error = null;
-    });
-  }
-
   String get _preview {
+    final unlockAt = _unlockAt;
+    if (unlockAt == null) return _t('capsuleChooseDateTimeFirst');
     final now = DateTime.now();
-    final local = _unlockAt.toLocal();
+    final local = unlockAt.toLocal();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(local.year, local.month, local.day);
+    String two(int n) => n.toString().padLeft(2, '0');
+    final date = '${two(local.day)}/${two(local.month)}/${local.year}';
     final String when;
     if (day == today) {
-      when = _t('capsuleToday');
+      when = '${_t('capsuleSummaryToday')} ($date)';
     } else if (day == today.add(const Duration(days: 1))) {
-      when = _t('capsuleTomorrow');
+      when = '${_t('capsuleSummaryTomorrow')} ($date)';
     } else {
-      String two(int n) => n.toString().padLeft(2, '0');
-      when = '${two(local.day)}/${two(local.month)}/${local.year}';
+      when = date;
     }
-    final label = _t(_mode == CapsuleMode.capsule
-        ? 'capsulePreviewOpen'
-        : 'capsulePreviewSend');
-    return '$label $when ${_t('capsuleAt')} ${formatCapsuleTimeAmPm(local)}';
+    // Rezime a se yon fraz klè: sa k ap pase a, ki jou, ki lè.
+    return _t(_mode == CapsuleMode.capsule
+            ? 'capsuleSummaryOpen'
+            : 'capsuleSummarySend')
+        .replaceAll('{when}', when)
+        .replaceAll('{time}', _previewTime(local));
+  }
+
+  /// Lè a nan fòma lang aktif la: fr/es an 24 è, ht ak
+  /// maten/aswè, en an AM/PM.
+  String _previewTime(DateTime local) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    switch (AppSettings.instance.language.value) {
+      case 'fr':
+      case 'es':
+        return '${local.hour}h${two(local.minute)}';
+      case 'ht':
+        var hour = local.hour % 12;
+        if (hour == 0) hour = 12;
+        return '$hour:${two(local.minute)} '
+            '${local.hour < 12 ? 'maten' : 'aswè'}';
+      default:
+        return formatCapsuleTimeAmPm(local);
+    }
   }
 
   Future<void> _send() async {
@@ -194,7 +185,12 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
       setState(() => _error = _t('capsuleEmptyText'));
       return;
     }
-    if (!_unlockAt.isAfter(DateTime.now().add(const Duration(seconds: 5)))) {
+    final unlockAt = _unlockAt;
+    if (unlockAt == null) {
+      setState(() => _error = _t('capsuleChooseDateTimeFirst'));
+      return;
+    }
+    if (!unlockAt.isAfter(DateTime.now().add(const Duration(seconds: 5)))) {
       setState(() => _error = _t('capsuleUnlockPast'));
       return;
     }
@@ -202,7 +198,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
       _sending = true;
       _error = null;
     });
-    final draft = CapsuleDraft(mode: _mode, unlockAt: _unlockAt, text: text);
+    final draft = CapsuleDraft(mode: _mode, unlockAt: unlockAt, text: text);
     try {
       final onSend = widget.onSend;
       if (onSend != null) {
@@ -227,68 +223,109 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     }
   }
 
-  Widget _modeOption(CapsuleMode mode, IconData icon, String labelKey) {
+  Widget _modeOption(
+      CapsuleMode mode, IconData icon, String labelKey, String infoKey) {
     final selected = _mode == mode;
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() => _mode = mode);
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-          decoration: BoxDecoration(
-            gradient: selected ? _capsuleGradient : null,
-            color: selected
-                ? null
-                : (dark ? const Color(0xFF1F2430) : const Color(0xFFF1F3F8)),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                size: 22,
-                color: selected
-                    ? Colors.white
-                    : (dark ? Colors.white70 : Colors.black54),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _t(labelKey),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+      child: KenPressScale(
+        child: GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _mode = mode);
+          },
+          child: AnimatedContainer(
+            duration: kenMotionDuration(context, 220),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+            decoration: BoxDecoration(
+              gradient: selected ? _capsuleGradient : null,
+              color: selected
+                  ? null
+                  : (dark ? const Color(0xFF1F2430) : const Color(0xFFF1F3F8)),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  icon,
+                  size: 22,
                   color: selected
                       ? Colors.white
-                      : (dark ? Colors.white : Colors.black87),
+                      : (dark ? Colors.white70 : Colors.black54),
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  _t(labelKey),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: selected
+                        ? Colors.white
+                        : (dark ? Colors.white : Colors.black87),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _t(infoKey),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.3,
+                    fontFamily: 'Roboto',
+                    color: selected
+                        ? Colors.white.withValues(alpha: 0.92)
+                        : (dark ? Colors.white60 : Colors.black54),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _timeChip(CapsuleTimeChip chip, String labelKey) {
-    final selected = _chip == chip;
-    return ChoiceChip(
-      label: Text(_t(labelKey)),
-      selected: selected,
-      onSelected: (_) => _selectChip(chip),
-      selectedColor: _violet,
-      labelStyle: TextStyle(
-        fontWeight: FontWeight.w600,
-        color: selected ? Colors.white : null,
-      ),
-      showCheckmark: false,
-      side: BorderSide(
-        color: selected ? _violet : Colors.black12,
+  /// Tit yon etap: ti sèk nimewo + tèks klè, pou moun swiv
+  /// ekran an san reflechi.
+  Widget _stepTitle(int number, String labelKey) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            decoration: const BoxDecoration(
+              gradient: _capsuleGradient,
+              shape: BoxShape.circle,
+            ),
+            child: Center(
+              child: Text(
+                '$number',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  fontFamily: 'Roboto',
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _t(labelKey),
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: dark ? Colors.white : Colors.black87,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -296,256 +333,246 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final media = MediaQuery.of(context);
+    // Ba navigasyon telefòn nan (ba Android anba ekran an):
+    // bouton Voye a dwe chita byen anlè l ak yon espas klè.
+    // Fon panèl la desann jous anba ekran an, men padding
+    // anndan an = wotè ba navigasyon an + 20 espas konfò.
+    // Lè klavye a louvri, panèl la monte anlè klavye a epi
+    // padding la retounen 16 (pa doub konte).
+    final keyboard = media.viewInsets.bottom;
+    final bottomPadding =
+        keyboard > 0 ? 16.0 : media.viewPadding.bottom + 20;
     return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: BoxDecoration(
-          color: dark ? const Color(0xFF12151D) : Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-        child: SingleChildScrollView(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Container(
+          constraints: BoxConstraints(maxHeight: media.size.height * 0.92),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0xFF12151D) : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: dark ? Colors.white24 : Colors.black12,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: const BoxDecoration(
-                      gradient: _capsuleGradient,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.hourglass_top_rounded,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _t('capsuleTitle'),
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 44,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: dark ? Colors.white24 : Colors.black12,
+                            borderRadius: BorderRadius.circular(3),
                           ),
                         ),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 280),
-                          switchInCurve: Curves.easeOutCubic,
-                          child: Text(
-                            _t(
-                              _mode == CapsuleMode.capsule
-                                  ? 'capsuleModeCapsuleHint'
-                                  : 'capsuleModeScheduledHint',
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Container(
+                            width: 46,
+                            height: 46,
+                            decoration: const BoxDecoration(
+                              gradient: _capsuleGradient,
+                              shape: BoxShape.circle,
                             ),
-                            key: ValueKey(_mode),
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: dark ? Colors.white60 : Colors.black54,
+                            child: const Icon(
+                              Icons.hourglass_top_rounded,
+                              color: Colors.white,
+                              size: 24,
                             ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _t('capsuleTitle'),
+                                  style: const TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 280),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  child: Text(
+                                    _t(
+                                      _mode == CapsuleMode.capsule
+                                          ? 'capsuleModeCapsuleHint'
+                                          : 'capsuleModeScheduledHint',
+                                    ),
+                                    key: ValueKey(_mode),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: dark
+                                          ? Colors.white60
+                                          : Colors.black54,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          _modeOption(
+                            CapsuleMode.capsule,
+                            Icons.lock_clock_rounded,
+                            'capsuleModeCapsule',
+                            'capsuleModeCapsuleInfo',
+                          ),
+                          const SizedBox(width: 10),
+                          _modeOption(
+                            CapsuleMode.scheduled,
+                            Icons.schedule_send_rounded,
+                            'capsuleModeScheduled',
+                            'capsuleModeScheduledInfo',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _stepTitle(1, 'capsuleStepWrite'),
+                      TextField(
+                        controller: _textController,
+                        maxLines: 4,
+                        minLines: 2,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: InputDecoration(
+                          hintText: _t('capsuleWriteHint'),
+                          filled: true,
+                          fillColor: dark
+                              ? const Color(0xFF1F2430)
+                              : const Color(0xFFF1F3F8),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            borderSide: BorderSide.none,
+                          ),
+                          contentPadding: const EdgeInsets.all(16),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _stepTitle(
+                        2,
+                        _mode == CapsuleMode.capsule
+                            ? 'capsuleStepWhenOpen'
+                            : 'capsuleStepWhenSend',
+                      ),
+                      // Yon sèl bouton klè: moun lan pèsonalize dat li,
+                      // lè li ak minit li egzakteman (lòd Kendy).
+                      KenPressScale(
+                        child: OutlinedButton.icon(
+                          onPressed: _pickDateTime,
+                          icon: const Icon(Icons.calendar_month_rounded,
+                              size: 20),
+                          label: Text(
+                            _unlockAt == null
+                                ? _t('capsulePickDateTimeFull')
+                                : _formatDateTime(_unlockAt!),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'Roboto',
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _violet,
+                            side: BorderSide(
+                              color: _unlockAt == null ? _violet : _blue,
+                              width: 1.4,
+                            ),
+                            minimumSize: const Size.fromHeight(52),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _stepTitle(3, 'capsuleStepCheck'),
+                      Row(
+                        children: [
+                          const Icon(Icons.event_available_rounded,
+                              size: 18, color: _violet),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _preview,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _error!,
+                          style: const TextStyle(
+                            color: Color(0xFFDC2626),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
-                    ),
+                      const SizedBox(height: 6),
+                    ],
                   ),
-                ],
+                ),
               ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  _modeOption(
-                    CapsuleMode.capsule,
-                    Icons.lock_clock_rounded,
-                    'capsuleModeCapsule',
-                  ),
-                  const SizedBox(width: 10),
-                  _modeOption(
-                    CapsuleMode.scheduled,
-                    Icons.schedule_send_rounded,
-                    'capsuleModeScheduled',
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _textController,
-                maxLines: 4,
-                minLines: 2,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: _t('capsuleWriteHint'),
-                  filled: true,
-                  fillColor:
-                      dark ? const Color(0xFF1F2430) : const Color(0xFFF1F3F8),
-                  border: OutlineInputBorder(
+              const SizedBox(height: 14),
+              KenPressScale(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: _capsuleGradient,
                     borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide.none,
                   ),
-                  contentPadding: const EdgeInsets.all(16),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                _t('capsuleWhen'),
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _timeChip(CapsuleTimeChip.in1Minute, 'capsuleChip1min'),
-                  _timeChip(CapsuleTimeChip.in5Minutes, 'capsuleChip5min'),
-                  _timeChip(CapsuleTimeChip.in15Minutes, 'capsuleChip15min'),
-                  _timeChip(CapsuleTimeChip.in30Minutes, 'capsuleChip30min'),
-                  _timeChip(CapsuleTimeChip.in1Hour, 'capsuleChip1h'),
-                  _timeChip(
-                    CapsuleTimeChip.tonightMidnight,
-                    'capsuleChipTonight',
-                  ),
-                  _timeChip(
-                    CapsuleTimeChip.tomorrowMorning,
-                    'capsuleChipTomorrowMorning',
-                  ),
-                  _timeChip(CapsuleTimeChip.in24Hours, 'capsuleChip24h'),
-                  ActionChip(
-                    avatar: const Icon(Icons.calendar_month_rounded, size: 18),
-                    label: Text(_t('capsulePickDateTimeFull')),
-                    onPressed: _pickDateTime,
-                    side: BorderSide(
-                      color: _chip == null ? _violet : Colors.black12,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _customController,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onSubmitted: (_) => _applyCustom(),
-                      decoration: InputDecoration(
-                        hintText: _t('capsuleCustomHint'),
-                        filled: true,
-                        fillColor: dark
-                            ? const Color(0xFF1F2430)
-                            : const Color(0xFFF1F3F8),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                  child: ElevatedButton(
+                    onPressed: _sending ? null : _send,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(54),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: Text(_t('capsuleUnitMinutes')),
-                    selected: !_customHours,
-                    showCheckmark: false,
-                    onSelected: (_) => setState(() => _customHours = false),
-                  ),
-                  const SizedBox(width: 6),
-                  ChoiceChip(
-                    label: Text(_t('capsuleUnitHours')),
-                    selected: _customHours,
-                    showCheckmark: false,
-                    onSelected: (_) => setState(() => _customHours = true),
-                  ),
-                  IconButton(
-                    onPressed: _applyCustom,
-                    icon:
-                        const Icon(Icons.check_circle_rounded, color: _violet),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  const Icon(Icons.event_available_rounded,
-                      size: 18, color: _violet),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _preview,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  style: const TextStyle(
-                    color: Color(0xFFDC2626),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: _capsuleGradient,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: ElevatedButton(
-                  onPressed: _sending ? null : _send,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.transparent,
-                    shadowColor: Colors.transparent,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size.fromHeight(54),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                  ),
-                  child: _sending
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Colors.white,
+                    child: _sending
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            _t(_mode == CapsuleMode.capsule
+                                ? 'capsuleSend'
+                                : 'capsuleSendScheduled'),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                        )
-                      : Text(
-                          _t('capsuleSend'),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                  ),
                 ),
               ),
             ],

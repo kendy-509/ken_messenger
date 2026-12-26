@@ -4411,6 +4411,26 @@ class ChatPresence {
   RealtimeChannel? _channel;
   final _controller =
       StreamController<({bool typing, bool recording})>.broadcast();
+
+  /// Rebondisman emoji an tan reyèl (klik sou gwo emoji a):
+  /// broadcast sou menm chanèl diskisyon an, san nouvo SQL.
+  final _bounceController =
+      StreamController<({String messageId, String emoji})>.broadcast();
+  Stream<({String messageId, String emoji})> get emojiBounceStream =>
+      _bounceController.stream;
+
+  Future<void> sendEmojiBounce(String messageId, String emoji) async {
+    final channel = _channel;
+    if (channel == null) return;
+    try {
+      await channel.sendBroadcastMessage(
+        event: 'emoji-bounce',
+        payload: {'message_id': messageId, 'emoji': emoji, 'from': _myId},
+      );
+    } catch (_) {
+      // Rebondisman an pa bloke diskisyon an.
+    }
+  }
   bool _typing = false;
   bool _recording = false;
   String? _myId;
@@ -4460,6 +4480,18 @@ class ChatPresence {
       opts: RealtimeChannelConfig(key: myId),
     );
     _channel = channel;
+    channel.onBroadcast(
+      event: 'emoji-bounce',
+      callback: (payload) {
+        if (payload['from'] == myId) return;
+        final messageId = payload['message_id']?.toString() ?? '';
+        final emoji = payload['emoji']?.toString() ?? '';
+        if (messageId.isEmpty || emoji.isEmpty) return;
+        if (!_bounceController.isClosed) {
+          _bounceController.add((messageId: messageId, emoji: emoji));
+        }
+      },
+    );
     channel.onPresenceSync((_) {
       DateTime? typingAt;
       DateTime? recordingAt;
@@ -4540,5 +4572,6 @@ class ChatPresence {
       unawaited(Supabase.instance.client.removeChannel(channel));
     }
     unawaited(_controller.close());
+    unawaited(_bounceController.close());
   }
 }

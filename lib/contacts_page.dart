@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import 'country_picker.dart';
 import 'nav.dart';
 import 'phone_contacts_service.dart';
 import 'qr_profile_page.dart';
+import 'ui_polish.dart';
 
 /// New Chat + New Contact: lis zanmi pwofesyonèl, rechèch, konpoze nimewo.
 /// Tout sou sèvè Supabase la: 0 local, 0 demo.
@@ -409,9 +411,23 @@ class PersonAvatar extends StatelessWidget {
           );
     // Kach disk + dekodaj limite (avatar ~120px): relouvri app la
     // pa re-telechaje foto a, defile a pa dekode plen gwosè.
+    const pastel = [
+      Color(0xFF7C8CF8),
+      Color(0xFF38B2AC),
+      Color(0xFFFF8A75),
+      Color(0xFFF2B84B),
+      Color(0xFF8B7CF0),
+      Color(0xFF4FA3E3),
+      Color(0xFF66BB8A),
+      Color(0xFFE5739B),
+    ];
+    final seed = name.trim().toLowerCase().codeUnits.fold<int>(
+          0,
+          (sum, unit) => (sum * 17 + unit * 13) & 0x7fffffff,
+        );
     final avatar = CircleAvatar(
       radius: radius,
-      backgroundColor: const Color(0xFF8B7CF0),
+      backgroundColor: pastel[seed % pastel.length],
       child: (photoUrl != null && photoUrl!.isNotEmpty)
           ? ClipOval(
               child: CachedNetImage(
@@ -489,6 +505,8 @@ class PersonTile extends StatelessWidget {
     this.pinned = false,
     this.onQuickSave,
     this.isAdmin = false,
+    this.grouped = false,
+    this.compactActions = false,
   });
 
   final bool dark;
@@ -521,6 +539,8 @@ class PersonTile extends StatelessWidget {
 
   /// Moun lan se admin vre sou sèvè a: badj + tit Admin bò non an.
   final bool isAdmin;
+  final bool grouped;
+  final bool compactActions;
 
   @override
   Widget build(BuildContext context) {
@@ -547,17 +567,19 @@ class PersonTile extends StatelessWidget {
                 ),
               ),
       child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
+        margin: EdgeInsets.only(bottom: grouped ? 0 : 10),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: p.card,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            color: dark
-                ? Colors.white.withValues(alpha: 0.05)
-                : Colors.black.withValues(alpha: 0.045),
-          ),
-          boxShadow: dark
+          color: grouped ? Colors.transparent : p.card,
+          borderRadius: BorderRadius.circular(grouped ? 0 : 22),
+          border: grouped
+              ? null
+              : Border.all(
+                  color: dark
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : Colors.black.withValues(alpha: 0.045),
+                ),
+          boxShadow: grouped || dark
               ? null
               : [
                   BoxShadow(
@@ -599,6 +621,7 @@ class PersonTile extends StatelessWidget {
                     name: cleanName,
                     isAdmin: isAdmin,
                     style: TextStyle(
+                      fontFamily: 'Roboto',
                       fontSize: 16.5,
                       fontWeight: FontWeight.w800,
                       color: p.fg,
@@ -719,6 +742,7 @@ class PersonTile extends StatelessWidget {
                 dark: dark,
                 icon: Icons.person_add_alt_1_outlined,
                 tooltip: t('newContact'),
+                size: compactActions ? 38 : 42,
                 onTap: onQuickSave!,
               ),
               const SizedBox(width: 8),
@@ -727,6 +751,7 @@ class PersonTile extends StatelessWidget {
               dark: dark,
               icon: Icons.chat_bubble_rounded,
               tooltip: t('message'),
+              size: compactActions ? 38 : 42,
               onTap: () => openChat(
                 context,
                 dark: dark,
@@ -741,6 +766,7 @@ class PersonTile extends StatelessWidget {
               dark: dark,
               icon: Icons.call_rounded,
               tooltip: t('call'),
+              size: compactActions ? 38 : 42,
               onTap: () => CallService.instance.startCall(
                 context: context,
                 callType: CallType.audio,
@@ -763,12 +789,14 @@ class _RoundIcon extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.size = 42,
   });
 
   final bool dark;
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -779,8 +807,8 @@ class _RoundIcon extends StatelessWidget {
       child: IconButton(
         onPressed: onTap,
         tooltip: tooltip,
-        icon: Icon(icon, size: 20, color: p.fg),
-        constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+        icon: Icon(icon, size: size * 0.48, color: p.fg),
+        constraints: BoxConstraints.tightFor(width: size, height: size),
         padding: EdgeInsets.zero,
       ),
     );
@@ -912,25 +940,29 @@ class PhoneContactsCard extends StatelessWidget {
 /// Yon kontak telefòn ki pa sou Ken Messenger: non + nimewo,
 /// bouton Envite bò li (envitasyon WhatsApp ki deja la a).
 class _InviteTile extends StatelessWidget {
-  const _InviteTile({required this.dark, required this.entry});
+  const _InviteTile(
+      {required this.dark, required this.entry, this.grouped = false});
   final bool dark;
   final PhoneContactEntry entry;
+  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final p = _Palette(dark);
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: EdgeInsets.only(bottom: grouped ? 0 : 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: dark
-              ? Colors.white.withValues(alpha: 0.05)
-              : Colors.black.withValues(alpha: 0.045),
-        ),
+        color: grouped ? Colors.transparent : p.card,
+        borderRadius: BorderRadius.circular(grouped ? 0 : 22),
+        border: grouped
+            ? null
+            : Border.all(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.05)
+                    : Colors.black.withValues(alpha: 0.045),
+              ),
       ),
       child: Row(
         children: [
@@ -982,6 +1014,97 @@ class _InviteTile extends StatelessWidget {
   }
 }
 
+/// Kat blan rasanble pou yon seksyon kontak: yon sèl kat, ti liy
+/// separasyon fen ant moun yo (pa gwo kat separe pa kontak).
+class _GroupedContactsCard extends StatelessWidget {
+  const _GroupedContactsCard(
+      {super.key, required this.dark, required this.children});
+  final bool dark;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _Palette(dark);
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        rows.add(Divider(
+          height: 1,
+          thickness: 0.6,
+          indent: 82,
+          endIndent: 16,
+          color: darkDivider(dark),
+        ));
+      }
+      rows.add(children[i]);
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: dark ? p.card : Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.black.withValues(alpha: 0.045),
+        ),
+        boxShadow: dark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Column(children: rows),
+      ),
+    );
+  }
+}
+
+class _StickySectionHeader extends SliverPersistentHeaderDelegate {
+  const _StickySectionHeader({required this.dark, required this.text});
+  final bool dark;
+  final String text;
+
+  @override
+  double get minExtent => 44;
+  @override
+  double get maxExtent => 44;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
+    final p = _Palette(dark);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: Container(
+          color: p.bg.withValues(alpha: 0.88),
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
+          alignment: Alignment.bottomLeft,
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: p.sub,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _StickySectionHeader oldDelegate) =>
+      oldDelegate.dark != dark || oldDelegate.text != text;
+}
+
 /// New Chat: lis zanmi yo, rechèch anndan chan an, konpoze nimewo
 /// epi moun ki nimewo yo kòmanse konsa parèt (vrè nimewo yo).
 class NewChatPage extends StatefulWidget {
@@ -994,6 +1117,7 @@ class NewChatPage extends StatefulWidget {
 
 class _NewChatPageState extends State<NewChatPage> {
   final _search = TextEditingController();
+  final _scroll = ScrollController();
   // Stream lan kreye yon sèl fwa, pa chak build.
   Timer? _debounce;
   List<Map<String, dynamic>> _serverResults = const [];
@@ -1018,6 +1142,7 @@ class _NewChatPageState extends State<NewChatPage> {
   void dispose() {
     _debounce?.cancel();
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -1285,195 +1410,333 @@ class _NewChatPageState extends State<NewChatPage> {
                   final sectionLabel = filtered.isEmpty
                       ? t('myContacts')
                       : '${t('myContacts')} (${filtered.length})';
-                  return ListView(
-                    // Padding anba pwoteje dènye eleman an kont
-                    // tab bar flotant lan.
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
-                    children: [
-                      // Kat otorizasyon kontak la anlè, anba ba
-                      // rechèch la: moun ki poko otorize wè l
-                      // touswit san defile. Otorize = kat la
-                      // disparèt, lis la parèt anba. Pandan
-                      // rechèch li kache.
-                      if (q.isEmpty)
-                        ValueListenableBuilder<PhoneContactsState>(
-                          valueListenable: PhoneContactsService.instance.state,
-                          builder: (context, phoneState, _) {
-                            if (!phoneState.loaded ||
-                                phoneState.permission ==
-                                    PhoneContactsPermission.granted) {
-                              return const SizedBox.shrink();
-                            }
-                            return PhoneContactsCard(
+                  final railNames = <String>[
+                    for (final c in filtered)
+                      (c['contact_name'] as String?) ?? '',
+                    for (final e
+                        in PhoneContactsService.instance.state.value.entries)
+                      e.name,
+                  ]..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+                  final railLetters = <String>{
+                    for (final name in railNames)
+                      if (name.trim().isNotEmpty)
+                        name.trim().characters.first.toUpperCase(),
+                  }.toList()
+                    ..sort();
+                  Widget groupedSliver(List<Widget> children) => SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(20, 2, 34, 4),
+                        sliver: SliverToBoxAdapter(
+                          child: KenFadeSlideSwitcher(
+                            child: _GroupedContactsCard(
+                              key: ValueKey(
+                                  'group-${children.length}-${children.hashCode}'),
                               dark: widget.dark,
-                              permission: phoneState.permission,
-                            );
-                          },
+                              children: children,
+                            ),
+                          ),
                         ),
-                      _SectionTitle(dark: widget.dark, text: sectionLabel),
-                      if (snapshot.connectionState == ConnectionState.waiting &&
-                          contacts.isEmpty)
-                        SkeletonRows(dark: widget.dark)
-                      else if (filtered.isEmpty)
-                        Container(
-                          margin: const EdgeInsets.only(top: 6),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 24,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.card,
-                            borderRadius: BorderRadius.circular(22),
-                          ),
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.contacts_outlined,
-                                size: 38,
-                                color: p.sub,
+                      );
+                  return Stack(
+                    children: [
+                      CustomScrollView(
+                        controller: _scroll,
+                        slivers: [
+                          if (q.isEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(20, 4, 34, 0),
+                              sliver: SliverToBoxAdapter(
+                                child:
+                                    ValueListenableBuilder<PhoneContactsState>(
+                                  valueListenable:
+                                      PhoneContactsService.instance.state,
+                                  builder: (context, phoneState, _) {
+                                    if (!phoneState.loaded ||
+                                        phoneState.permission ==
+                                            PhoneContactsPermission.granted) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return PhoneContactsCard(
+                                      dark: widget.dark,
+                                      permission: phoneState.permission,
+                                    );
+                                  },
+                                ),
                               ),
-                              const SizedBox(height: 10),
-                              Text(
-                                q.isEmpty ? t('noContacts') : t('noResults'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 15, color: p.sub),
+                            ),
+                          SliverPersistentHeader(
+                            pinned: true,
+                            delegate: _StickySectionHeader(
+                              dark: widget.dark,
+                              text: sectionLabel,
+                            ),
+                          ),
+                          if (snapshot.connectionState ==
+                                  ConnectionState.waiting &&
+                              contacts.isEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(20, 2, 34, 4),
+                              sliver: SliverToBoxAdapter(
+                                child: SkeletonRows(dark: widget.dark),
                               ),
-                              if (q.isEmpty) ...[
-                                const SizedBox(height: 14),
-                                FilledButton.icon(
-                                  onPressed: () => safePush(
+                            )
+                          else if (filtered.isEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(20, 2, 34, 4),
+                              sliver: SliverToBoxAdapter(
+                                child: Container(
+                                  margin: const EdgeInsets.only(top: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 24,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.card,
+                                    borderRadius: BorderRadius.circular(22),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Icon(
+                                        Icons.contacts_outlined,
+                                        size: 38,
+                                        color: p.sub,
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        q.isEmpty
+                                            ? t('noContacts')
+                                            : t('noResults'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                            fontFamily: 'Roboto',
+                                            fontSize: 15,
+                                            color: p.sub),
+                                      ),
+                                      if (q.isEmpty) ...[
+                                        const SizedBox(height: 14),
+                                        FilledButton.icon(
+                                          onPressed: () => safePush(
+                                            context,
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => NewContactPage(
+                                                  dark: widget.dark),
+                                            ),
+                                          ),
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: Colors.black,
+                                            foregroundColor: Colors.white,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(24),
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.person_add_alt_1_rounded,
+                                            size: 18,
+                                          ),
+                                          label: Text(t('newContact')),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            groupedSliver([
+                              for (final c in filtered)
+                                PersonTile(
+                                  dark: widget.dark,
+                                  grouped: true,
+                                  compactActions: true,
+                                  name: (c['contact_name'] as String?) ?? '',
+                                  phone: (c['contact_phone'] as String?) ?? '',
+                                  photoUrl: c['photo_url'] as String?,
+                                  calleeId: c['profile_id'] as String?,
+                                  onTileLongPress: () => _showContactOptions(
+                                    name: (c['contact_name'] as String?) ?? '',
+                                    phone:
+                                        (c['contact_phone'] as String?) ?? '',
+                                  ),
+                                ),
+                            ]),
+                          if (serverOnly.isNotEmpty) ...[
+                            SliverPersistentHeader(
+                              pinned: true,
+                              delegate: _StickySectionHeader(
+                                dark: widget.dark,
+                                text: t('results'),
+                              ),
+                            ),
+                            groupedSliver([
+                              for (final r in serverOnly)
+                                PersonTile(
+                                  dark: widget.dark,
+                                  grouped: true,
+                                  compactActions: true,
+                                  name: (r['phone'] as String?) ?? '',
+                                  phone: (r['phone'] as String?) ?? '',
+                                  photoUrl: r['photo_url'] as String?,
+                                  calleeId: r['id'] as String?,
+                                  onQuickSave: () => safePush(
                                     context,
                                     MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          NewContactPage(dark: widget.dark),
+                                      builder: (_) => NewContactPage(
+                                        dark: widget.dark,
+                                        initialPhone:
+                                            (r['phone'] as String?) ?? '',
+                                      ),
                                     ),
                                   ),
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: Colors.black,
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                  icon: const Icon(
-                                    Icons.person_add_alt_1_rounded,
-                                    size: 18,
-                                  ),
-                                  label: Text(t('newContact')),
                                 ),
-                              ],
-                            ],
-                          ),
-                        )
-                      else
-                        for (final c in filtered)
-                          PersonTile(
-                            dark: widget.dark,
-                            name: (c['contact_name'] as String?) ?? '',
-                            phone: (c['contact_phone'] as String?) ?? '',
-                            photoUrl: c['photo_url'] as String?,
-                            calleeId: c['profile_id'] as String?,
-                            onTileLongPress: () => _showContactOptions(
-                              name: (c['contact_name'] as String?) ?? '',
-                              phone: (c['contact_phone'] as String?) ?? '',
-                            ),
-                          ),
-                      if (serverOnly.isNotEmpty) ...[
-                        _SectionTitle(dark: widget.dark, text: t('results')),
-                        for (final r in serverOnly)
-                          PersonTile(
-                            dark: widget.dark,
-                            // Règle WhatsApp : un utilisateur non enregistré
-                            // s'affiche par son numéro, jamais son display_name public.
-                            name: (r['phone'] as String?) ?? '',
-                            phone: (r['phone'] as String?) ?? '',
-                            photoUrl: r['photo_url'] as String?,
-                            calleeId: r['id'] as String?,
-                            onQuickSave: () => safePush(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => NewContactPage(
-                                  dark: widget.dark,
-                                  initialPhone: (r['phone'] as String?) ?? '',
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                      // Kontak telefòn yo, jan WhatsApp: sa ki sou
-                      // Ken Messenger anwo (ekri nòmalman, san
-                      // anrejistre anvan), sa ki pa sou li anba
-                      // ak Envite bò chak. Kontak anrejistre yo
-                      // pa double, statut yo pa louvri pou yo.
-                      ValueListenableBuilder<PhoneContactsState>(
-                        valueListenable: PhoneContactsService.instance.state,
-                        builder: (context, phoneState, _) {
-                          if (!phoneState.loaded) {
-                            return const SizedBox.shrink();
-                          }
-                          if (phoneState.permission !=
-                              PhoneContactsPermission.granted) {
-                            // Kat otorizasyon an anlè, anba rechèch la.
-                            return const SizedBox.shrink();
-                          }
-                          final savedPhones = contacts
-                              .map((c) => c['contact_phone']?.toString() ?? '')
-                              .where((phone) => phone.isNotEmpty)
-                              .toSet();
-                          final visible = filterPhoneContacts(
-                            phoneState.entries,
-                            _query,
-                          )
-                              .where(
-                                (e) => !hiddenOthers.contains(e.profileId),
+                            ]),
+                          ],
+                          ValueListenableBuilder<PhoneContactsState>(
+                            valueListenable:
+                                PhoneContactsService.instance.state,
+                            builder: (context, phoneState, _) {
+                              if (!phoneState.loaded ||
+                                  phoneState.permission !=
+                                      PhoneContactsPermission.granted) {
+                                return const SliverToBoxAdapter(
+                                    child: SizedBox.shrink());
+                              }
+                              final savedPhones = contacts
+                                  .map((c) =>
+                                      c['contact_phone']?.toString() ?? '')
+                                  .where((phone) => phone.isNotEmpty)
+                                  .toSet();
+                              final visible = filterPhoneContacts(
+                                phoneState.entries,
+                                _query,
                               )
-                              .toList();
-                          final sections =
-                              splitPhoneContacts(visible, savedPhones);
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (sections.onKen.isNotEmpty) ...[
-                                _SectionTitle(
-                                  dark: widget.dark,
-                                  text:
-                                      '${t('onKenMessenger')} (${sections.onKen.length})',
-                                ),
-                                for (final entry in sections.onKen)
-                                  PersonTile(
-                                    dark: widget.dark,
-                                    name: entry.name,
-                                    phone: entry.phone,
-                                    photoUrl: entry.photoUrl,
-                                    calleeId: entry.profileId,
-                                    onQuickSave: () => safePush(
-                                      context,
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => NewContactPage(
+                                  .where(
+                                    (e) => !hiddenOthers.contains(e.profileId),
+                                  )
+                                  .toList();
+                              final sections =
+                                  splitPhoneContacts(visible, savedPhones);
+                              return SliverMainAxisGroup(
+                                slivers: [
+                                  if (sections.onKen.isNotEmpty) ...[
+                                    SliverPersistentHeader(
+                                      pinned: true,
+                                      delegate: _StickySectionHeader(
+                                        dark: widget.dark,
+                                        text:
+                                            '${t('onKenMessenger')} (${sections.onKen.length})',
+                                      ),
+                                    ),
+                                    groupedSliver([
+                                      for (final entry in sections.onKen)
+                                        PersonTile(
                                           dark: widget.dark,
-                                          initialPhone: entry.phone,
-                                          initialName: entry.name,
+                                          grouped: true,
+                                          compactActions: true,
+                                          name: entry.name,
+                                          phone: entry.phone,
+                                          photoUrl: entry.photoUrl,
+                                          calleeId: entry.profileId,
+                                          onQuickSave: () => safePush(
+                                            context,
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => NewContactPage(
+                                                dark: widget.dark,
+                                                initialPhone: entry.phone,
+                                                initialName: entry.name,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ]),
+                                  ],
+                                  if (sections.invite.isNotEmpty) ...[
+                                    SliverPersistentHeader(
+                                      pinned: true,
+                                      delegate: _StickySectionHeader(
+                                        dark: widget.dark,
+                                        text:
+                                            '${t('inviteOnKenMessenger')} (${sections.invite.length})',
+                                      ),
+                                    ),
+                                    groupedSliver([
+                                      for (final entry in sections.invite)
+                                        KenPressScale(
+                                          child: _InviteTile(
+                                            dark: widget.dark,
+                                            entry: entry,
+                                            grouped: true,
+                                          ),
+                                        ),
+                                    ]),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                          SliverToBoxAdapter(
+                            child: SizedBox(
+                              height:
+                                  110 + MediaQuery.paddingOf(context).bottom,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (railLetters.length > 3)
+                        Positioned(
+                          right: 3,
+                          top: 70,
+                          bottom: 110,
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final letter in railLetters)
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      if (!_scroll.hasClients ||
+                                          railNames.isEmpty) {
+                                        return;
+                                      }
+                                      final index = railNames.indexWhere(
+                                        (name) =>
+                                            name.trim().isNotEmpty &&
+                                            name
+                                                    .trim()
+                                                    .characters
+                                                    .first
+                                                    .toUpperCase() ==
+                                                letter,
+                                      );
+                                      if (index < 0) return;
+                                      final max =
+                                          _scroll.position.maxScrollExtent;
+                                      _scroll.animateTo(
+                                        max * index / railNames.length,
+                                        duration:
+                                            kenMotionDuration(context, 220),
+                                        curve: Curves.easeOutCubic,
+                                      );
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 5, vertical: 1.5),
+                                      child: Text(
+                                        letter,
+                                        style: TextStyle(
+                                          fontFamily: 'Roboto',
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: const Color(0xFF2F7CF6),
                                         ),
                                       ),
                                     ),
                                   ),
                               ],
-                              if (sections.invite.isNotEmpty) ...[
-                                _SectionTitle(
-                                  dark: widget.dark,
-                                  text:
-                                      '${t('inviteOnKenMessenger')} (${sections.invite.length})',
-                                ),
-                                for (final entry in sections.invite)
-                                  _InviteTile(
-                                    dark: widget.dark,
-                                    entry: entry,
-                                  ),
-                              ],
-                            ],
-                          );
-                        },
-                      ),
+                            ),
+                          ),
+                        ),
                     ],
                   );
                 },
@@ -1797,85 +2060,142 @@ class _NewContactPageState extends State<NewContactPage> {
           style: TextStyle(fontWeight: FontWeight.w800, color: p.fg),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
-        children: [
-          TextField(
-            controller: _name,
-            autofocus: true,
-            textCapitalization: TextCapitalization.words,
-            textInputAction: TextInputAction.next,
-            style: TextStyle(color: p.fg, fontSize: 16.5),
-            decoration: _decoration(p, t('name'), Icons.person_outline),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              CountryCodeButton(
-                country: _country,
-                onChanged: widget.editing
-                    ? (_) {}
-                    : (c) {
-                        setState(() => _country = c);
-                        _scheduleCheck();
-                      },
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _phone,
-                  readOnly: widget.editing,
-                  onChanged: (_) => _scheduleCheck(),
-                  keyboardType: TextInputType.phone,
-                  style: TextStyle(color: p.fg, fontSize: 16.5),
-                  decoration: _decoration(p, t('phone'), Icons.phone_outlined),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              style: TextStyle(color: p.fg, fontSize: 16.5),
+              decoration: _decoration(p, t('name'), Icons.person_outline),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                CountryCodeButton(
+                  country: _country,
+                  onChanged: widget.editing
+                      ? (_) {}
+                      : (c) {
+                          setState(() => _country = c);
+                          _scheduleCheck();
+                        },
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _phone,
+                    readOnly: widget.editing,
+                    onChanged: (_) => _scheduleCheck(),
+                    keyboardType: TextInputType.phone,
+                    style: TextStyle(
+                        color: p.fg, fontSize: 16.5, fontFamily: 'Roboto'),
+                    decoration:
+                        _decoration(p, t('phone'), Icons.phone_outlined),
+                  ),
+                ),
+              ],
+            ),
+            _buildCheckResult(t, p),
+            const SizedBox(height: 22),
+            KenPressScale(
+              child: SizedBox(
+                height: 56,
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          t('save'),
+                          style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                 ),
               ),
-            ],
-          ),
-          _buildCheckResult(t, p),
-          const SizedBox(height: 22),
-          SizedBox(
-            height: 56,
-            child: FilledButton(
-              onPressed: _saving ? null : _save,
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.black,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(28),
-                ),
+            ),
+            const SizedBox(height: 22),
+            // Kat eksplikasyon: sa k pase vre lè w anrejistre yon
+            // kontak (verifikasyon sèvè a, pwofil la, envitasyon an).
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+              decoration: BoxDecoration(
+                color: p.card,
+                borderRadius: BorderRadius.circular(22),
               ),
-              child: _saving
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Text(
-                      t('save'),
-                      style: const TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w700,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t('newContactInfoTitle'),
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final (icon, key) in [
+                    (Icons.search_rounded, 'newContactInfoCheck'),
+                    (Icons.person_outline_rounded, 'newContactInfoFound'),
+                    (Icons.send_rounded, 'newContactInfoInvite'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(icon, size: 19, color: const Color(0xFF2F7CF6)),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Text(
+                              t(key),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                height: 1.35,
+                                fontFamily: 'Roboto',
+                                color: p.sub,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                ],
+              ),
             ),
-          ),
-          if (_saved != null) ...[
-            const SizedBox(height: 30),
-            _SectionTitle(dark: widget.dark, text: t('contactSaved')),
-            PersonTile(
-              dark: widget.dark,
-              name: _saved!['name'] as String,
-              phone: _saved!['phone'] as String,
-              photoUrl: _saved!['photo_url'] as String?,
-              calleeId: _saved!['profile_id'] as String?,
-            ),
+            if (_saved != null) ...[
+              const SizedBox(height: 30),
+              _SectionTitle(dark: widget.dark, text: t('contactSaved')),
+              PersonTile(
+                dark: widget.dark,
+                name: _saved!['name'] as String,
+                phone: _saved!['phone'] as String,
+                photoUrl: _saved!['photo_url'] as String?,
+                calleeId: _saved!['profile_id'] as String?,
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1991,188 +2311,191 @@ class PersonProfilePage extends StatelessWidget {
                   ),
                 ],
               ),
-              body: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                children: [
-                  // Kat idantite: foto, non, nimewo — gwoupe, san espas initil.
-                  _Rise(
-                    index: 0,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 22,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.card,
-                        borderRadius: BorderRadius.circular(28),
-                      ),
-                      child: Column(
-                        children: [
-                          GestureDetector(
-                            onTap: livePhoto == null
-                                ? null
-                                : () => safePush(
-                                      context,
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => FullPhotoPage(
-                                          dark: dark,
-                                          name: displayName,
-                                          photoUrl: livePhoto,
-                                        ),
-                                      ),
-                                    ),
-                            child: Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  colors: [
-                                    Color(0xFF2F7CF6),
-                                    Color(0xFF8B7CF0)
-                                  ],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                              ),
-                              child: PersonAvatar(
-                                name: displayName,
-                                radius: 46,
-                                photoUrl: livePhoto,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          LiveAdminNameRow(
-                            userId: calleeId,
-                            name: displayName,
-                            alignment: MainAxisAlignment.center,
-                            badgeSize: 22,
-                            style: TextStyle(
-                              fontSize: 23,
-                              fontWeight: FontWeight.w800,
-                              color: p.fg,
-                            ),
-                          ),
-                          ValueListenableBuilder<Set<String>>(
-                            valueListenable:
-                                AdminService.instance.adminIdsNotifier,
-                            builder: (context, adminIds, _) =>
-                                calleeId != null && adminIds.contains(calleeId)
-                                    ? Padding(
-                                        padding: const EdgeInsets.only(top: 3),
-                                        child: Text(
-                                          t('founderAdmin'),
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: adminBlue,
+              body: SafeArea(
+                top: false,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                  children: [
+                    // Kat idantite: foto, non, nimewo — gwoupe, san espas initil.
+                    _Rise(
+                      index: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 18,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.card,
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              onTap: livePhoto == null
+                                  ? null
+                                  : () => safePush(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => FullPhotoPage(
+                                            dark: dark,
+                                            name: displayName,
+                                            photoUrl: livePhoto,
                                           ),
                                         ),
-                                      )
-                                    : const SizedBox.shrink(),
-                          ),
-                          if (calleeId != null) IntroPill(userId: calleeId!),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: p.bg,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.phone_outlined,
-                                  size: 15,
-                                  color: p.sub,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  subtitle,
-                                  style: TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: p.sub,
+                                      ),
+                              child: Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      Color(0xFF2F7CF6),
+                                      Color(0xFF8B7CF0)
+                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
                                   ),
                                 ),
-                              ],
+                                child: PersonAvatar(
+                                  name: displayName,
+                                  radius: 42,
+                                  photoUrl: livePhoto,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 14),
+                            LiveAdminNameRow(
+                              userId: calleeId,
+                              name: displayName,
+                              alignment: MainAxisAlignment.center,
+                              badgeSize: 22,
+                              style: TextStyle(
+                                fontSize: 23,
+                                fontWeight: FontWeight.w800,
+                                color: p.fg,
+                              ),
+                            ),
+                            ValueListenableBuilder<Set<String>>(
+                              valueListenable:
+                                  AdminService.instance.adminIdsNotifier,
+                              builder: (context, adminIds, _) => calleeId !=
+                                          null &&
+                                      adminIds.contains(calleeId)
+                                  ? Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Text(
+                                        t('founderAdmin'),
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: adminBlue,
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                            if (calleeId != null) IntroPill(userId: calleeId!),
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.bg,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.phone_outlined,
+                                    size: 15,
+                                    color: p.sub,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    subtitle,
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: 'Roboto',
+                                      color: p.sub,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  // Aksyon yo gwoupe nan yon sèl kat.
-                  _Rise(
-                    index: 1,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      decoration: BoxDecoration(
-                        color: p.card,
-                        borderRadius: BorderRadius.circular(28),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _ProfileAction(
-                              dark: dark,
-                              icon: Icons.chat_bubble_rounded,
-                              label: t('message'),
-                              color: const Color(0xFF8B7CF0),
-                              onTap: () => openChat(
-                                context,
-                                dark: dark,
-                                name: displayName,
-                                phone: phone,
-                                photoUrl: livePhoto,
-                                otherId: calleeId,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: _ProfileAction(
-                              dark: dark,
-                              icon: Icons.call_rounded,
-                              label: t('call'),
-                              color: const Color(0xFF22C55E),
-                              onTap: () => CallService.instance.startCall(
-                                context: context,
-                                callType: CallType.audio,
-                                phone: phone,
-                                calleeId: calleeId,
-                                displayName: displayName,
-                                photoUrl: livePhoto,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: _ProfileAction(
-                              dark: dark,
-                              icon: Icons.videocam_rounded,
-                              label: t('video'),
-                              color: const Color(0xFF2F7CF6),
-                              onTap: () => CallService.instance.startCall(
-                                context: context,
-                                callType: CallType.video,
-                                phone: phone,
-                                calleeId: calleeId,
-                                displayName: displayName,
-                                photoUrl: livePhoto,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  ...[
                     const SizedBox(height: 14),
-                    // Opsyon yo klase nan yon lis pwòp, pa gwo bouton.
+                    // Aksyon yo gwoupe nan yon sèl kat.
+                    _Rise(
+                      index: 1,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        decoration: BoxDecoration(
+                          color: p.card,
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _ProfileAction(
+                                dark: dark,
+                                icon: Icons.chat_bubble_rounded,
+                                label: t('message'),
+                                color: const Color(0xFF8B7CF0),
+                                onTap: () => openChat(
+                                  context,
+                                  dark: dark,
+                                  name: displayName,
+                                  phone: phone,
+                                  photoUrl: livePhoto,
+                                  otherId: calleeId,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ProfileAction(
+                                dark: dark,
+                                icon: Icons.call_rounded,
+                                label: t('call'),
+                                color: const Color(0xFF22C55E),
+                                onTap: () => CallService.instance.startCall(
+                                  context: context,
+                                  callType: CallType.audio,
+                                  phone: phone,
+                                  calleeId: calleeId,
+                                  displayName: displayName,
+                                  photoUrl: livePhoto,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ProfileAction(
+                                dark: dark,
+                                icon: Icons.videocam_rounded,
+                                label: t('video'),
+                                color: const Color(0xFF2F7CF6),
+                                onTap: () => CallService.instance.startCall(
+                                  context: context,
+                                  callType: CallType.video,
+                                  phone: phone,
+                                  calleeId: calleeId,
+                                  displayName: displayName,
+                                  photoUrl: livePhoto,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    // Modifye/Anrejistre apa nan pwòp kat li.
                     _Rise(
                       index: 2,
                       child: Container(
@@ -2180,65 +2503,89 @@ class PersonProfilePage extends StatelessWidget {
                           color: p.card,
                           borderRadius: BorderRadius.circular(28),
                         ),
-                        child: Column(
-                          children: [
-                            _OptionRow(
-                              dark: dark,
-                              icon: hasSaved
-                                  ? Icons.edit_outlined
-                                  : Icons.person_add_alt_1_outlined,
-                              label: hasSaved
-                                  ? t('editContactAction')
-                                  : t('saveContactAction'),
-                              color: const Color(0xFF2F7CF6),
-                              onTap: openEdit,
-                            ),
-                            if (hasSaved)
-                              Divider(
-                                height: 1,
-                                indent: 68,
-                                color: darkDivider(dark),
-                              ),
-                            if (hasSaved)
-                              _OptionRow(
-                                dark: dark,
-                                icon: Icons.delete_outline_rounded,
-                                label: t('deleteContact'),
-                                color: const Color(0xFFE5484D),
-                                onTap: () async {
-                                  final deleted = await confirmDeleteContact(
-                                    context,
-                                    dark: dark,
-                                    name: displayName,
-                                    phone: phone,
-                                  );
-                                  if (deleted && context.mounted) {
-                                    safePop(context);
-                                  }
-                                },
-                              ),
-                            if (calleeId != null &&
-                                calleeId != AdminService.instance.myId)
-                              Divider(
-                                height: 1,
-                                indent: 68,
-                                color: darkDivider(dark),
-                              ),
-                            if (calleeId != null &&
-                                calleeId != AdminService.instance.myId)
-                              _OptionRow(
-                                dark: dark,
-                                icon: Icons.flag_outlined,
-                                label: t('report'),
-                                color: const Color(0xFFE5484D),
-                                onTap: () => _reportPerson(context, calleeId!),
-                              ),
-                          ],
+                        child: _OptionRow(
+                          dark: dark,
+                          icon: hasSaved
+                              ? Icons.edit_outlined
+                              : Icons.person_add_alt_1_outlined,
+                          label: hasSaved
+                              ? t('editContactAction')
+                              : t('saveContactAction'),
+                          color: const Color(0xFF2F7CF6),
+                          onTap: openEdit,
                         ),
                       ),
                     ),
+                    if (hasSaved ||
+                        (calleeId != null &&
+                            calleeId != AdminService.instance.myId)) ...[
+                      const SizedBox(height: 16),
+                      // Ti mo diskrè sèlman (lòd Kendy 2026-12-26):
+                      // pa gwo tit « Zòn Danje » ankò.
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 8),
+                        child: Text(
+                          t('contactOptionsLabel'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: 'Roboto',
+                            color: p.fg.withValues(alpha: 0.45),
+                          ),
+                        ),
+                      ),
+                      _Rise(
+                        index: 3,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: p.card,
+                            borderRadius: BorderRadius.circular(28),
+                          ),
+                          child: Column(
+                            children: [
+                              if (hasSaved)
+                                _OptionRow(
+                                  dark: dark,
+                                  icon: Icons.delete_outline_rounded,
+                                  label: t('deleteContact'),
+                                  color: const Color(0xFFE5484D),
+                                  onTap: () async {
+                                    final deleted = await confirmDeleteContact(
+                                      context,
+                                      dark: dark,
+                                      name: displayName,
+                                      phone: phone,
+                                    );
+                                    if (deleted && context.mounted) {
+                                      safePop(context);
+                                    }
+                                  },
+                                ),
+                              if (hasSaved &&
+                                  calleeId != null &&
+                                  calleeId != AdminService.instance.myId)
+                                Divider(
+                                  height: 1,
+                                  indent: 68,
+                                  color: darkDivider(dark),
+                                ),
+                              if (calleeId != null &&
+                                  calleeId != AdminService.instance.myId)
+                                _OptionRow(
+                                  dark: dark,
+                                  icon: Icons.flag_outlined,
+                                  label: t('report'),
+                                  color: const Color(0xFFE5484D),
+                                  onTap: () =>
+                                      _reportPerson(context, calleeId!),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             );
           },
@@ -2711,9 +3058,17 @@ class _DialerPageState extends State<DialerPage> {
           ),
           child: Column(
             children: [
+              // Blòk la desann yon ti kras vètikalman: li pa kole
+              // anlè ankò ak gwo vid anba a, epi li pa kole anba
+              // nèt non plis. Espas la swiv wotè ekran an, epi
+              // paj la rete defilabl si klavye a louvri.
+              SizedBox(
+                height: (MediaQuery.sizeOf(context).height * 0.12)
+                    .clamp(24.0, 120.0),
+              ),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 10),
                 decoration: BoxDecoration(
                   color: p.field,
                   borderRadius: BorderRadius.circular(18),
@@ -2737,7 +3092,7 @@ class _DialerPageState extends State<DialerPage> {
                     ),
                     const SizedBox(height: 4),
                     SizedBox(
-                      height: 40,
+                      height: 36,
                       child: Center(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
@@ -2745,8 +3100,9 @@ class _DialerPageState extends State<DialerPage> {
                             _number.isEmpty ? '—' : _number,
                             maxLines: 1,
                             style: TextStyle(
-                              fontSize: 32,
+                              fontSize: 30,
                               fontWeight: FontWeight.w800,
+                              fontFamily: 'Roboto',
                               color: _number.isEmpty ? p.sub : p.fg,
                               letterSpacing: 1.2,
                             ),
@@ -2795,7 +3151,7 @@ class _DialerPageState extends State<DialerPage> {
                 children: [
                   for (var row = 0; row < 4; row++)
                     SizedBox(
-                      height: 76,
+                      height: 68,
                       child: Row(
                         children: [
                           for (var col = 0; col < 3; col++)
@@ -2812,29 +3168,40 @@ class _DialerPageState extends State<DialerPage> {
                     ),
                 ],
               ),
-              const SizedBox(height: 18),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              const SizedBox(height: 14),
+              // Yerachi klè: Apèl se aksyon prensipal la (vèt,
+              // plen lajè); Videyo ak Mesaj segondè, pi lejè.
+              _DialButton(
+                label: t('call'),
+                icon: Icons.call_rounded,
+                color: const Color(0xFF22C55E),
+                height: 58,
+                onTap: () => _startDialerCall(CallType.audio),
+              ),
+              const SizedBox(height: 10),
+              Row(
                 children: [
-                  _DialButton(
-                    label: t('call'),
-                    icon: Icons.call_rounded,
-                    color: const Color(0xFF22C55E),
-                    onTap: () => _startDialerCall(CallType.audio),
+                  Expanded(
+                    child: _DialButton(
+                      label: t('video'),
+                      icon: Icons.videocam_rounded,
+                      color: const Color(0xFF2F7CF6)
+                          .withValues(alpha: widget.dark ? 0.22 : 0.12),
+                      foreground: const Color(0xFF2F7CF6),
+                      height: 50,
+                      onTap: () => _startDialerCall(CallType.video),
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  _DialButton(
-                    label: t('video'),
-                    icon: Icons.videocam_rounded,
-                    color: const Color(0xFF2F7CF6),
-                    onTap: () => _startDialerCall(CallType.video),
-                  ),
-                  const SizedBox(height: 10),
-                  _DialButton(
-                    label: t('message'),
-                    icon: Icons.chat_bubble_rounded,
-                    color: Colors.black,
-                    onTap: _action,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _DialButton(
+                      label: t('message'),
+                      icon: Icons.chat_bubble_rounded,
+                      color: p.field,
+                      foreground: p.fg,
+                      height: 50,
+                      onTap: _action,
+                    ),
                   ),
                 ],
               ),
@@ -2852,11 +3219,15 @@ class _DialButton extends StatefulWidget {
     required this.icon,
     required this.color,
     required this.onTap,
+    this.foreground = Colors.white,
+    this.height = 56,
   });
 
   final String label;
   final IconData icon;
   final Color color;
+  final Color foreground;
+  final double height;
   final VoidCallback onTap;
 
   @override
@@ -2873,24 +3244,25 @@ class _DialButtonState extends State<_DialButton> {
       onPointerUp: (_) => setState(() => _pressed = false),
       onPointerCancel: (_) => setState(() => _pressed = false),
       child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
+        scale: _pressed && kenMotionEnabled(context) ? 0.97 : 1,
+        duration: kenMotionDuration(context, 200),
+        curve: Curves.easeOutCubic,
         child: SizedBox(
-          height: 56,
+          width: double.infinity,
+          height: widget.height,
           child: FilledButton.icon(
             onPressed: widget.onTap,
             onHover: (_) {},
             style: FilledButton.styleFrom(
               backgroundColor: widget.color,
-              foregroundColor: Colors.white,
+              foregroundColor: widget.foreground,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(28),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ).copyWith(
               overlayColor: WidgetStatePropertyAll(
-                Colors.white.withValues(alpha: 0.18),
+                widget.foreground.withValues(alpha: 0.14),
               ),
             ),
             icon: Icon(widget.icon, size: 20),
@@ -2937,18 +3309,21 @@ class _DialKeyState extends State<_DialKey> {
       color: Colors.transparent,
       child: InkWell(
         onTap: widget.onTap,
-        onTapDown: (_) => setState(() => _pressed = true),
+        onTapDown: (_) {
+          HapticFeedback.selectionClick();
+          setState(() => _pressed = true);
+        },
         onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
         borderRadius: BorderRadius.circular(24),
         splashColor: p.fg.withValues(alpha: 0.08),
         highlightColor: p.fg.withValues(alpha: 0.05),
         child: AnimatedScale(
-          scale: _pressed ? 0.86 : 1,
-          duration: const Duration(milliseconds: 110),
-          curve: Curves.easeOut,
+          scale: _pressed && kenMotionEnabled(context) ? 0.92 : 1,
+          duration: kenMotionDuration(context, 200),
+          curve: Curves.easeOutCubic,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
+            duration: kenMotionDuration(context, 200),
             margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             decoration: BoxDecoration(
               color: _pressed ? p.field : Colors.transparent,
@@ -2963,8 +3338,9 @@ class _DialKeyState extends State<_DialKey> {
                   Text(
                     widget.digit,
                     style: TextStyle(
-                      fontSize: 34,
+                      fontSize: 32,
                       fontWeight: FontWeight.w600,
+                      fontFamily: 'Roboto',
                       color: p.fg,
                     ),
                   ),
@@ -2974,6 +3350,7 @@ class _DialKeyState extends State<_DialKey> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
+                      fontFamily: 'Roboto',
                       color: p.sub,
                       letterSpacing: 2.4,
                     ),

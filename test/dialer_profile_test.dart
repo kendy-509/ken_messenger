@@ -19,11 +19,13 @@ void main() {
     expect(find.text('Appel'), findsOneWidget);
     expect(find.text('Vidéo'), findsOneWidget);
     expect(find.text('Message'), findsOneWidget);
-    // Bouton yo youn anba lòt: Appel anlè, Vidéo anba l, Message anba nèt
+    // Yerachi: Appel prensipal anlè plen lajè, Vidéo ak
+    // Message segondè an ranje anba l, menm wotè.
     final appelY = tester.getTopLeft(find.text('Appel')).dy;
     final videoY = tester.getTopLeft(find.text('Vidéo')).dy;
     final messageY = tester.getTopLeft(find.text('Message')).dy;
-    expect(appelY < videoY && videoY < messageY, isTrue);
+    expect(appelY < videoY, isTrue);
+    expect((videoY - messageY).abs(), lessThan(2));
 
     // Klavye paj la ekri nan chan an
     await tester.tap(find.text('5'));

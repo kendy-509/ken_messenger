@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -459,8 +460,9 @@ class ContactSoundOption {
     required this.vibrationPattern,
   });
 
-  /// Id ki sove nan prefs yo: 'defaut', 'cloche', 'doux', 'vif',
-  /// 'double', 'silencieux'.
+  /// Id ki sove nan prefs yo: 'defaut', 2 son modèn Ken yo
+  /// ('ken_marimba', 'ken_kristal'), 'silencieux'.
+  /// Ansyen id yo tonbe sou 'defaut'.
   final String id;
   final String label;
   final String subtitle;
@@ -487,60 +489,56 @@ class ContactSoundLogic {
 
   static const String _notificationUri =
       'content://settings/system/notification_sound';
-  static const String _ringtoneUri = 'content://settings/system/ringtone';
-  static const String _alarmUri = 'content://settings/system/alarm_alert';
 
-  /// Pa defò + 4 son + silencieux, nan lòd sheet la.
+  /// Son siyati Ken Messenger la (res/raw/ken_notification.wav,
+  /// de nòt pwòp « Ken! », ~22 KB).
+  static const String kenSoundUri =
+      'android.resource://com.kendy.ken_messenger/raw/ken_notification';
+
+  /// 2 son modèn Ken yo (res/raw/ken_sound_*.wav): chak koupe
+  /// kout a 1,3 segond ak fondu soti dous, pou yo pa dire twòp
+  /// ni depase limit la sou telefòn lan.
+  static const String kenMarimbaUri =
+      'android.resource://com.kendy.ken_messenger/raw/ken_sound_marimba';
+  static const String kenKristalUri =
+      'android.resource://com.kendy.ken_messenger/raw/ken_sound_kristal';
+
+  /// 4 opsyon sèlman, nan lòd sheet la: Pa defò (son siyati
+  /// Ken an) + Marimba + Kristal + Silansye an dènye, nan
+  /// menm fòm bottom sheet orijinal la.
   static const List<ContactSoundOption> options = [
     ContactSoundOption(
       id: defaultId,
       label: 'Par défaut',
       subtitle: 'Le son habituel de Ken Messenger',
-      channelId: 'ken_messages', // chanèl mesaj ki deja egziste a
+      // Chanèl vèsyone: son yon chanèl Android pa ka chanje
+      // apre kreyasyon l, ansyen 'ken_messages' la te kreye ak
+      // son sistèm lan. Nouvo chanèl la pote son Ken an.
+      channelId: 'ken_messages_v2',
       channelName: 'Messages',
-      soundUri: null,
+      soundUri: kenSoundUri,
       playSound: true,
       vibrationPattern: [0, 250, 250, 250],
     ),
     ContactSoundOption(
-      id: 'cloche',
-      label: 'Cloche',
-      subtitle: 'Sonnerie du téléphone, vibration longue',
-      channelId: 'ken_sound_cloche',
-      channelName: 'Ken Messenger · Cloche',
-      soundUri: _ringtoneUri,
+      id: 'ken_marimba',
+      label: 'Ken Marimba',
+      subtitle: 'Marimba twopikal kout',
+      channelId: 'ken_sound_ken_marimba',
+      channelName: 'Ken Messenger · Marimba',
+      soundUri: kenMarimbaUri,
       playSound: true,
-      vibrationPattern: [0, 400, 200, 400],
+      vibrationPattern: [0, 150, 100, 150],
     ),
     ContactSoundOption(
-      id: 'doux',
-      label: 'Doux',
-      subtitle: 'Notification discrète, courte vibration',
-      channelId: 'ken_sound_doux',
-      channelName: 'Ken Messenger · Doux',
-      soundUri: _notificationUri,
+      id: 'ken_kristal',
+      label: 'Ken Kristal',
+      subtitle: 'Klòch vè klè kout',
+      channelId: 'ken_sound_ken_kristal',
+      channelName: 'Ken Messenger · Kristal',
+      soundUri: kenKristalUri,
       playSound: true,
       vibrationPattern: [0, 120],
-    ),
-    ContactSoundOption(
-      id: 'vif',
-      label: 'Vif',
-      subtitle: 'Alerte forte, impossible à manquer',
-      channelId: 'ken_sound_vif',
-      channelName: 'Ken Messenger · Vif',
-      soundUri: _alarmUri,
-      playSound: true,
-      vibrationPattern: [0, 300, 150, 300, 150, 300],
-    ),
-    ContactSoundOption(
-      id: 'double',
-      label: 'Double bip',
-      subtitle: 'Deux vibrations courtes',
-      channelId: 'ken_sound_double',
-      channelName: 'Ken Messenger · Double bip',
-      soundUri: _notificationUri,
-      playSound: true,
-      vibrationPattern: [0, 150, 120, 150],
     ),
     ContactSoundOption(
       id: silentId,
@@ -563,6 +561,15 @@ class ContactSoundLogic {
   }
 
   static bool isKnownId(String? id) => options.any((o) => o.id == id);
+
+  /// URI son preview a lè moun chwazi opsyon an nan sheet la:
+  /// pa defò = son siyati Ken Messenger la, silencieux = null
+  /// (pa gen preview), lòt yo = URI son pa yo a.
+  static String? previewUriFor(String? id) {
+    final option = optionById(id);
+    if (!option.playSound) return null;
+    return option.soundUri ?? _notificationUri;
+  }
 
   /// Netwaye kat prefs yo: sèlman id nou konnen yo rete,
   /// 'defaut' pa bezwen sove (se absans la ki vle di defò).
@@ -637,9 +644,27 @@ class ContactSoundService {
     await ensureChannels();
   }
 
-  /// Kreye tout chanèl son yo (yon pa son, silencieux ladan l).
-  /// Chanèl 'ken_messages' la deja kreye pa push_service: nou
-  /// pa re-kreye l isit la pou pa chanje konpòtman l.
+  static const MethodChannel _previewChannel =
+      MethodChannel('ken_messenger/notification_sound');
+
+  /// Jwe preview son an touswit lè moun chwazi l nan sheet la
+  /// (RingtoneManager natif, maksimòm 1,5 segond, nouvo preview
+  /// a kanpe ansyen an).
+  /// Silencieux pa jwe anyen. Echèk preview a pa janm bloke
+  /// chwa a.
+  Future<void> preview(String soundId) async {
+    final uri = ContactSoundLogic.previewUriFor(soundId);
+    if (uri == null) return;
+    try {
+      await _previewChannel.invokeMethod<bool>('play', {'uri': uri});
+    } catch (error) {
+      logError('contactSoundPreview', error);
+    }
+  }
+
+  /// Kreye tout chanèl son yo (yon pa son, silencieux ladan l,
+  /// pa defò a ladan l tou: nouvo chanèl vèsyone
+  /// 'ken_messages_v2' a ak son Ken an).
   Future<void> ensureChannels() async {
     if (_channelsReady) return;
     _channelsReady = true;
@@ -648,7 +673,6 @@ class ContactSoundService {
           AndroidFlutterLocalNotificationsPlugin>();
       if (android == null) return;
       for (final option in ContactSoundLogic.options) {
-        if (option.id == ContactSoundLogic.defaultId) continue;
         await android.createNotificationChannel(
           AndroidNotificationChannel(
             option.channelId,

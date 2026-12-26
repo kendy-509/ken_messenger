@@ -1,8 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'app_settings.dart';
 
 import 'nav.dart';
+import 'ui_polish.dart';
 import 'vag4_service.dart';
 
 /// Vag 4 — Pati B, UI fransè pwòp (menm stil sheet ak Vag 3):
@@ -23,6 +27,7 @@ class _Vag4Sheet extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.children,
+    this.originalSoundStyle = false,
   });
 
   final IconData icon;
@@ -30,17 +35,27 @@ class _Vag4Sheet extends StatelessWidget {
   final String subtitle;
   final List<Widget> children;
 
+  /// Style orijinal sheet son an (referans Kendy 2026-12-26):
+  /// sheet nwa, tèks serif, maj sou kote yo, pa kole anba.
+  final bool originalSoundStyle;
+
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    final dark = originalSoundStyle ||
+        Theme.of(context).brightness == Brightness.dark;
+    final sub = originalSoundStyle
+        ? const Color(0xFFC9C9CE)
+        : (dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93));
+    final font = originalSoundStyle ? 'serif' : null;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+        padding: EdgeInsets.fromLTRB(18, 0, 18, originalSoundStyle ? 28 : 14),
         child: Container(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
           decoration: BoxDecoration(
-            color: dark ? const Color(0xFF17171B) : Colors.white,
+            color: originalSoundStyle
+                ? const Color(0xFF111114)
+                : (dark ? const Color(0xFF17171B) : Colors.white),
             borderRadius: BorderRadius.circular(26),
           ),
           child: SingleChildScrollView(
@@ -65,14 +80,21 @@ class _Vag4Sheet extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      style: const TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(
+                          fontFamily: font,
+                          fontSize: originalSoundStyle ? 20 : 18,
+                          fontWeight: FontWeight.w800,
+                          color: originalSoundStyle ? Colors.white : null),
                     ),
                   ),
                 ]),
                 const SizedBox(height: 6),
                 Text(subtitle,
-                    style: TextStyle(fontSize: 13.5, height: 1.35, color: sub)),
+                    style: TextStyle(
+                        fontFamily: font,
+                        fontSize: originalSoundStyle ? 14.5 : 13.5,
+                        height: 1.35,
+                        color: sub)),
                 const SizedBox(height: 10),
                 ...children,
               ],
@@ -92,6 +114,7 @@ class _ChoiceRow extends StatelessWidget {
     required this.subtitle,
     required this.selected,
     required this.onTap,
+    this.originalSoundStyle = false,
   });
 
   final IconData icon;
@@ -99,43 +122,67 @@ class _ChoiceRow extends StatelessWidget {
   final String subtitle;
   final bool selected;
   final VoidCallback? onTap;
+  final bool originalSoundStyle;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-    return Material(
-      color: selected
-          ? _accent.withValues(alpha: dark ? 0.18 : 0.10)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
+    final dark = originalSoundStyle ||
+        Theme.of(context).brightness == Brightness.dark;
+    final sub = originalSoundStyle
+        ? const Color(0xFFC9C9CE)
+        : (dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93));
+    final font = originalSoundStyle ? 'serif' : null;
+    return KenPressScale(
+      child: Material(
+        color: selected
+            ? (originalSoundStyle
+                ? const Color(0xFF0E3B22)
+                : _accent.withValues(alpha: dark ? 0.18 : 0.10))
+            : Colors.transparent,
         borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          child: Row(children: [
-            Icon(icon, size: 24, color: selected ? _accent : sub),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: 12, vertical: originalSoundStyle ? 14 : 12),
+            child: Row(children: [
+              Icon(icon,
+                  size: 24,
+                  color: selected
+                      ? _accent
+                      : (originalSoundStyle
+                          ? const Color(0xFFB9B9C0)
+                          : sub)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: font,
+                        fontSize: originalSoundStyle ? 16.5 : 15.5,
+                        fontWeight:
+                            selected ? FontWeight.w800 : FontWeight.w600,
+                        color: originalSoundStyle ? Colors.white : null,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(subtitle, style: TextStyle(fontSize: 12.5, color: sub)),
-                ],
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        style: TextStyle(
+                            fontFamily: font,
+                            fontSize: originalSoundStyle ? 13.5 : 12.5,
+                            color: sub)),
+                  ],
+                ),
               ),
-            ),
-            if (selected)
-              const Icon(Icons.check_circle_rounded, color: _accent, size: 24),
-          ]),
+              if (selected)
+                const Icon(Icons.check_circle_rounded,
+                    color: _accent, size: 24),
+            ]),
+          ),
         ),
       ),
     );
@@ -144,8 +191,20 @@ class _ChoiceRow extends StatelessWidget {
 
 void _showError(BuildContext context) {
   ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(content: Text('Une erreur est survenue. Réessayez.')),
+    SnackBar(content: Text(AppSettings.instance.t('error'))),
   );
+}
+
+/// Etikèt son an nan lang aktif la (id yo rete menm jan, lojik
+/// son pa kontak la pa touche).
+(String, String) _soundLabels(String soundId) {
+  final t = AppSettings.instance.t;
+  return switch (soundId) {
+    'ken_marimba' => (t('soundKenMarimba'), t('soundKenMarimbaSub')),
+    'ken_kristal' => (t('soundKenKristal'), t('soundKenKristalSub')),
+    ContactSoundLogic.silentId => (t('soundSilent'), t('soundSilentSub')),
+    _ => (t('soundDefault'), t('soundDefaultSub')),
+  };
 }
 
 // ---------------------------------------------------------------------
@@ -339,23 +398,20 @@ class VoiceSpeedPill extends StatelessWidget {
 
 IconData _soundIcon(String soundId) {
   switch (soundId) {
-    case 'cloche':
-      return Icons.notifications_active_rounded;
-    case 'doux':
-      return Icons.notifications_none_rounded;
-    case 'vif':
-      return Icons.campaign_rounded;
-    case 'double':
-      return Icons.graphic_eq_rounded;
+    case 'ken_marimba':
+      return Icons.piano_outlined;
+    case 'ken_kristal':
+      return Icons.diamond_outlined;
     case ContactSoundLogic.silentId:
-      return Icons.notifications_off_rounded;
+      return Icons.notifications_off_outlined;
     default:
       return Icons.notifications_rounded;
   }
 }
 
-/// Louvri sheet « Son de notification » pou yon kontak: Par
-/// défaut / Cloche / Doux / Vif / Double bip / Silencieux.
+/// Louvri sheet « Son de notification » pou yon kontak:
+/// 4 opsyon sèlman, Par défaut, Marimba, Kristal,
+/// Silencieux an dènye, menm fòm sheet orijinal la.
 /// Tap = sove nan prefs lokal yo + kreye chanèl Android la,
 /// epi fèmen. Retounen id son chwazi a, oswa null si fèmen
 /// san chwazi.
@@ -380,6 +436,10 @@ Future<String?> showContactSoundSheet(
             if (busy) return;
             setState(() => busy = true);
             try {
+              // Preview touswit: moun lan tande son li chwazi a
+              // (pa defò ladan l), apre chwa a sove epi sheet la
+              // fèmen. Silencieux pa jwe anyen.
+              unawaited(ContactSoundService.instance.preview(soundId));
               await ContactSoundService.instance.setSound(contactId, soundId);
               if (sheetContext.mounted) safePop(sheetContext, soundId);
             } catch (_) {
@@ -390,18 +450,21 @@ Future<String?> showContactSoundSheet(
             }
           }
 
+          final t = AppSettings.instance.t;
           return _Vag4Sheet(
+            originalSoundStyle: true,
             icon: Icons.notifications_rounded,
-            title: 'Son de notification',
+            title: t('soundTitle'),
             subtitle: contactName.isEmpty
-                ? 'Choisissez le son pour ce contact.'
-                : 'Choisissez le son pour $contactName.',
+                ? t('soundChooseThis')
+                : t('soundChoose').replaceAll('{name}', contactName),
             children: [
               for (final option in ContactSoundLogic.options)
                 _ChoiceRow(
+                  originalSoundStyle: true,
                   icon: _soundIcon(option.id),
-                  title: option.label,
-                  subtitle: option.subtitle,
+                  title: _soundLabels(option.id).$1,
+                  subtitle: _soundLabels(option.id).$2,
                   selected: current == option.id,
                   onTap: busy ? null : () => unawaited(choose(option.id)),
                 ),
@@ -443,8 +506,8 @@ class _ContactSoundTileState extends State<ContactSoundTile> {
     final option = ContactSoundService.instance.soundFor(widget.contactId);
     return ListTile(
       leading: Icon(_soundIcon(option.id)),
-      title: const Text('Son de notification'),
-      subtitle: Text(option.label),
+      title: Text(AppSettings.instance.t('soundTitle')),
+      subtitle: Text(_soundLabels(option.id).$1),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: () async {
         final chosen = await showContactSoundSheet(
@@ -492,21 +555,26 @@ class _WeakNetworkSwitchTileState extends State<WeakNetworkSwitchTile> {
         return SwitchListTile(
           secondary: Icon(Icons.signal_cellular_alt_rounded, color: fg),
           title: Text(
-            'Réseau faible',
-            style: TextStyle(color: fg, fontWeight: FontWeight.w700),
+            AppSettings.instance.t('weakNetwork'),
+            style: TextStyle(
+                fontFamily: 'Roboto', color: fg, fontWeight: FontWeight.w700),
           ),
           subtitle: Text(
-            'Priorité au texte et aux vocaux. Les vidéos '
-            's\'affichent en aperçu, à charger manuellement.',
+            AppSettings.instance.t('weakNetworkSubtitle'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
+              fontFamily: 'Roboto',
               color: dark ? Colors.white : const Color(0xFF2B2B30),
               fontWeight: FontWeight.w600,
             ),
           ),
           value: enabled,
           activeThumbColor: _accent,
-          onChanged: (value) =>
-              unawaited(WeakNetworkService.instance.setEnabled(value)),
+          onChanged: (value) {
+            HapticFeedback.lightImpact();
+            unawaited(WeakNetworkService.instance.setEnabled(value));
+          },
         );
       },
     );
