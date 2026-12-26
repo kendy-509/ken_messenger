@@ -850,3 +850,100 @@ final Map<String, String> kenEmojiAssets = {
 };
 
 const int kenEmojiCount = 813;
+
+/// --- Token Ken Emoji (koreksyon 2026-12-26, bug ▯▯▯ lòt telefòn) ---
+///
+/// Kòz bug la: panèl la te mete emoji ESTANDA a nan chan tèks la;
+/// font emoji telefòn lòt moun nan pa gen glyph pou nouvo emoji yo,
+/// kidonk chan an te montre kare vid pandan panèl/bul yo (foto 3D)
+/// te parèt byen.
+///
+/// Solisyon an: anndan CHAN TEKS la sèlman, chak emoji katalòg la
+/// vin yon token prive (PUA, 1 karaktè) epi
+/// `KenEmojiTextEditingController.buildTextSpan` rann li kòm foto
+/// 3D a (WidgetSpan). Yon sèl karaktè = kisè/seleksyon/efase rete
+/// egzak. Lè mesaj la VOYE, token yo tounen emoji estanda
+/// ([decodeKenEmojiTokens]): sèvè a, preview lis la, notifikasyon
+/// yo ak ansyen vèsyon app la pa janm wè token PUA a; lòt bò a rann
+/// 3D a apati emoji estanda a (bul sèl + anndan tèks melanje).
+/// Token yo pa janm dwe soti nan chan ekriti a.
+const int kenEmojiTokenBase = 0xE000;
+
+/// Tout emoji katalòg la nan lòd kategori yo (lòd la fiks: li bay
+/// nimewo token an; pa re-òdone kategori yo san panse token yo).
+final List<KenEmojiEntry> kenEmojiEntries = [
+  for (final entries in kenEmojiCategories.values) ...entries,
+];
+
+final Map<String, int> _kenEmojiIndex = {
+  for (var i = 0; i < kenEmojiEntries.length; i++) kenEmojiEntries[i].emoji: i,
+};
+
+/// Token PUA a pou [emoji], oswa null si l pa nan katalòg la.
+String? kenEmojiTokenFor(String emoji) {
+  final bare = emoji.replaceAll('\u{FE0F}', '');
+  final i = _kenEmojiIndex[emoji] ??
+      _kenEmojiIndex[bare] ??
+      _kenEmojiIndex['$bare\u{FE0F}'];
+  return i == null ? null : String.fromCharCode(kenEmojiTokenBase + i);
+}
+
+/// Antre katalòg la dèyè yon token, oswa null si se pa yon token.
+KenEmojiEntry? kenEmojiEntryForToken(String token) {
+  if (token.length != 1) return null;
+  final i = token.codeUnitAt(0) - kenEmojiTokenBase;
+  return (i >= 0 && i < kenEmojiEntries.length) ? kenEmojiEntries[i] : null;
+}
+
+bool isKenEmojiToken(String char) => kenEmojiEntryForToken(char) != null;
+
+/// Token yo -> emoji estanda (voye mesaj, preview, notifikasyon,
+/// brouillon sove). Tèks san token pase jan l ye a.
+String decodeKenEmojiTokens(String text) {
+  final has = text.codeUnits.any((u) =>
+      u >= kenEmojiTokenBase && u < kenEmojiTokenBase + kenEmojiEntries.length);
+  if (!has) return text;
+  final out = StringBuffer();
+  for (var i = 0; i < text.length; i++) {
+    out.write(kenEmojiEntryForToken(text[i])?.emoji ?? text[i]);
+  }
+  return out.toString();
+}
+
+/// Emoji estanda katalòg yo -> token (remete brouillon nan chan an,
+/// remete tèks la apre echèk voye). Pi long sekans lan an premye
+/// (ZWJ yo), varyant san FE0F la rekonèt tou.
+String encodeKenEmojiTokens(String text) {
+  var out = text;
+  for (final entry in _kenEmojiByLengthDesc) {
+    final token =
+        String.fromCharCode(kenEmojiTokenBase + _kenEmojiIndex[entry.emoji]!);
+    if (out.contains(entry.emoji)) out = out.replaceAll(entry.emoji, token);
+    final bare = entry.emoji.replaceAll('\u{FE0F}', '');
+    if (bare != entry.emoji && out.contains(bare)) {
+      out = out.replaceAll(bare, token);
+    }
+  }
+  return out;
+}
+
+final List<KenEmojiEntry> _kenEmojiByLengthDesc = [...kenEmojiEntries]
+  ..sort((a, b) => b.emoji.length.compareTo(a.emoji.length));
+
+/// Asset 3D a pou yon sekans emoji [emoji] (ak/san FE0F), oswa null.
+String? kenEmojiAssetFor(String emoji) {
+  final bare = emoji.replaceAll('\u{FE0F}', '');
+  return kenEmojiAssets[emoji] ??
+      kenEmojiAssets[bare] ??
+      kenEmojiAssets['$bare\u{FE0F}'];
+}
+
+/// Modèl regex tout emoji katalòg yo (pi long sekans lan an
+/// premye, varyant san FE0F ladan l) pou rann 3D anndan tèks.
+final RegExp kenEmojiPattern = RegExp(
+  [
+    for (final e in _kenEmojiByLengthDesc) e.emoji,
+    for (final e in _kenEmojiByLengthDesc)
+      if (e.emoji.contains('\u{FE0F}')) e.emoji.replaceAll('\u{FE0F}', ''),
+  ].toSet().map(RegExp.escape).join('|'),
+);

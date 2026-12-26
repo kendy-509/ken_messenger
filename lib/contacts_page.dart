@@ -14,6 +14,7 @@ import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
 import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'vag3_service.dart';
 import 'vag3_widgets.dart';
 import 'skeleton.dart';
@@ -365,8 +366,10 @@ Future<void> openChat(
   }
 }
 
-/// Foto an sèk ki pa flache: imaj la rete nan kach memwa a epi
-/// li parèt touswit, san lèt la parèt anvan l.
+/// Foto an sèk ki pa flache: foto a si genyen, sinon silwèt moun
+/// nan ([KenAvatar]) — pa janm lèt inisyal ankò (2026-12-26).
+/// Lis diskisyon, header chat, ti avatar bò bul, kontak, pwofil,
+/// apèl: tout pase isit la.
 class PersonAvatar extends StatelessWidget {
   const PersonAvatar({
     super.key,
@@ -375,75 +378,27 @@ class PersonAvatar extends StatelessWidget {
     this.photoUrl,
     this.openOnTap = false,
     this.showPersonIcon = false,
+    this.dark,
   });
 
+  /// Non an rete pou ouvèti foto a; li pa janm parèt kòm lèt.
   final String name;
   final double radius;
   final String? photoUrl;
 
   /// Foto pwofil klikab epi ouvrab an gran plan (zoum ak men).
-  /// Aktive toupatou foto a parèt, eksepte sèk statut yo (tape =
-  /// gade statut la), ekran apèl la ak ekran verrouillage la.
   final bool openOnTap;
 
-  /// Kontak san non (nimewo sèlman): ikòn moun olye premye
-  /// karaktè nimewo a (« + »).
+  /// Ansyen drapo « ikòn moun olye inisyal » la: silwèt la se
+  /// defo a kounya pou tout moun, drapo a rete pou konpatibilite.
   final bool showPersonIcon;
+
+  /// Mòd nwa a; null = swiv reglaj app la.
+  final bool? dark;
 
   @override
   Widget build(BuildContext context) {
-    final Widget initial = showPersonIcon
-        ? Icon(
-            Icons.person_rounded,
-            color: Colors.white,
-            size: radius * 1.05,
-          )
-        : Text(
-            (name.trim().isEmpty ? 'K' : name.trim())
-                .characters
-                .first
-                .toUpperCase(),
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: radius * 0.72,
-            ),
-          );
-    // Kach disk + dekodaj limite (avatar ~120px): relouvri app la
-    // pa re-telechaje foto a, defile a pa dekode plen gwosè.
-    const pastel = [
-      Color(0xFF7C8CF8),
-      Color(0xFF38B2AC),
-      Color(0xFFFF8A75),
-      Color(0xFFF2B84B),
-      Color(0xFF8B7CF0),
-      Color(0xFF4FA3E3),
-      Color(0xFF66BB8A),
-      Color(0xFFE5739B),
-    ];
-    final seed = name.trim().toLowerCase().codeUnits.fold<int>(
-          0,
-          (sum, unit) => (sum * 17 + unit * 13) & 0x7fffffff,
-        );
-    final avatar = CircleAvatar(
-      radius: radius,
-      backgroundColor: pastel[seed % pastel.length],
-      child: (photoUrl != null && photoUrl!.isNotEmpty)
-          ? ClipOval(
-              child: CachedNetImage(
-                url: photoUrl!,
-                width: radius * 2,
-                height: radius * 2,
-                fit: BoxFit.cover,
-                cacheWidth: (radius * 4).round().clamp(64, 320),
-                // Pandan foto a ap soti nan kach disk la, okenn
-                // lèt pa flache: sèk vyolè a sèlman, apre foto a.
-                placeholder: const SizedBox.shrink(),
-                errorWidget: Center(child: initial),
-              ),
-            )
-          : initial,
-    );
+    final avatar = KenAvatar(radius: radius, photoUrl: photoUrl, dark: dark);
     if (!openOnTap || photoUrl == null || photoUrl!.isEmpty) return avatar;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,

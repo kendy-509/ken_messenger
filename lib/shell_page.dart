@@ -14,6 +14,7 @@ import 'chat_page.dart';
 import 'chat_service.dart';
 import 'live_location_service.dart';
 import 'contacts_page.dart';
+import 'ken_emoji_catalog.dart';
 import 'nav.dart';
 import 'profile_page.dart';
 import 'push_service.dart';
@@ -1209,13 +1210,15 @@ String chatPreview(ConversationSummary summary) {
   if (m.deletedForEveryone) return t('messageDeleted');
   final prefix =
       m.senderId == ChatService.instance.myId ? '${t('you')} : ' : '';
+  // Preview la montre emoji estanda a, pa janm token PUA a.
+  final body = decodeKenEmojiTokens(m.body);
   return switch (m.kind) {
-    'photo' => m.body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix${m.body}',
-    'video' => m.body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix${m.body}',
+    'photo' => body.isEmpty ? '$prefix📷 ${t('photo')}' : '$prefix$body',
+    'video' => body.isEmpty ? '$prefix🎥 ${t('video')}' : '$prefix$body',
     'voice' => '$prefix🎤 ${t('voiceMessage')}',
     'contact' =>
       '$prefix👤 ${decodeContactCard(m.body)?.name ?? t('contacts')}',
-    'document' => '$prefix📄 ${m.body}',
+    'document' => '$prefix📄 $body',
     'location' => '$prefix${t('locationPreview')}',
     'live_location' => '$prefix${t('liveLocationPreview')}',
     'capsule' => '$prefix⏳ ${t('capsuleTitle')}',
@@ -1225,7 +1228,7 @@ String chatPreview(ConversationSummary summary) {
     'screenshot' => '$prefix${t('screenshotPreview')}',
     'missed_call' =>
       '$prefix📞 ${t(missedCallIsVideo(m.body) ? 'missedVideoCall' : 'missedCall')}',
-    _ => '$prefix${m.body}',
+    _ => '$prefix$body',
   };
 }
 

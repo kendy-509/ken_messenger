@@ -251,8 +251,13 @@ void main() {
     test('brancheman kamera + galeri + sove yo nan kòd la', () {
       final chat = File('lib/chat_page.dart').readAsStringSync();
       final status = File('lib/status_page.dart').readAsStringSync();
-      // Diskisyon: bouton kamera bò chan an + opsyon meni + yo.
-      expect(chat.contains("ValueKey('camera')"), isTrue);
+      // Diskisyon: pa gen bouton kamera nan ba mesaj la
+      // ([+] [Écrire... emoji] [Mikwo]); kamera foto/videyo
+      // rete nan meni + la (koreksyon Kendy 2026-12-26).
+      expect(chat.contains("ValueKey('camera')"), isFalse);
+      expect(chat.contains('onCamera'), isFalse);
+      expect(chat.contains("t('cameraPhoto')"), isTrue);
+      expect(chat.contains("t('cameraVideo')"), isTrue);
       expect(chat.contains('_pickPhoto(camera: true)'), isTrue);
       expect(chat.contains('_pickVideo(camera: true)'), isTrue);
       expect(chat.contains('ImageSource.camera'), isTrue);
@@ -637,7 +642,8 @@ void main() {
       );
     });
 
-    testWidgets('foto: chan mesaj la ak bouton kamera a', (tester) async {
+    testWidgets('foto: ba mesaj la san kamera [+][Écrire][Mikwo]',
+        (tester) async {
       await pumpPhone(
         tester,
         const ChatPage(
@@ -647,11 +653,16 @@ void main() {
           phone: '',
         ),
       );
-      expect(find.byKey(const ValueKey('camera')), findsOneWidget);
-      expect(find.byIcon(Icons.photo_camera_outlined), findsOneWidget);
+      // Ba mesaj la: + , chan ekriti ak emoji, mikwo. Pa kamera.
+      expect(find.byKey(const ValueKey('camera')), findsNothing);
+      expect(find.byIcon(Icons.photo_camera_outlined), findsNothing);
+      expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.sentiment_satisfied_alt_rounded),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('mic')), findsOneWidget);
       await expectLater(
         find.byType(MaterialApp),
-        matchesGoldenFile('goldens/kamera-chan-mesaj.png'),
+        matchesGoldenFile('goldens/ba-mesaj-san-kamera.png'),
       );
     });
   });

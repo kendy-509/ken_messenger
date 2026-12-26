@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'kat_service.dart';
@@ -252,21 +252,8 @@ class _KatTableState extends State<KatTable>
               LiveGamePhotoBuilder(
                 session: widget.session,
                 fallbackUrl: widget.otherPhotoUrl,
-                builder: (photo) => CircleAvatar(
-                  radius: 19,
-                  backgroundColor: Colors.white.withValues(alpha: 0.22),
-                  child: (photo != null && photo.isNotEmpty)
-                      ? ClipOval(
-                          child: CachedNetImage(
-                              url: photo, width: 38, height: 38, cacheWidth: 114))
-                      : Text(
-                          widget.otherName.trim().isEmpty
-                              ? '?'
-                              : widget.otherName.trim()[0].toUpperCase(),
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w900)),
-                ),
+                builder: (photo) =>
+                    KenAvatar(radius: 19, photoUrl: photo),
               ),
               const SizedBox(width: 10),
               Expanded(

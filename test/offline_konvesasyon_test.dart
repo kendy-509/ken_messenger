@@ -217,10 +217,56 @@ void main() {
     );
     // Snapshot erè a pa gen done: afichaj la kenbe kach la.
     expect(offlineEffectiveMessages(null, initial), initial);
-    // Lis vid sèvè a se verite a: li ranplase kach la.
-    expect(offlineEffectiveMessages(const [], initial), isEmpty);
+    // Lis vid (erè/timeout/glitch) pa janm ranplase kach la pa
+    // vid: mesaj afiche yo rete (koreksyon bul gri 2026-12-26).
+    expect(offlineEffectiveMessages(const [], initial), initial);
     // Kach vid + erè: mesaj dous la, pa lis mesaj.
     expect(offlineEffectiveMessages(null, const []), isNull);
+    // Kach vid + lis vid sèvè a: diskisyon vid vre.
+    expect(offlineEffectiveMessages(const [], const []), isEmpty);
+  });
+
+  test('fizyon stale-while-revalidate: pa id, san doublon, san pèdi', () {
+    final initial = [
+      msg('1', 'Kach premye', 30),
+      msg('2', 'Kach dezyèm', 32, mine: true),
+    ];
+    // Sèvè a pote mesaj 2 korije + mesaj 3 nouvo: 1 rete afiche,
+    // 2 pran vèsyon sèvè a, 3 antre, okenn doublon.
+    final merged = offlineEffectiveMessages(
+      [msg('2', 'Sèvè dezyèm', 32, mine: true), msg('3', 'Nouvo', 35)],
+      initial,
+    )!;
+    expect(merged.map((m) => m.id), ['1', '2', '3']);
+    expect(merged[1].body, 'Sèvè dezyèm');
+  });
+
+  test('bul gri: sèlman nouvo diskisyon san kach, apre verifikasyon an', () {
+    // Kach gen mesaj: pa janm skeleton, menm pandan chajman an.
+    expect(
+      chatShowSkeleton(
+          loading: true, cacheChecked: true, hasCachedMessages: true),
+      isFalse,
+    );
+    // Kach disk la poko verifye: pa skeleton (fon an sèlman),
+    // mesaj kach yo parèt touswit apre verifikasyon lokal la.
+    expect(
+      chatShowSkeleton(
+          loading: true, cacheChecked: false, hasCachedMessages: false),
+      isFalse,
+    );
+    // Nouvo diskisyon, kach vid verifye, rezo ap chaje: skeleton.
+    expect(
+      chatShowSkeleton(
+          loading: true, cacheChecked: true, hasCachedMessages: false),
+      isTrue,
+    );
+    // Chajman fini: pa skeleton.
+    expect(
+      chatShowSkeleton(
+          loading: false, cacheChecked: true, hasCachedMessages: false),
+      isFalse,
+    );
   });
 
   test('mesaj dous san net la nan 4 lang yo', () {

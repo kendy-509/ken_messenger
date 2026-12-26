@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'ludo_service.dart';
@@ -531,45 +531,8 @@ class _LudoTableState extends State<LudoTable>
     );
   }
 
-  Widget _avatar(String? url, String name, Color color, double size) {
-    final has = url != null && url.isNotEmpty;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: color, width: 2.4),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.35),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: ClipOval(
-        child: has
-            ? CachedNetImage(
-                url: url,
-                width: size,
-                height: size,
-                cacheWidth: (size * 3).round(),
-              )
-            : Container(
-                color: color.withValues(alpha: 0.16),
-                alignment: Alignment.center,
-                child: Text(
-                  name.trim().isEmpty ? 'K' : name.trim()[0].toUpperCase(),
-                  style: TextStyle(
-                    fontSize: size * 0.42,
-                    fontWeight: FontWeight.w800,
-                    color: color,
-                  ),
-                ),
-              ),
-      ),
-    );
-  }
+  Widget _avatar(String? url, String name, Color color, double size) =>
+      KenAvatar(radius: size / 2, photoUrl: url, ringColor: color);
 
   Widget _playerCard({
     required String name,

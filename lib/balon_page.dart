@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'app_settings.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'balon_service.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
@@ -262,23 +262,8 @@ class _BalonTableState extends State<BalonTable>
     );
   }
 
-  Widget _avatar(String? url, String name) {
-    final has = url != null && url.isNotEmpty;
-    return CircleAvatar(
-      radius: 17,
-      backgroundColor: Colors.white.withValues(alpha: 0.25),
-      child: has
-          ? ClipOval(child: CachedNetImage(url: url, width: 34, height: 34, cacheWidth: 102))
-          : Text(
-              name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-    );
-  }
+  Widget _avatar(String? url, String name) =>
+      KenAvatar(radius: 17, photoUrl: url);
 
   /// Foto + non + pwen + balon pete, toude bò; tan an nan mitan.
   Widget _scoreBar(BalonState st) {

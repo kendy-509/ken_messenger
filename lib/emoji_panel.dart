@@ -271,8 +271,97 @@ class _EmojiPanelState extends State<EmojiPanel> {
   }
 }
 
-/// Mete [emoji] nan [controller] kote kisè a ye a.
+
+/// Kontwolè chan mesaj la: token Ken Emoji yo (PUA, gade
+/// ken_emoji_catalog.dart) parèt kòm foto 3D 21px anndan chan an,
+/// pa janm kare vid ni kòd brit — menm sou telefòn ki pa gen glyph
+/// emoji a nan font li. Tèks la rete token anndan chan an sèlman;
+/// [plainText] bay emoji estanda yo pou voye/brouillon an.
+class KenEmojiTextEditingController extends TextEditingController {
+  KenEmojiTextEditingController({super.text});
+
+  /// Tèks la ak emoji estanda (token yo dekode).
+  String get plainText => decodeKenEmojiTokens(text);
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final composing = withComposing && value.composing.isValid
+        ? value.composing
+        : TextRange.empty;
+    final children = <InlineSpan>[];
+    final buffer = StringBuffer();
+    var bufferStart = 0;
+
+    void flush(int end) {
+      if (buffer.isEmpty) return;
+      final segment = buffer.toString();
+      buffer.clear();
+      // Souliye pati composing lan (klavye a), tankou defo a.
+      if (composing.isValid &&
+          composing.start < end &&
+          composing.end > bufferStart) {
+        final from = (composing.start - bufferStart).clamp(0, segment.length);
+        final to = (composing.end - bufferStart).clamp(0, segment.length);
+        if (from > 0) {
+          children
+              .add(TextSpan(text: segment.substring(0, from), style: style));
+        }
+        if (to > from) {
+          children.add(TextSpan(
+            text: segment.substring(from, to),
+            style: (style ?? const TextStyle())
+                .copyWith(decoration: TextDecoration.underline),
+          ));
+        }
+        if (to < segment.length) {
+          children
+              .add(TextSpan(text: segment.substring(to), style: style));
+        }
+      } else {
+        children.add(TextSpan(text: segment, style: style));
+      }
+    }
+
+    for (var i = 0; i < text.length; i++) {
+      final entry = kenEmojiEntryForToken(text[i]);
+      if (entry == null) {
+        if (buffer.isEmpty) bufferStart = i;
+        buffer.write(text[i]);
+        continue;
+      }
+      flush(i);
+      children.add(WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Image.asset(
+          entry.asset,
+          width: 21,
+          height: 21,
+          fit: BoxFit.contain,
+          cacheWidth: 96,
+          filterQuality: FilterQuality.medium,
+          // Si foto a ta manke, emoji estanda a parèt, pa token an.
+          errorBuilder: (context, error, stack) =>
+              Text(entry.emoji, style: style),
+        ),
+      ));
+    }
+    flush(text.length);
+    return TextSpan(style: style, children: children);
+  }
+}
+
+/// Mete [emoji] nan [controller] kote kisè a ye a. Nan chan mesaj
+/// la ([KenEmojiTextEditingController]) emoji katalòg la antre kòm
+/// token 1 karaktè pou l parèt an 3D; lòt chan yo resevwa emoji
+/// estanda a jan anvan.
 void insertEmojiAtCursor(TextEditingController controller, String emoji) {
+  if (controller is KenEmojiTextEditingController) {
+    emoji = kenEmojiTokenFor(emoji) ?? emoji;
+  }
   final value = controller.value;
   final start =
       value.selection.start < 0 ? value.text.length : value.selection.start;

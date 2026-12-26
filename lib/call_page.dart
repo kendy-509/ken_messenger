@@ -6,7 +6,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 import 'app_settings.dart';
 import 'call_models.dart';
 import 'call_service.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'contacts_page.dart';
 
 /// Écran unique pour appel entrant, appel sortant et appel vocal/vidéo actif.
@@ -89,7 +89,6 @@ class _CallBubbleOverlayState extends State<CallBubbleOverlay> {
             final offset = _offset ??
                 Offset(size.width - _width - 14,
                     size.height - _height - padding.bottom - 110);
-            final peerName = snap.peer?.name ?? '';
             final peerPhoto = snap.peer?.photoUrl;
             return Positioned(
               left: offset.dx.clamp(8, size.width - _width - 8),
@@ -143,32 +142,10 @@ class _CallBubbleOverlayState extends State<CallBubbleOverlay> {
                       children: [
                         GestureDetector(
                           onTap: service.restoreCall,
-                          child: ClipOval(
-                            child: SizedBox(
-                              width: 46,
-                              height: 46,
-                              child: peerPhoto != null && peerPhoto.isNotEmpty
-                                  ? CachedNetImage(
-                                      url: peerPhoto,
-                                      width: 46,
-                                      height: 46,
-                                    )
-                                  : Container(
-                                      color: const Color(0xFF2F7CF6),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        peerName.isEmpty
-                                            ? '?'
-                                            : peerName.characters.first
-                                                .toUpperCase(),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 20,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                            ),
+                          child: KenAvatar(
+                            radius: 23,
+                            photoUrl: peerPhoto,
+                            dark: true,
                           ),
                         ),
                         const SizedBox(height: 3),

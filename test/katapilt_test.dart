@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ken_messenger/app_settings.dart';
 import 'package:ken_messenger/game_service.dart';
 import 'package:ken_messenger/katapilt_page.dart';
+import 'package:ken_messenger/game_mic.dart';
 import 'package:ken_messenger/katapilt_service.dart';
 
 GameSession katapiltSession({String status = 'active'}) => GameSession(
@@ -74,6 +75,46 @@ void main() {
       expect(KatapiltRules.damageOf('boom').radius, 100);
       expect(KatapiltRules.damageOf('fire').maxDamage, 50);
       expect(KatapiltRules.damageOf('normal').radius, 62);
+    });
+
+    test('clampShot pa janm voye ang/fòs deyò limit sèvè a', () {
+      // Vize ba a te bay 5,73° anvan: sèvè a te refize l an
+      // silans (invalid_shot), kontè yo te rete 24/3/2.
+      expect(KatapiltRules.clampShot(5.73, 50).angle, 6);
+      expect(KatapiltRules.clampShot(90, 50).angle, 82);
+      expect(KatapiltRules.clampShot(42, 1).power, 5);
+      expect(KatapiltRules.clampShot(42, 150).power, 100);
+      expect(KatapiltRules.clampShot(42, 75), (angle: 42.0, power: 75.0));
+    });
+
+    test('withAmmoSpent desann kontè tirè a touswit, planche 0', () {
+      final st = KatapiltState.fresh().withAmmoSpent(true, 'normal');
+      expect(st.ammoX['normal'], 23);
+      expect(st.ammoO['normal'], 24);
+      final st2 = st.withAmmoSpent(false, 'boom').withAmmoSpent(false, 'boom');
+      expect(st2.ammoO['boom'], 0);
+      expect(st2.withAmmoSpent(false, 'boom').ammoO['boom'], 0);
+    });
+
+    test('last_shot ak hit_x/hit_y sèvè a + miwa ekran', () {
+      final shot = KatapiltShot.fromJson({
+        'seq': 3,
+        'by_x': false,
+        'kind': 'fire',
+        'angle': 40,
+        'power': 70,
+        'hit_x': 185,
+        'hit_y': 430,
+      });
+      expect(shot.hitX, 185);
+      expect(shot.hitY, 430);
+      // Mwen X: kowòdone kanonik = ekran. Mwen O: miwa 1280-x.
+      expect(KatapiltRules.screenX(185, true), 185);
+      expect(KatapiltRules.screenX(185, false), 1095);
+      // Ansyen SQL san hit: null, kliyan an kalkile lokalman.
+      final old = KatapiltShot.fromJson(
+          {'seq': 1, 'by_x': true, 'kind': 'normal', 'angle': 42, 'power': 75});
+      expect(old.hitX, isNull);
     });
 
     test('eta sèvè a li byen', () {
@@ -167,6 +208,27 @@ void main() {
       await tester.tap(find.text('REFIZE'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Lòt jwè a vle rekòmanse'), findsNothing);
+    });
+
+    testWidgets('tir desann kontè Boulet la touswit 24 -> 23', (tester) async {
+      await pumpBattle(tester);
+      expect(find.text('24'), findsOneWidget);
+      final gesture = await tester.startGesture(const Offset(640, 420));
+      await gesture.moveBy(const Offset(-95, 95));
+      await tester.pump(const Duration(milliseconds: 60));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.text('23'), findsOneWidget);
+      expect(find.text('24'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 600));
+    });
+
+    testWidgets('HUD: mikwo a pa sipèpoze Recommencer', (tester) async {
+      await pumpBattle(tester);
+      final mic = tester.getRect(find.byType(GameVoiceButton));
+      final restart = tester.getRect(find.byIcon(Icons.restart_alt_rounded));
+      expect(mic.right, lessThanOrEqualTo(restart.left + 1));
+      expect(mic.width, lessThanOrEqualTo(53));
     });
 
     testWidgets('foto batay pwòp la', (tester) async {

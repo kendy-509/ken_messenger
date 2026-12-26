@@ -831,11 +831,7 @@ class ChatService {
     _draftPersistTimer?.cancel();
     _draftPersistTimer = Timer(const Duration(milliseconds: 500), () {
       if (_cacheOwnerId != uid) return;
-      // Kle 'drafts' la nan fichye core la (ti fichye): ekriti a
-      // pa re-ekri tout mesaj yo.
-      unawaited(OfflineCache.instance.saveMerged(uid, {
-        'drafts': Map<String, String>.from(_drafts),
-      }));
+      _persistDrafts(uid);
     });
   }
 
@@ -846,6 +842,22 @@ class ChatService {
     _draftPersistTimer = null;
     final uid = _cacheOwnerId;
     if (uid == null) return;
+    _persistDrafts(uid);
+  }
+
+  /// Ekri brouillon yo san efraze sa ki sou disk la: si kach la
+  /// poko chaje, chaje l anvan (brouillon an memwa a genyen,
+  /// lòt yo rete), sinon kle 'drafts' la ta ranplase tout
+  /// brouillon sere yo ak sèlman sa ki an memwa a.
+  void _persistDrafts(String uid) {
+    if (_persistedLoadedFor != uid) {
+      unawaited(_ensurePersistedLoaded(uid).then((_) {
+        if (_cacheOwnerId == uid) _persistDrafts(uid);
+      }));
+      return;
+    }
+    // Kle 'drafts' la nan fichye core la (ti fichye): ekriti a
+    // pa re-ekri tout mesaj yo.
     unawaited(OfflineCache.instance.saveMerged(uid, {
       'drafts': Map<String, String>.from(_drafts),
     }));
@@ -980,6 +992,14 @@ class ChatService {
     if (uid == null) return;
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
+  }
+
+  /// Kach pèsistan kont aktyèl la deja an memwa (pre-chaje):
+  /// paj diskisyon an ka afiche mesaj kach yo depi initState,
+  /// anvan nenpòt apèl rezo, san bul gri.
+  bool get cacheLoaded {
+    final uid = myId;
+    return uid != null && _persistedLoadedFor == uid;
   }
 
   Future<void> _ensurePersistedLoaded(String uid) {
@@ -1175,6 +1195,18 @@ class ChatService {
     _draftPersistTimer = null;
     final uid = _cacheOwnerId;
     if (uid == null) return;
+    // Menm gad ak _persistSoon: si kach disk la poko chaje
+    // (pre-chajman demaraj la depase timeout li, app la pase
+    // background touswit), snapshot an memwa a prèske vid epi
+    // li ta EFRAZE mesaj/rezime/kadna ki sere sou disk la —
+    // pwochen ouvèti a ta montre bul gri olye mesaj kach yo.
+    // Chaje disk la anvan, apre ekri snapshot konplè a.
+    if (_persistedLoadedFor != uid) {
+      unawaited(_ensurePersistedLoaded(uid).then((_) {
+        if (_cacheOwnerId == uid) persistNow();
+      }));
+      return;
+    }
     unawaited(OfflineCache.instance.saveMerged(uid, _cacheSnapshot()));
   }
 
@@ -2558,6 +2590,7 @@ class ChatService {
     Timer? debounce;
     var closed = false;
     var loadingOlder = false;
+    var refreshDone = false;
 
     final byId = <String, ChatMessage>{};
     final deletedIds = Set<String>.from(_deletedForMeIds);
@@ -2673,7 +2706,16 @@ class ChatService {
         final rows = messageRows
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
+        refreshDone = true;
         _hasMoreOlderByConv[conversationId] = rows.length >= pageSize;
+        if (rows.isEmpty && byId.values.any((m) => !m.pending)) {
+          // Sèvè a reponn vid alòske kach la gen mesaj afiche
+          // (efasman di, glitch sesyon/RLS): mesaj yo rete, yo
+          // pa ranplase pa vid/bul gri. Yon efasman pou tout
+          // moun nòmal kite tras (tombstone), li pa bay lis vid.
+          emitCurrent();
+          return;
+        }
         final fetchedIds = <String>{};
         DateTime? oldestFetched;
         // Mesaj yo emèt AN PREMYE, san tann reyaksyon/efasman yo:
@@ -2812,7 +2854,7 @@ class ChatService {
         _olderLoaders[conversationId] = loadOlder;
         _chatResyncCallbacks[conversationId] = scheduleRefresh;
         final cached = _cachedMessagesByConv[conversationId];
-        if (cached != null) {
+        if (cached != null && cached.isNotEmpty) {
           for (final m in cached) {
             if (!m.pending && !deletedIds.contains(m.id)) byId[m.id] = m;
           }
@@ -2821,22 +2863,35 @@ class ChatService {
             cached.where((m) => !deletedIds.contains(m.id)).toList()
               ..sort(compareChatMessages),
           );
-        } else {
-          // Relouvri san net: mesaj kach pèsistan yo parèt touswit.
-          unawaited(
-            _ensurePersistedLoaded(uid).then((_) {
-              if (closed) return;
-              final persisted = _cachedMessagesByConv[conversationId];
-              if (persisted != null && byId.isEmpty) {
-                for (final m in persisted) {
-                  if (!m.pending && !deletedIds.contains(m.id)) byId[m.id] = m;
-                }
-                emitCurrent();
-              }
-              unawaited(flushPending());
-            }),
-          );
         }
+        // Kach disk la (pa user_id + conversation_id) chaje anvan
+        // rezo a reponn: si memwa a te vid (pre-chajman demaraj la
+        // poko fini), mesaj sere yo fizyone pa id epi yo parèt
+        // touswit, san tann refresh la ni bul gri. Apre premye
+        // refresh sèvè a, kach la pa re-emèt (lis la pa sote).
+        unawaited(
+          _ensurePersistedLoaded(uid).then((_) {
+            if (closed) return;
+            if (!refreshDone) {
+              final persisted = _cachedMessagesByConv[conversationId];
+              if (persisted != null) {
+                var changed = false;
+                for (final m in persisted) {
+                  if (!m.pending &&
+                      !deletedIds.contains(m.id) &&
+                      !byId.containsKey(m.id)) {
+                    byId[m.id] = m;
+                    changed = true;
+                  }
+                }
+                if (changed || (byId.isEmpty && persisted.isEmpty)) {
+                  emitCurrent();
+                }
+              }
+            }
+            unawaited(flushPending());
+          }),
+        );
         _localMessageReceivers
             .putIfAbsent(conversationId, () => {})
             .add(mergeMessageRow);

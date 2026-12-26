@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'kesyon_service.dart';
@@ -144,20 +144,8 @@ class _KesyonTableState extends State<KesyonTable> {
     }
   }
 
-  Widget _avatar(String? url, String name) {
-    final has = url != null && url.isNotEmpty;
-    return CircleAvatar(
-      radius: 17,
-      backgroundColor: _rose.withValues(alpha: 0.16),
-      child: has
-          ? ClipOval(
-              child: CachedNetImage(
-                  url: url, width: 34, height: 34, cacheWidth: 102))
-          : Text(name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w800, color: _rose)),
-    );
-  }
+  Widget _avatar(String? url, String name) =>
+      KenAvatar(radius: 17, photoUrl: url);
 
   @override
   Widget build(BuildContext context) {

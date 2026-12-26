@@ -189,6 +189,24 @@ class KatapiltRules {
       _ => (radius: 62, maxDamage: 38),
     };
   }
+
+  /// Limit sèvè a (katapilt_shoot): ang 6..82, fòs 5..100.
+  /// Kliyan an pa janm voye yon tir deyò limit yo: anvan sa,
+  /// vize a te ka desann a 5,73° (0,10 rad) epi sèvè a te
+  /// refize tir la an silans (invalid_shot) — boulet la te
+  /// vole sou ekran an men kontè/HP pa t janm chanje.
+  static ({double angle, double power}) clampShot(
+      double angleDeg, double powerPct) {
+    return (
+      angle: angleDeg.clamp(6, 82).toDouble(),
+      power: powerPct.clamp(5, 100).toDouble(),
+    );
+  }
+
+  /// Kowòdone kanonik sèvè a (X agoch, O adwat) → ekran mwen
+  /// (mwen toujou agoch): si m O, sèn nan vire miwa.
+  static double screenX(double canonicalX, bool iAmX) =>
+      iAmX ? canonicalX : sceneW - canonicalX;
 }
 
 class KatapiltBlockDef {
@@ -227,12 +245,20 @@ class KatapiltShot {
     required this.kind,
     required this.angle,
     required this.power,
+    this.hitX,
+    this.hitY,
   });
   final int seq;
   final bool byX;
   final String kind; // normal | fire | boom
   final double angle;
   final double power;
+
+  /// Pwen enpak sèvè a kalkile a, kowòdone kanonik (X agoch).
+  /// Null si SQL koreksyon an poko kouri: kliyan an kalkile
+  /// enpak la lokalman jan l te ye a.
+  final double? hitX;
+  final double? hitY;
 
   factory KatapiltShot.fromJson(Map<String, dynamic> json) {
     return KatapiltShot(
@@ -241,6 +267,8 @@ class KatapiltShot {
       kind: (json['kind'] ?? 'normal').toString(),
       angle: (json['angle'] as num?)?.toDouble() ?? 42,
       power: (json['power'] as num?)?.toDouble() ?? 75,
+      hitX: (json['hit_x'] as num?)?.toDouble(),
+      hitY: (json['hit_y'] as num?)?.toDouble(),
     );
   }
 }
@@ -338,6 +366,32 @@ class KatapiltState {
     );
   }
 
+  /// Desann minisyon an touswit sou ekran an lè m tire, anvan
+  /// repons sèvè a: kontè a pa rete 24/3/2 pandan boulet la
+  /// nan lè a. Eta sèvè a ranplase l lè l rive; si RPC a
+  /// echwe, yon refresh remete vrè chif sèvè a.
+  KatapiltState withAmmoSpent(bool x, String kind) {
+    Map<String, int> spent(Map<String, int> ammo) => {
+          for (final e in ammo.entries)
+            e.key: e.key == kind && e.value > 0 ? e.value - 1 : e.value,
+        };
+    return KatapiltState(
+      hpX: hpX,
+      hpO: hpO,
+      ammoX: x ? spent(ammoX) : ammoX,
+      ammoO: x ? ammoO : spent(ammoO),
+      shieldX: shieldX,
+      shieldO: shieldO,
+      shieldUntilX: shieldUntilX,
+      shieldUntilO: shieldUntilO,
+      lastShot: lastShot,
+      seq: seq,
+      status: status,
+      winnerId: winnerId,
+      restartRequestedBy: restartRequestedBy,
+    );
+  }
+
   KatapiltState withRestartRequest(String? by) => KatapiltState(
         hpX: hpX,
         hpO: hpO,
@@ -395,13 +449,16 @@ class KatapiltService {
     String kind,
     double angle,
     double power,
-  ) =>
-      _rpc('katapilt_shoot', {
-        'p_session_id': sessionId,
-        'p_kind': kind,
-        'p_angle': angle,
-        'p_power': power,
-      });
+  ) {
+    // Pa janm voye ang/fòs deyò limit sèvè a (invalid_shot).
+    final shot = KatapiltRules.clampShot(angle, power);
+    return _rpc('katapilt_shoot', {
+      'p_session_id': sessionId,
+      'p_kind': kind,
+      'p_angle': shot.angle,
+      'p_power': shot.power,
+    });
+  }
 
   Future<KatapiltState> shield(String sessionId) =>
       _rpc('katapilt_shield', {'p_session_id': sessionId});

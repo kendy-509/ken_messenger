@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'vrai_service.dart';
@@ -181,7 +181,6 @@ class _VraiTableState extends State<VraiTable>
   }
 
   Widget _photo(String? url, String name, bool glowing) {
-    final has = url != null && url.isNotEmpty;
     return Column(
       children: [
         AnimatedContainer(
@@ -200,22 +199,7 @@ class _VraiTableState extends State<VraiTable>
                   ]
                 : null,
           ),
-          child: CircleAvatar(
-            radius: 30,
-            backgroundColor: _rose.withValues(alpha: 0.16),
-            child: has
-                ? ClipOval(
-                    child: CachedNetImage(
-                        url: url, width: 60, height: 60, cacheWidth: 180))
-                : Text(
-                    name.trim().isEmpty
-                        ? '?'
-                        : name.trim()[0].toUpperCase(),
-                    style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: _rose)),
-          ),
+          child: KenAvatar(radius: 30, photoUrl: url),
         ),
         const SizedBox(height: 5),
         SizedBox(

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_settings.dart';
+import 'ken_emoji_catalog.dart';
 import 'nav.dart';
 
 /// Pwen 1 — lyen klikab nan mesaj yo, ak pwoteksyon anti-twompri.
@@ -341,21 +342,68 @@ class _LinkifiedTextState extends State<LinkifiedText> {
     );
   }
 
+
+  /// Emoji katalòg Ken yo anndan tèks melanje a parèt an foto 3D
+  /// (WidgetSpan), pa glyph font telefòn lan: sou telefòn ki pa
+  /// gen nouvo emoji yo, bul la pa montre ▯ ankò. Lyen yo rete
+  /// klikab (emoji anndan yon lyen rete tèks lyen an).
+  List<InlineSpan> _emojiSpans(
+    String segment,
+    TextStyle baseStyle, {
+    GestureRecognizer? recognizer,
+  }) {
+    if (segment.isEmpty || recognizer != null) {
+      return [
+        TextSpan(text: segment, style: baseStyle, recognizer: recognizer),
+      ];
+    }
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in kenEmojiPattern.allMatches(segment)) {
+      final asset = kenEmojiAssetFor(match.group(0)!);
+      if (asset == null) continue;
+      if (match.start > cursor) {
+        spans.add(TextSpan(
+            text: segment.substring(cursor, match.start), style: baseStyle));
+      }
+      final size = (baseStyle.fontSize ?? 16) * 1.28;
+      spans.add(WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Image.asset(
+          asset,
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          cacheWidth: 96,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (context, error, stack) =>
+              Text(match.group(0)!, style: baseStyle),
+        ),
+      ));
+      cursor = match.end;
+    }
+    if (cursor == 0) {
+      return [TextSpan(text: segment, style: baseStyle)];
+    }
+    if (cursor < segment.length) {
+      spans.add(TextSpan(text: segment.substring(cursor), style: baseStyle));
+    }
+    return spans;
+  }
+
   /// Mete surlignage rechèch la sou yon moso tèks [segment] ki
   /// kòmanse nan pozisyon [offset] nan tèks konplè a.
-  List<TextSpan> _highlightSpans(
+  List<InlineSpan> _highlightSpans(
     String segment,
     TextStyle baseStyle, {
     GestureRecognizer? recognizer,
   }) {
     final needle = widget.highlight.trim().toLowerCase();
     if (needle.isEmpty || segment.isEmpty) {
-      return [
-        TextSpan(text: segment, style: baseStyle, recognizer: recognizer),
-      ];
+      return _emojiSpans(segment, baseStyle, recognizer: recognizer);
     }
     final lower = segment.toLowerCase();
-    final spans = <TextSpan>[];
+    final spans = <InlineSpan>[];
     var start = 0;
     while (true) {
       final index = lower.indexOf(needle, start);
@@ -399,10 +447,16 @@ class _LinkifiedTextState extends State<LinkifiedText> {
 
     final links = detectMessageLinks(widget.text);
     if (links.isEmpty && widget.highlight.trim().isEmpty) {
-      return Text(widget.text, style: widget.style);
+      if (!kenEmojiPattern.hasMatch(widget.text)) {
+        return Text(widget.text, style: widget.style);
+      }
+      return Text.rich(
+        TextSpan(children: _emojiSpans(widget.text, widget.style)),
+        style: widget.style,
+      );
     }
 
-    final spans = <TextSpan>[];
+    final spans = <InlineSpan>[];
     var cursor = 0;
     for (final link in links) {
       if (link.start > cursor) {

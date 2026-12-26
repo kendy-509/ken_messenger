@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_settings.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'balon_page.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
@@ -928,27 +928,8 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _avatar(String? url, String name, double size) {
-    final has = url != null && url.isNotEmpty;
-    return CircleAvatar(
-      radius: size / 2,
-      backgroundColor: _blue.withValues(alpha: 0.15),
-      child: has
-          ? ClipOval(
-              child: CachedNetImage(
-                  url: url,
-                  width: size,
-                  height: size,
-                  cacheWidth: (size * 3).round()))
-          : Text(
-              name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
-              style: TextStyle(
-                  fontSize: size * 0.4,
-                  fontWeight: FontWeight.w800,
-                  color: _blue),
-            ),
-    );
-  }
+  Widget _avatar(String? url, String name, double size) =>
+      KenAvatar(radius: size / 2, photoUrl: url);
 
   Widget _playersHeader(GameSession s) {
     Widget player({

@@ -79,6 +79,48 @@ void main() {
     expect(await OfflineCache.instance.load('user-1'), isNull);
   });
 
+  test('dekoneksyon: ekriti an atant pa resisite mesaj yo apre strip/clear',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('km_cache_strip');
+    addTearDown(() => dir.delete(recursive: true));
+    OfflineCache.instance.overrideDirectory = dir;
+    addTearDown(() => OfflineCache.instance.overrideDirectory = null);
+
+    await OfflineCache.instance.saveMerged('user-strip', {
+      'messages': {
+        'conv-1': [pendingMessage().toRow()],
+      },
+      'my_profile': {'display_name': 'Egzanp'},
+    });
+    // Ekriti an atant (pa tann) epi dekoneksyon touswit apre:
+    // strip la pase apre ekriti a nan chèn lan, mesaj yo pa
+    // reparèt sou disk la; sèlman pwofil + foto Akèy yo rete.
+    final queued = OfflineCache.instance.saveMerged('user-strip', {
+      'messages': {
+        'conv-1': [pendingMessage().toRow()],
+      },
+    });
+    await OfflineCache.instance.stripToHomePhotos('user-strip', [
+      {'conversation_id': 'conv-1', 'other_id': 'other'},
+    ]);
+    await queued;
+    final afterStrip = await OfflineCache.instance.load('user-strip');
+    expect(afterStrip?['messages'], isNull);
+    expect(afterStrip?['my_profile'], isNotNull);
+    expect(afterStrip?['home_skeleton'], isNotNull);
+    // Lòt kont lan pa wè anyen ladan l.
+    expect(await OfflineCache.instance.load('user-lot'), isNull);
+
+    final queued2 = OfflineCache.instance.saveMerged('user-strip', {
+      'messages': {
+        'conv-1': [pendingMessage().toRow()],
+      },
+    });
+    await OfflineCache.instance.clear('user-strip');
+    await queued2;
+    expect(await OfflineCache.instance.load('user-strip'), isNull);
+  });
+
   test('erè rezo sèlman mete mesaj an atant', () {
     expect(isNetworkError(const SocketException('Failed host lookup')), isTrue);
     expect(isNetworkError(Exception('ClientException: Connection closed')),

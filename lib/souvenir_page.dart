@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_settings.dart';
 import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'streak_service.dart';
 import 'voice_player_service.dart';
 
@@ -556,42 +557,8 @@ class _Avatar extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final url = photoUrl ?? '';
-    final initial = name.trim().isEmpty ? 'K' : name.trim()[0].toUpperCase();
-    return ClipOval(
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: url.isEmpty
-            ? _fallback(initial)
-            : CachedNetImage(
-                url: url,
-                width: size,
-                height: size,
-                cacheWidth: 240,
-                placeholder: _fallback(initial),
-                errorWidget: _fallback(initial),
-              ),
-      ),
-    );
-  }
-
-  Widget _fallback(String initial) {
-    return ColoredBox(
-      color: _blue,
-      child: Center(
-        child: Text(
-          initial,
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: size * 0.42,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      KenAvatar(radius: size / 2, photoUrl: photoUrl, dark: palette.dark);
 }
 
 class _Stat extends StatelessWidget {

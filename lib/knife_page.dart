@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
 import 'auth_service.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'emoji_3d.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
@@ -801,30 +801,8 @@ class _KnifeTableState extends State<KnifeTable>
     );
   }
 
-  Widget _avatar(String? url, String name, double size, Color color) {
-    final has = url != null && url.isNotEmpty;
-    return CircleAvatar(
-      radius: size / 2,
-      backgroundColor: color.withValues(alpha: 0.85),
-      child: has
-          ? ClipOval(
-              child: CachedNetImage(
-                url: url,
-                width: size,
-                height: size,
-                cacheWidth: (size * 3).round(),
-              ),
-            )
-          : Text(
-              name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
-              style: TextStyle(
-                fontSize: size * 0.4,
-                fontWeight: FontWeight.w900,
-                color: Colors.white,
-              ),
-            ),
-    );
-  }
+  Widget _avatar(String? url, String name, double size, Color color) =>
+      KenAvatar(radius: size / 2, photoUrl: url, ringColor: color);
 
   Widget _chip(IconData? icon, String label) {
     return Container(

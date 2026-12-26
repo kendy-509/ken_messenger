@@ -258,7 +258,15 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                     child: Text(t('retry')),
                   ),
                   TextButton(
-                    onPressed: () => AuthService.instance.signOutLocal(),
+                    onPressed: () async {
+                      // Dekoneksyon eksplisit: kach kont lan efase
+                      // anvan sesyon an fèmen, menm jan ak lòt
+                      // chemen logout yo (pwofil, kont bloke,
+                      // sesyon revoke). Pwochen kont lan pa wè
+                      // mesaj ansyen an.
+                      await ChatService.instance.clearAccountCache();
+                      await AuthService.instance.signOutLocal();
+                    },
                     child: Text(t('logout')),
                   ),
                 ],

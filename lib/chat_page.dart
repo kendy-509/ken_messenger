@@ -42,6 +42,7 @@ import 'chat_theme_service.dart';
 import 'emoji_3d.dart';
 import 'emoji_burst.dart';
 import 'emoji_panel.dart';
+import 'ken_emoji_catalog.dart';
 import 'streak_service.dart';
 import 'vag3_widgets.dart';
 import 'souvenir_page.dart';
@@ -95,14 +96,38 @@ List<ChatMessage> offlineInitialMessages(
   return byId.values.toList()..sort(compareChatMessages);
 }
 
-/// Done afichaj yo: done stream lan si li la (menm lis vid sèvè a
-/// se verite a), sinon mesaj kach yo. Yon erè stream san net pa
-/// dwe efase mesaj ki sere sou telefòn lan nan ekran an.
+/// Done afichaj yo (stale-while-revalidate): mesaj kach yo rete
+/// afiche, done stream/sèvè a fizyone pa id san doublon (vèsyon
+/// sèvè a genyen pou menm id a). Yon erè/timeout/lis vid pa janm
+/// ranplase kach la pa vid oswa bul gri: si stream lan vid epi
+/// kach la gen mesaj, mesaj kach yo rete. [initial] re-kalkile
+/// apati kach sèvis la chak evènman, kidonk yon mesaj siprime
+/// (kach la mete ajou anvan stream lan emèt) pa reparèt.
 List<ChatMessage>? offlineEffectiveMessages(
   List<ChatMessage>? streamData,
   List<ChatMessage> initial,
-) =>
-    streamData ?? (initial.isEmpty ? null : initial);
+) {
+  if (streamData == null) return initial.isEmpty ? null : initial;
+  if (initial.isEmpty) return streamData;
+  if (streamData.isEmpty) return initial;
+  final byId = <String, ChatMessage>{for (final m in initial) m.id: m};
+  for (final m in streamData) {
+    byId[m.id] = m;
+  }
+  return byId.values.toList()..sort(compareChatMessages);
+}
+
+/// Bul gri skeleton yo sèlman pou yon diskisyon san okenn mesaj
+/// kach, apre verifikasyon kach lokal la fini. Si kach la gen
+/// mesaj, yo parèt enstantane; pandan kach disk la ap chaje
+/// (initState, anvan rezo a), ekran an rete sou fon an san bul
+/// gri — bul gri yo pa janm kouvri mesaj ki sere sou telefòn lan.
+bool chatShowSkeleton({
+  required bool loading,
+  required bool cacheChecked,
+  required bool hasCachedMessages,
+}) =>
+    loading && cacheChecked && !hasCachedMessages;
 
 class ChatPage extends StatefulWidget {
   const ChatPage({
@@ -207,7 +232,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  final _composer = TextEditingController();
+  // Chan mesaj la: token Ken Emoji yo parèt an 3D anndan l
+  // (pa ▯ sou telefòn san glyph la); voye/brouillon dekode yo.
+  final _composer = KenEmojiTextEditingController();
   final _scroll = ScrollController();
   String? _conversationId;
   Stream<List<ChatMessage>>? _messagesStream;
@@ -221,6 +248,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // soti nan diskisyon an / ale Akèy / kite APK a epi li retounen.
   bool _draftRestored = false;
   bool _loading = true;
+  // Kach lokal la (pa user_id + conversation_id) fin verifye:
+  // anvan sa, pa gen bul gri — mesaj kach yo parèt touswit apre,
+  // skeleton an sèlman si kach la vid vre (nouvo diskisyon).
+  bool _cacheChecked = false;
   bool _failed = false;
   String _wallpaper = 'default';
   bool _blockedByMe = false;
@@ -408,7 +439,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (draft == null) return;
     _draftRestored = true;
     if (_composer.text.isNotEmpty) return;
-    _composer.text = draft;
+    _composer.text = encodeKenEmojiTokens(draft);
     _hasText = draft.trim().isNotEmpty;
     _composer.selection = TextSelection.fromPosition(
       TextPosition(offset: _composer.text.length),
@@ -465,6 +496,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       );
     }
     AdminService.instance.loadAdminIds();
+    // Kach la deja an memwa (pre-chaje demaraj la): verifikasyon
+    // lokal la fini depi initState, mesaj yo parèt enstantane
+    // anvan nenpòt apèl rezo nan _open().
+    _cacheChecked = ChatService.instance.cacheLoaded;
     if (widget.support && widget.conversationId != null) {
       // Chan admin lan pa gen kadna: mesaj yo parèt touswit.
       _conversationId = widget.conversationId;
@@ -513,7 +548,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // san ekran erè (jan WhatsApp). Sèvè a verifye apre.
       await ChatService.instance.ensureCacheLoaded();
       if (!mounted) return;
+      _cacheChecked = true;
       _restoreDraft();
+      if (_conversationId != null &&
+          !widget.support &&
+          !_lockVerified &&
+          _loading &&
+          ChatService.instance.cachedHasLock(_conversationId!) != true) {
+        // Diskisyon an te konnen depi initState men eta kadna a
+        // pa t nan kach la: san koreksyon sa a, bul gri yo te
+        // rete jous repons sèvè hasLock la (15 segond timeout
+        // san net) malgre mesaj kach yo te la. Menm règ ak chemen
+        // kach disk la anba a: mesaj yo parèt touswit, verifikasyon
+        // sèvè a kontinye an background epi li ka re-kadnase.
+        _unlocked = true;
+        _loading = false;
+        _failed = false;
+      }
+      if (mounted) setState(() {});
       if (_conversationId == null && !widget.support) {
         final cachedConvId =
             ChatService.instance.cachedConversationId(widget.otherId);
@@ -654,7 +706,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _streak3Entry = null;
     // Dènye eta brouillon an sove touswit anvan paj la fèmen:
     // retounen nan diskisyon an remete tèks la nan chan an.
-    ChatService.instance.saveDraft(_draftKey, _composer.text);
+    ChatService.instance.saveDraft(_draftKey, _composer.plainText);
     ChatService.instance.flushDrafts();
     PushService.removeActiveConversation(_conversationId);
     AuthService.instance.contactNamesNotifier.removeListener(
@@ -718,7 +770,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // Chak chanjman sove brouillon an (voye mesaj la vide chan an,
     // brouillon an efase pou kont li; echèk voye remete tèks la,
     // brouillon an retounen tou).
-    ChatService.instance.saveDraft(_draftKey, _composer.text);
+    ChatService.instance.saveDraft(_draftKey, _composer.plainText);
     final hasText = _composer.text.trim().isNotEmpty;
     if (hasText != _hasText) setState(() => _hasText = hasText);
     // Chan an grandi (jous 4 liy): mesaj yo monte anlè, dènye
@@ -799,7 +851,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _sendText() async {
     final convId = _conversationId;
-    final body = _composer.text.trim();
+    final body = _composer.plainText.trim();
     if (convId == null || body.isEmpty) return;
     final replyTo = _replyTo;
     _composer.clear();
@@ -811,7 +863,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _scrollToBottom();
     } catch (e) {
       if (mounted && _composer.text.isEmpty) {
-        _composer.text = body;
+        _composer.text = encodeKenEmojiTokens(body);
         _composer.selection = TextSelection.fromPosition(
           TextPosition(offset: _composer.text.length),
         );
@@ -2648,41 +2700,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                             _wallpaper, widget.dark),
                                 child: EmojiBurstOverlay(
                                   controller: _burst,
-                                  child: _loading &&
-                                          !(_unlocked &&
-                                              convId != null &&
-                                              offlineInitialMessages(
-                                                ChatService.instance
-                                                    .cachedMessages(convId),
-                                                ChatService.instance
-                                                    .pendingFor(convId),
-                                              ).isNotEmpty)
-                                      // Skeleton bul yo sèlman pandan
-                                      // verifikasyon kadna a / ouvèti a
-                                      // san mesaj kach: si kach la gen
-                                      // mesaj epi pa gen kadna, yo
-                                      // parèt touswit san bul gri.
-                                      ? SkeletonBubbles(dark: widget.dark)
-                                      : (_failed || convId == null) &&
-                                              !(convId != null &&
-                                                  offlineInitialMessages(
-                                                    ChatService.instance
-                                                        .cachedMessages(convId),
-                                                    ChatService.instance
-                                                        .pendingFor(convId),
-                                                  ).isNotEmpty)
-                                          // Kach la gen mesaj: yo rete
-                                          // vizib, ekran erè a pa parèt
-                                          // ditou. Kach vid san net:
-                                          // mesaj dous, chan an aksesib.
-                                          ? _offlineSoftEmpty(t, p, () {
-                                              setState(() {
-                                                _failed = false;
-                                                _loading = true;
-                                              });
-                                              _open();
-                                            })
-                                          : _buildMessages(convId, t, p),
+                                  child: _chatBody(convId, t, p),
                                 ),
                               ),
                             );
@@ -2710,7 +2728,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       controller: _composer,
                       hasText: _hasText,
                       onPlus: _showPlusSheet,
-                      onCamera: () => _pickPhoto(camera: true),
                       onSend: _sendText,
                       onRecordingChanged: (recording) =>
                           _presence?.setRecording(_myId, recording),
@@ -3325,6 +3342,44 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  /// Kò diskisyon an: mesaj kach yo enstantane, bul gri yo
+  /// sèlman pou yon diskisyon san kach apre verifikasyon lokal
+  /// la, fon vid kout pandan kach disk la / kadna a ap verifye
+  /// (pa bul gri, pa flash mesaj kadnase), mesaj dous san net
+  /// sèlman si kach la vid vre.
+  Widget _chatBody(String? convId, String Function(String) t, _Palette p) {
+    final hasCached = convId != null &&
+        offlineInitialMessages(
+          ChatService.instance.cachedMessages(convId),
+          ChatService.instance.pendingFor(convId),
+        ).isNotEmpty;
+    if (chatShowSkeleton(
+      loading: _loading,
+      cacheChecked: _cacheChecked,
+      hasCachedMessages: hasCached,
+    )) {
+      return SkeletonBubbles(dark: widget.dark);
+    }
+    if (_loading && (!_unlocked || convId == null || !_cacheChecked)) {
+      // Kach disk la poko fin chaje, diskisyon an poko konnen,
+      // oswa kadna konnen an ap verifye sou sèvè a: fon an
+      // sèlman, san bul gri, san ekran erè anvan lè.
+      return const SizedBox.expand();
+    }
+    if ((_failed || convId == null) && !hasCached) {
+      // Kach la gen mesaj: yo rete vizib, ekran erè a pa parèt
+      // ditou. Kach vid san net: mesaj dous, chan an aksesib.
+      return _offlineSoftEmpty(t, p, () {
+        setState(() {
+          _failed = false;
+          _loading = true;
+        });
+        _open();
+      });
+    }
+    return _buildMessages(convId, t, p);
+  }
+
   Widget _buildMessages(String convId, String Function(String) t, _Palette p) {
     // San net: mesaj kach yo parèt enstantane kòm premye done,
     // san bul gri, san tann stream/sèvè a. Stream lan (resepsyon
@@ -3341,7 +3396,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         // telefòn lan tankou WhatsApp, ekran erè a pa parèt.
         // Kach vid: mesaj dous san net, pa erè di. Resepsyon an
         // (stream/realtime/refresh) pa touche: se afichaj sèlman.
-        final effective = offlineEffectiveMessages(snapshot.data, initial);
+        // Kach la re-li chak evènman: fizyon an pa ka fè yon
+        // mesaj siprime reparèt, epi yon lis vid/erè pa janm
+        // ranplase mesaj afiche yo pa vid oswa bul gri.
+        final freshInitial = offlineInitialMessages(
+          ChatService.instance.cachedMessages(convId),
+          ChatService.instance.pendingFor(convId),
+        );
+        final effective =
+            offlineEffectiveMessages(snapshot.data, freshInitial);
         if (effective == null) {
           if (snapshot.hasError) {
             return _offlineSoftEmpty(t, p, () {
@@ -3351,7 +3414,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               _open();
             });
           }
-          return SkeletonBubbles(dark: widget.dark);
+          // Bul gri sèlman apre verifikasyon kach la, san mesaj
+          // kach (nouvo diskisyon); anvan sa fon an sèlman.
+          return _cacheChecked
+              ? SkeletonBubbles(dark: widget.dark)
+              : const SizedBox.expand();
         }
         // Pajinasyon 60 pa 60 nan sèvis la (defile monte chaje
         // pi ansyen yo): stream lan pote fenèt la nèt.
@@ -3892,13 +3959,18 @@ class ChatBubble extends StatelessWidget {
         : themed
             ? (mine ? chatTheme.textOnMine : chatTheme.textOnOther)
             : (mine ? Colors.white : p.otherText);
-    final metaColor =
-        mine ? Colors.white.withValues(alpha: 0.65) : const Color(0xFF8A8A93);
     final maxWidth = MediaQuery.of(context).size.width * 0.76;
     // Yon sèl emoji: GWO, san bul (bul minimòm transparan).
     final bigEmoji = !deleted &&
         message.kind == 'text' &&
-        singleEmojiOf(message.body) != null;
+        singleEmojiOf(decodeKenEmojiTokens(message.body)) != null;
+    // Sou wallpaper a (gwo emoji san bul), lè/tik yo chita sou
+    // yon ti pil nwa dous pou yo rete lizib sou nenpòt fond.
+    final metaColor = bigEmoji
+        ? Colors.white.withValues(alpha: 0.92)
+        : mine
+            ? Colors.white.withValues(alpha: 0.65)
+            : const Color(0xFF8A8A93);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -4041,7 +4113,19 @@ class ChatBubble extends StatelessWidget {
                                 ? 5
                                 : 0,
                           ),
-                          child: Row(
+                          child: Container(
+                            padding: bigEmoji
+                                ? const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3)
+                                : EdgeInsets.zero,
+                            decoration: bigEmoji
+                                ? BoxDecoration(
+                                    color: Colors.black
+                                        .withValues(alpha: 0.32),
+                                    borderRadius: BorderRadius.circular(12),
+                                  )
+                                : null,
+                            child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (message.editedAt != null) ...[
@@ -4078,6 +4162,7 @@ class ChatBubble extends StatelessWidget {
                                 ),
                               ],
                             ],
+                            ),
                           ),
                         ),
                       ],
@@ -4356,7 +4441,7 @@ class ChatBubble extends StatelessWidget {
           photoUrl: mine ? null : otherPhotoUrl,
         );
       default:
-        final single = singleEmojiOf(message.body);
+        final single = singleEmojiOf(decodeKenEmojiTokens(message.body));
         if (single != null) {
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
@@ -4677,7 +4762,9 @@ class _SheetOption extends StatelessWidget {
   }
 }
 
-/// Chan ekriti modèn jan WhatsApp: + an sèk, bul ekriti ki grandi
+/// Chan ekriti modèn jan WhatsApp: [+] [Écrire... emoji] [Mikwo]
+/// (kamera foto/videyo nan meni + la, pa nan ba a): + an sèk,
+/// bul ekriti ki grandi
 /// plizyè liy, mikwo an sèk ki tounen bouton voye pwofesyonèl
 /// (flèch ble an sèk) lè gen tèks.
 class _ComposerBar extends StatefulWidget {
@@ -4686,7 +4773,6 @@ class _ComposerBar extends StatefulWidget {
     required this.controller,
     required this.hasText,
     required this.onPlus,
-    required this.onCamera,
     required this.onSend,
     required this.onRecordingChanged,
     required this.onVoiceSend,
@@ -4696,7 +4782,6 @@ class _ComposerBar extends StatefulWidget {
   final TextEditingController controller;
   final bool hasText;
   final VoidCallback onPlus;
-  final VoidCallback onCamera;
   final VoidCallback onSend;
   final void Function(bool recording) onRecordingChanged;
   final Future<void> Function(List<int> bytes, int durationMs) onVoiceSend;
@@ -4931,16 +5016,6 @@ class _ComposerBarState extends State<_ComposerBar> {
                       icon: Icons.add_rounded,
                       color: p.fg,
                       onTap: widget.onPlus,
-                    ),
-                    const SizedBox(width: 8),
-                    // Bouton Kamera bò chan mesaj la (Kendy
-                    // 2026-12-26): pran foto dirèk, san galeri.
-                    _CircleButton(
-                      key: const ValueKey('camera'),
-                      dark: widget.dark,
-                      icon: Icons.photo_camera_outlined,
-                      color: p.fg,
-                      onTap: widget.onCamera,
                     ),
                     const SizedBox(width: 8),
                     Expanded(

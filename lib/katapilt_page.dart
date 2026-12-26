@@ -10,6 +10,7 @@ import 'game_mic.dart';
 import 'game_service.dart';
 import 'katapilt_service.dart';
 import 'ken_log.dart';
+import 'screen_capture_service.dart';
 
 /// Katapilt Kay anndan Ken Messenger: menm konsepsyon Kendy te
 /// apwouve a — landscape plen ekran, antre dirèk nan batay la
@@ -82,6 +83,8 @@ class _Projectile {
     required this.power,
     required this.hpLeft,
     required this.hpRight,
+    this.targetHitX,
+    this.targetHitY,
   }) {
     final origin = KatapiltRules.launchOrigin(fromLeft);
     x = origin.x;
@@ -97,6 +100,11 @@ class _Projectile {
   final double power;
   final List<double> hpLeft;
   final List<double> hpRight;
+
+  /// Pwen enpak sèvè a (kowòdone ekran): eksplozyon an fèt
+  /// egzakteman kote domaj la aplike a, toude telefòn.
+  double? targetHitX;
+  double? targetHitY;
   double x = 0;
   double y = 0;
   double vx = 0;
@@ -146,6 +154,10 @@ class _KatapiltTableState extends State<KatapiltTable>
   int _animatedShotSeq = 0;
   String? _lastSig;
   StreamSubscription<GameSession?>? _sessionSub;
+  Timer? _pollTimer;
+  StreamSubscription<void>? _screenshotSub;
+  Timer? _toastTimer;
+  String? _toast;
   late final AnimationController _ticker;
   double _time = 0;
   Duration _lastTick = Duration.zero;
@@ -195,6 +207,18 @@ class _KatapiltTableState extends State<KatapiltTable>
       _animatedShotSeq = injected.lastShot?.seq ?? 0;
     } else {
       _refresh();
+      // Polling sekou ~1,2 s pandan batay la aktif: si yon
+      // evènman realtime pèdi, advèsè a wè kanmenm boulet la,
+      // enpak la, HP/minisyon yo chanje (seq la deside).
+      _pollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
+        if (mounted && (_state == null || _state!.isActive)) _refresh();
+      });
+      // Capture d'écran pandan batay la: ti toast diskre nan
+      // kwen anlè a sèlman, pa gwo kat nan mitan teren an.
+      _screenshotSub = ScreenCaptureService.instance.events.listen(
+        (_) => _showToast(t('screenshotMine')),
+        onError: (_) {},
+      );
       _sessionSub = GameService.instance
           .sessionStream(widget.session.conversationId)
           .listen((s) {
@@ -212,6 +236,9 @@ class _KatapiltTableState extends State<KatapiltTable>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _sessionSub?.cancel();
+    _pollTimer?.cancel();
+    _screenshotSub?.cancel();
+    _toastTimer?.cancel();
     _ticker.dispose();
     // Retounen nan portrait nòmal app la.
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -248,13 +275,19 @@ class _KatapiltTableState extends State<KatapiltTable>
         hpLeft: p.hpLeft,
         hpRight: p.hpRight,
       );
+      // Enpak sèvè a gen priyorite: lè boulet la rive nan pwen
+      // an (oswa pase l), eksplozyon an fèt la menm.
+      final tx = p.targetHitX;
+      final reachedTarget =
+          tx != null && p.age > 0.15 && (p.fromLeft ? p.x >= tx : p.x <= tx);
       if (hit != null ||
+          reachedTarget ||
           p.x < -80 ||
           p.x > KatapiltRules.sceneW + 80 ||
           p.y > KatapiltRules.sceneH + 60) {
         p.done = true;
-        p.hitX = hit?.x ?? p.x;
-        p.hitY = hit?.y ?? p.y;
+        p.hitX = reachedTarget ? tx : (hit?.x ?? p.x);
+        p.hitY = reachedTarget ? (p.targetHitY ?? p.y) : (hit?.y ?? p.y);
         GameFx.play(strength: p.kind == 'normal' ? 2 : 3);
       }
     }
@@ -269,8 +302,21 @@ class _KatapiltTableState extends State<KatapiltTable>
     if (shot != null && shot.seq > _animatedShotSeq) {
       _animatedShotSeq = shot.seq;
       final byMe = shot.byX == _iAmX;
-      // Tir pa m lan deja anime lokalman lè m lage dwèt la.
-      if (!byMe) {
+      // Tir pa m lan deja anime lokalman lè m lage dwèt la;
+      // repons sèvè a ba l pwen enpak egzak la si l poko frape.
+      if (byMe) {
+        if (shot.hitX != null) {
+          for (final p in _projectiles) {
+            if (!p.done && p.fromLeft && p.targetHitX == null) {
+              p.targetHitX = KatapiltRules.screenX(shot.hitX!, _iAmX);
+              p.targetHitY = shot.hitY;
+              break;
+            }
+          }
+        }
+      } else {
+        // Advèsè a adwat sou ekran mwen: menm ang/fòs, direksyon
+        // miwa (fromLeft false), enpak sèvè a vire miwa tou.
         _projectiles.add(
           _Projectile(
             kind: shot.kind,
@@ -279,6 +325,10 @@ class _KatapiltTableState extends State<KatapiltTable>
             power: shot.power,
             hpLeft: _iAmX ? st.hpX : st.hpO,
             hpRight: _iAmX ? st.hpO : st.hpX,
+            targetHitX: shot.hitX == null
+                ? null
+                : KatapiltRules.screenX(shot.hitX!, _iAmX),
+            targetHitY: shot.hitY,
           ),
         );
         GameFx.play(strength: 1);
@@ -289,6 +339,25 @@ class _KatapiltTableState extends State<KatapiltTable>
     if (st.isFinished && st.winnerId != null) {
       GameFx.play(strength: st.winnerId == _myId ? 3 : 1);
     }
+  }
+
+  /// Ti toast diskre nan kwen anlè adwat la, li disparèt pou
+  /// kont li: erè tir ak capture d'écran, pa janm gwo kat
+  /// nan mitan teren an, pa janm erè an silans.
+  void _showToast(String message) {
+    if (!mounted) return;
+    _toastTimer?.cancel();
+    setState(() => _toast = message);
+    _toastTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  String _shotErrorMessage(Object e) {
+    final msg = e.toString();
+    if (msg.contains('reloading')) return t('katapiltReloading');
+    if (msg.contains('no_ammo')) return t('katapiltNoAmmo');
+    return t('katapiltShotFailed');
   }
 
   Future<void> _refresh() async {
@@ -320,18 +389,17 @@ class _KatapiltTableState extends State<KatapiltTable>
     final clamped =
         len > KatapiltRules.pullMax ? pull / len * KatapiltRules.pullMax : pull;
     final vel = -clamped * KatapiltRules.powerScale;
-    var ang = math.atan2(-vel.dy, vel.dx);
-    ang = ang.clamp(0.10, 1.43);
-    final power = (clamped.distance / KatapiltRules.pullMax * 100).clamp(
-      0,
-      100,
-    );
-    return (angle: ang * 180 / math.pi, power: power.toDouble());
+    final ang = math.atan2(-vel.dy, vel.dx);
+    final power = clamped.distance / KatapiltRules.pullMax * 100;
+    // Menm limit ak sèvè a (ang 6..82, fòs 5..100): anvan sa
+    // vize a te ka bay 5,73° epi sèvè a te refize tir la
+    // an silans (invalid_shot), kontè yo pa t janm chanje.
+    return KatapiltRules.clampShot(ang * 180 / math.pi, power);
   }
 
   bool get _canShoot {
     if (_state == null || !_state!.isActive || _busy) return false;
-    if (DateTime.now().difference(_lastMyShot).inMilliseconds < 950) {
+    if (DateTime.now().difference(_lastMyShot).inMilliseconds < 1000) {
       return false;
     }
     return (_myAmmo[_selected] ?? 0) > 0;
@@ -362,7 +430,9 @@ class _KatapiltTableState extends State<KatapiltTable>
     if ((_myAmmo[kind] ?? 0) <= 1 && kind != 'normal') {
       _selected = 'normal';
     }
-    setState(() {});
+    // Kontè a desann touswit sou ekran an; eta sèvè a (HP,
+    // minisyon, blok, last_shot, seq) ranplase l lè l rive.
+    setState(() => _state = _state!.withAmmoSpent(_iAmX, kind));
     if (widget.initialState != null) return;
     try {
       final st = await KatapiltService.instance.shoot(
@@ -373,7 +443,10 @@ class _KatapiltTableState extends State<KatapiltTable>
       );
       if (mounted) _applyState(st);
     } catch (e) {
+      // Erè a pa janm vale an silans: log + mesaj klè pou
+      // jwè a, epi refresh la remete vrè chif sèvè a.
       logError('katapilt_shoot', e);
+      _showToast(_shotErrorMessage(e));
       _refresh();
     }
   }
@@ -390,6 +463,7 @@ class _KatapiltTableState extends State<KatapiltTable>
       if (mounted) _applyState(st);
     } catch (e) {
       logError('katapilt_shield', e);
+      _showToast(t('katapiltShotFailed'));
       _refresh();
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -560,8 +634,16 @@ class _KatapiltTableState extends State<KatapiltTable>
                                   _toolCircle(
                                     scale,
                                     label: t('katapiltMic'),
-                                    child: GameVoiceButton(
-                                      sessionId: widget.session.id,
+                                    // GameVoiceButton an gen gwosè fiks
+                                    // 42px: san FittedBox la li te
+                                    // depase sèk 52*scale la epi
+                                    // sipèpoze Recommencer sou
+                                    // telefòn (scale ~0,5).
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: GameVoiceButton(
+                                        sessionId: widget.session.id,
+                                      ),
                                     ),
                                   ),
                                   _toolCircle(
@@ -728,6 +810,49 @@ class _KatapiltTableState extends State<KatapiltTable>
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
+                              ),
+                            ),
+                          ),
+                        if (_toast != null)
+                          Positioned(
+                            top: 108 * scale,
+                            right: 14 * scale,
+                            child: Container(
+                              constraints:
+                                  BoxConstraints(maxWidth: 430 * scale),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 16 * scale,
+                                vertical: 8 * scale,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xE61B2430),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.info_outline_rounded,
+                                    color: Colors.white,
+                                    size: 18 * scale,
+                                  ),
+                                  SizedBox(width: 8 * scale),
+                                  Flexible(
+                                    child: Text(
+                                      _toast!,
+                                      maxLines: 2,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 16 * scale,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -1679,6 +1804,21 @@ class _KatapiltPainter extends CustomPainter {
           Paint()
             ..color = const Color(0xFFFDE047).withValues(alpha: 0.85 * (1 - t)),
         );
+        // Debri blok yo k ap vole apre enpak la.
+        final debris = Paint()
+          ..color =
+              const Color(0xFF8A5A33).withValues(alpha: (1 - t).toDouble());
+        for (var i = 0; i < 10; i++) {
+          final a = i * 2.39996; // ang lò, debri gaye regilye
+          final dist = baseR * (0.3 + t * 1.15) * (0.55 + (i % 4) * 0.18);
+          final fall = t * t * 46;
+          canvas.drawCircle(
+            center +
+                Offset(math.cos(a) * dist, math.sin(a) * dist * 0.72 + fall),
+            (5.5 - t * 3).toDouble(),
+            debris,
+          );
+        }
         continue;
       }
       final pos = Offset(p.x, p.y);

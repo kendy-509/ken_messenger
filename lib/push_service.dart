@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
+import 'ken_emoji_catalog.dart';
 import 'vag3_service.dart';
 import 'vag4_service.dart';
 
@@ -332,7 +333,8 @@ class PushService {
       await VaultService.instance.load();
       final hidden = VaultService.instance.hiddenIds.value
           .contains(data['conversation_id']);
-      var body = notification.body;
+      // Notifikasyon lokal la: emoji estanda, pa token PUA.
+      var body = decodeKenEmojiTokens(notification.body ?? '');
       if (hidden) {
         // Prefs kof la (fichye lokal, menm foma ak VaultNotifStore).
         try {

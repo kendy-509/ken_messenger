@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_settings.dart';
-import 'cached_image.dart';
+import 'ken_avatar.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'ken_log.dart';
@@ -359,22 +359,8 @@ class _MorpionTableState extends State<MorpionTable>
     );
   }
 
-  Widget _avatar(String? url, String name, Color color) {
-    final has = url != null && url.isNotEmpty;
-    return CircleAvatar(
-      radius: 19,
-      backgroundColor: color.withValues(alpha: 0.18),
-      child: has
-          ? ClipOval(
-              child: CachedNetImage(
-                  url: url, width: 38, height: 38, cacheWidth: 114))
-          : Text(
-              name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w900, color: color),
-            ),
-    );
-  }
+  Widget _avatar(String? url, String name, Color color) =>
+      KenAvatar(radius: 19, photoUrl: url, ringColor: color);
 
   Widget _statusLine(MorpionState? st) {
     final String text;
