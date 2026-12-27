@@ -17,8 +17,10 @@ import 'qr_profile_page.dart';
 import 'vibe_widgets.dart';
 import 'vag3_widgets.dart';
 import 'vag4_widgets.dart';
-import 'voice_room_page.dart';
+import 'salon_service.dart';
+import 'salons_page.dart';
 import 'security_page.dart';
+import 'storage_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
 import 'ui_polish.dart';
@@ -314,12 +316,10 @@ class _ProfilePageState extends State<ProfilePage> {
                                         currentRef: profile?['intro_audio_url']
                                             as String?),
                                   ),
-                                  _Row(
+                                  _SalonsRow(
                                     dark: dark,
-                                    icon: Icons.headset_mic_rounded,
-                                    label: t('voiceRoom'),
                                     onTap: () =>
-                                        _push(context, VoiceRoomsPage()),
+                                        _push(context, const SalonsPage()),
                                   ),
                                 ],
                               ),
@@ -393,6 +393,13 @@ class _ProfilePageState extends State<ProfilePage> {
                                         _push(context, ThemePage(dark: dark)),
                                   ),
                                   WeakNetworkSwitchTile(dark: dark),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.storage_rounded,
+                                    label: t('storageTitle'),
+                                    onTap: () =>
+                                        _push(context, StoragePage(dark: dark)),
+                                  ),
                                 ],
                               ),
                               _SectionTitle(t('support'), fg),
@@ -2303,6 +2310,98 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Ranje Salons la (Pati B): label « Salons », badj dedouble —
+/// kontè salon tèks poko li + pwen vèt si yon salon vokal aktif.
+class _SalonsRow extends StatefulWidget {
+  const _SalonsRow({required this.dark, required this.onTap});
+  final bool dark;
+  final VoidCallback onTap;
+
+  @override
+  State<_SalonsRow> createState() => _SalonsRowState();
+}
+
+class _SalonsRowState extends State<_SalonsRow> {
+  @override
+  void initState() {
+    super.initState();
+    SalonService.instance.refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+    return KenPressScale(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(
+              children: [
+                Icon(Icons.groups_rounded, size: 23, color: fg),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Text(
+                    AppSettings.instance.t('salonsTitle'),
+                    style: TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: SalonService.instance.vocalActive,
+                  builder: (context, active, _) => active
+                      ? Container(
+                          width: 10,
+                          height: 10,
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: const BoxDecoration(
+                            color: KenDesign.callGreen,
+                            shape: BoxShape.circle,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                ValueListenableBuilder<int>(
+                  valueListenable: SalonService.instance.textUnreadRooms,
+                  builder: (context, count, _) => count > 0
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: KenDesign.callGreen,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '$count',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                Icon(Icons.arrow_forward_rounded, size: 18, color: sub),
+              ],
+            ),
+          ),
         ),
       ),
     );

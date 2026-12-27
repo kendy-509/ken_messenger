@@ -38,6 +38,16 @@ const LinearGradient _capsuleGradient = LinearGradient(
 
 String _t(String key) => AppSettings.instance.t(key);
 
+/// Sans-serif pwòp + chif tabular pou dat/lè/bouton/deskripsyon
+/// kapsil yo (serif la rete sèlman pou tit la).
+TextStyle _sans(double size, FontWeight weight, [Color? color]) => TextStyle(
+      fontFamily: KenDesign.sans,
+      fontSize: size,
+      fontWeight: weight,
+      color: color,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
 String _formatDateTime(DateTime value) {
   String two(int n) => n.toString().padLeft(2, '0');
   final local = value.toLocal();
@@ -127,7 +137,8 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
 
   void _applyDuration() {
     if (_unit == 'date') return;
-    final amount = _amount.clamp(1, _unit == 'minutes' ? 10080 : 720);
+    // Max 30 jou: 43200 minit / 720 èdtan.
+    final amount = _amount.clamp(1, _unit == 'minutes' ? 43200 : 720);
     setState(() {
       _amount = amount;
       _unlockAt = DateTime.now().add(_unit == 'minutes'
@@ -177,9 +188,12 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
     final now = DateTime.now();
     final date = await showDatePicker(
       context: context,
-      initialDate: (_unlockAt?.isAfter(now) ?? false) ? _unlockAt! : now,
+      initialDate: (_unlockAt?.isAfter(now) ?? false) &&
+              _unlockAt!.isBefore(now.add(const Duration(days: 30)))
+          ? _unlockAt!
+          : now,
       firstDate: DateTime(now.year, now.month, now.day),
-      lastDate: DateTime(now.year + 5, now.month, now.day),
+      lastDate: now.add(const Duration(days: 30)),
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(
@@ -452,10 +466,10 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
           Expanded(
             child: Text(
               _t(labelKey),
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: dark ? Colors.white : Colors.black87,
+              style: _sans(
+                15,
+                FontWeight.w800,
+                dark ? Colors.white : Colors.black87,
               ),
             ),
           ),
@@ -532,9 +546,9 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                               children: [
                                 Text(
                                   _t('capsuleTitle'),
-                                  style: const TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w800,
+                                  style: KenDesign.title(
+                                    size: 21,
+                                    color: dark ? Colors.white : Colors.black87,
                                   ),
                                 ),
                                 AnimatedSwitcher(
@@ -547,11 +561,10 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                                           : 'capsuleModeScheduledHint',
                                     ),
                                     key: ValueKey(_mode),
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: dark
-                                          ? Colors.white60
-                                          : Colors.black54,
+                                    style: _sans(
+                                      13,
+                                      FontWeight.w500,
+                                      dark ? Colors.white60 : Colors.black54,
                                     ),
                                   ),
                                 ),
@@ -606,7 +619,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                               onPressed: _pickPhotos,
                               icon: const Icon(Icons.photo_library_rounded,
                                   size: 20),
-                              label: Text(_t('announcementAddPhotos')),
+                              label: Text(_t('capsulePhotos'), maxLines: 1, style: _sans(14, FontWeight.w700)),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: _violet,
                                 side: const BorderSide(
@@ -623,7 +636,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                               onPressed: _pickVideo,
                               icon: const Icon(Icons.videocam_rounded,
                                   size: 20),
-                              label: Text(_t('capsuleAddVideo')),
+                              label: Text(_t('capsuleVideoShort'), maxLines: 1, style: _sans(14, FontWeight.w700)),
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: _violet,
                                 side: const BorderSide(
@@ -782,6 +795,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
                             fontFamily: 'Roboto',
+                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
                       ] else
@@ -814,6 +828,16 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                           ),
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _t('capsuleMax30'),
+                        textAlign: TextAlign.center,
+                        style: _sans(
+                          12.5,
+                          FontWeight.w600,
+                          dark ? Colors.white54 : Colors.black45,
+                        ),
+                      ),
                       const SizedBox(height: 18),
                       _stepTitle(3, 'capsuleStepCheck'),
                       Row(
@@ -824,10 +848,8 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                           Expanded(
                             child: Text(
                               _preview,
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: _sans(13.5, FontWeight.w600)
+                                  .copyWith(height: 1.35),
                             ),
                           ),
                         ],
@@ -843,7 +865,8 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 6),
+                      // Padding anba: 10h59 etap 3 a pa koupe ankò.
+                      const SizedBox(height: 28),
                     ],
                   ),
                 ),
@@ -879,10 +902,7 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
                             _t(_mode == CapsuleMode.capsule
                                 ? 'capsuleSend'
                                 : 'capsuleSendScheduled'),
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
+                            style: _sans(16, FontWeight.w800, Colors.white),
                           ),
                   ),
                 ),
@@ -917,6 +937,8 @@ class CapsuleCard extends StatefulWidget {
     this.conversationId,
     this.opener,
     this.clock,
+    this.metaLabel,
+    this.metaTicks,
   });
 
   final String messageId;
@@ -932,12 +954,18 @@ class CapsuleCard extends StatefulWidget {
   /// Pou tès yo: ranplase revèy lokal la.
   final DateTime Function()? clock;
 
+  /// Lè voye a (ex: 6h23) ki chita anndan kat la anba dwat.
+  final String? metaLabel;
+
+  /// Tik yo (✓✓) bò lè a, si se mesaj pa mwen.
+  final Widget? metaTicks;
+
   @override
   State<CapsuleCard> createState() => _CapsuleCardState();
 }
 
 class _CapsuleCardState extends State<CapsuleCard>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   Timer? _timer;
   late DateTime _now;
   CapsuleSecret? _secret;
@@ -945,6 +973,7 @@ class _CapsuleCardState extends State<CapsuleCard>
   bool _lockedMessage = false;
   bool _autoTried = false;
   late final AnimationController _shakeController;
+  late final AnimationController _pulseController;
 
   CapsulePayload? get _payload => CapsulePayload.decode(widget.body);
 
@@ -958,6 +987,11 @@ class _CapsuleCardState extends State<CapsuleCard>
       vsync: this,
       duration: const Duration(milliseconds: 450),
     );
+    // Pulsasyon limyè trè dous (fèmen) + shimmer (pare).
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    )..repeat(reverse: true);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _now = _readNow());
@@ -970,6 +1004,7 @@ class _CapsuleCardState extends State<CapsuleCard>
   void dispose() {
     _timer?.cancel();
     _shakeController.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
@@ -983,7 +1018,16 @@ class _CapsuleCardState extends State<CapsuleCard>
   }
 
   Future<void> _tryOpen({bool silent = false}) async {
-    if (_opening || _secret != null) return;
+    if (_opening) return;
+    // Prive tout tan: kontni kapsil la pa janm parèt anklè nan
+    // lis la. Chak peze louvri l an plen ekran (260 ms scale
+    // morph), soti = li re-retounen kache anndan kat la.
+    final cached = _secret;
+    if (cached != null && _payload?.mode == CapsuleMode.capsule) {
+      await _showFullscreen(cached);
+      return;
+    }
+    if (_secret != null) return;
     setState(() {
       _opening = true;
       _lockedMessage = false;
@@ -997,6 +1041,9 @@ class _CapsuleCardState extends State<CapsuleCard>
         _secret = secret;
         _opening = false;
       });
+      if (_payload?.mode == CapsuleMode.capsule && !silent) {
+        await _showFullscreen(secret);
+      }
     } on CapsuleLockedException {
       if (!mounted) return;
       setState(() {
@@ -1018,109 +1065,160 @@ class _CapsuleCardState extends State<CapsuleCard>
     }
   }
 
+  Future<void> _showFullscreen(CapsuleSecret secret) async {
+    final payload = _payload;
+    if (payload == null || !mounted) return;
+    await Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 260),
+        pageBuilder: (_, __, ___) => _CapsuleFullscreenPage(
+          secret: secret,
+          payload: payload,
+          voiceView: _voiceView(secret, payload),
+        ),
+        transitionsBuilder: (_, animation, __, child) {
+          final curved =
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+          return FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.86, end: 1).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _lockedView(CapsulePayload payload) {
     final remaining = capsuleRemainingAt(now: _now, unlockAt: payload.unlockAt);
     final ready = remaining == Duration.zero;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 58,
-          height: 58,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.18),
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
-          ),
-          child: Icon(
-            ready
-                ? Icons.lock_open_rounded
-                : (payload.mode == CapsuleMode.scheduled
-                    ? Icons.schedule_rounded
-                    : Icons.hourglass_top_rounded),
-            color: Colors.white,
-            size: 28,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          _t(
-            payload.mode == CapsuleMode.scheduled
-                ? 'capsuleModeScheduled'
-                : 'capsuleModeCapsule',
-          ),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.4,
-          ),
-        ),
-        const SizedBox(height: 4),
-        if (!ready) ...[
-          Text(
-            _t('capsuleOpensIn'),
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.8),
-              fontSize: 12.5,
-            ),
-          ),
-          Text(
-            formatCapsuleCountdown(remaining),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-        Text(
-          '${_t('capsuleScheduledFor')} ${_formatDateTime(payload.unlockAt)}',
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.85),
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 8),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 280),
-          switchInCurve: Curves.easeOutCubic,
-          child: _opening
-              ? Row(
-                  key: const ValueKey('opening'),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      _t('capsuleOpening'),
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                    ),
-                  ],
-                )
-              : Text(
-                  _lockedMessage
-                      ? _t('capsuleLocked')
-                      : _t(ready ? 'capsuleTapToOpen' : 'capsuleKeepSecret'),
-                  key: ValueKey(_lockedMessage ? 'locked' : 'hint'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+    String two(int n) => n.toString().padLeft(2, '0');
+    final local = payload.unlockAt.toLocal();
+    final dateLabel =
+        '${two(local.day)}/${two(local.month)} à ${two(local.hour)}:${two(local.minute)}';
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (context, _) {
+        final pulse = Curves.easeInOut.transform(_pulseController.value);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Kadna a: fèmen + pulsasyon dous; pare = dekadnase
+            // + shimmer limyè k ap pase sou sèk la.
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                color: Colors.white
+                    .withValues(alpha: ready ? 0.24 : 0.14 + pulse * 0.08),
+                shape: BoxShape.circle,
+                border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.35)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.white
+                        .withValues(alpha: ready ? 0.35 : pulse * 0.18),
+                    blurRadius: ready ? 22 : 10 + pulse * 10,
+                    spreadRadius: ready ? 2 : pulse * 2,
                   ),
-                ),
-        ),
-      ],
+                ],
+              ),
+              child: Icon(
+                ready
+                    ? Icons.lock_open_rounded
+                    : (payload.mode == CapsuleMode.scheduled
+                        ? Icons.schedule_rounded
+                        : Icons.lock_rounded),
+                color: Colors.white,
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _t(payload.mode == CapsuleMode.scheduled
+                  ? 'capsuleModeScheduled'
+                  : 'capsuleModeCapsule'),
+              style: _sans(15, FontWeight.w800, Colors.white)
+                  .copyWith(letterSpacing: 0.4),
+            ),
+            const SizedBox(height: 4),
+            if (!ready) ...[
+              // Kont a rebou an dirèk, chif tabular.
+              Text(
+                '${_t('capsuleOpensIn')} ${formatCapsuleCountdown(remaining)}',
+                style: _sans(20, FontWeight.w800, Colors.white),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                dateLabel,
+                style: _sans(12.5, FontWeight.w600,
+                    Colors.white.withValues(alpha: 0.85)),
+              ),
+            ] else
+              Text(
+                dateLabel,
+                style: _sans(12.5, FontWeight.w600,
+                    Colors.white.withValues(alpha: 0.85)),
+              ),
+            const SizedBox(height: 10),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              switchInCurve: Curves.easeOutCubic,
+              child: _opening
+                  ? Row(
+                      key: const ValueKey('opening'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(_t('capsuleOpening'),
+                            style: _sans(13, FontWeight.w600, Colors.white)),
+                      ],
+                    )
+                  : ready
+                      // Pil « Touchez pour ouvrir » ak shimmer.
+                      ? Container(
+                          key: const ValueKey('ready-pill'),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white
+                                .withValues(alpha: 0.20 + pulse * 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.45)),
+                          ),
+                          child: Text(
+                            _lockedMessage
+                                ? _t('capsuleLocked')
+                                : _t('capsuleTapToOpen'),
+                            style: _sans(13, FontWeight.w800, Colors.white),
+                          ),
+                        )
+                      : Text(
+                          _lockedMessage
+                              ? _t('capsuleLocked')
+                              : _t('capsuleKeepSecret'),
+                          key: const ValueKey('hint'),
+                          textAlign: TextAlign.center,
+                          style: _sans(13, FontWeight.w600,
+                              Colors.white.withValues(alpha: 0.9)),
+                        ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1295,10 +1393,13 @@ class _CapsuleCardState extends State<CapsuleCard>
   Widget build(BuildContext context) {
     final payload = _payload;
     if (payload == null) {
-      // Body a pa yon payload kapsil valab: pa janm montre JSON brit la.
       return const SizedBox.shrink();
     }
     final secret = _secret;
+    // Prive tout tan: mòd capsule a toujou montre kat kadnase/
+    // pare a nan lis la, menm apre l fin ouvri yon fwa.
+    final showInline =
+        secret != null && payload.mode == CapsuleMode.scheduled;
     return AnimatedBuilder(
       animation: _shakeController,
       builder: (context, child) {
@@ -1307,41 +1408,166 @@ class _CapsuleCardState extends State<CapsuleCard>
         return Transform.translate(offset: Offset(offset, 0), child: child);
       },
       child: GestureDetector(
-        onTap: secret == null ? () => unawaited(_tryOpen()) : null,
+        onTap: showInline ? null : () => unawaited(_tryOpen()),
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 320),
-          padding: const EdgeInsets.all(18),
+          constraints: const BoxConstraints(maxWidth: 300),
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
           decoration: BoxDecoration(
             gradient: _capsuleGradient,
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(20),
             boxShadow: [
               BoxShadow(
-                color: _violet.withValues(alpha: 0.35),
-                blurRadius: 18,
+                color: _violet.withValues(alpha: 0.38),
+                blurRadius: 20,
                 offset: const Offset(0, 8),
               ),
             ],
           ),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 450),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeOutCubic,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
-                child: child,
-              ),
-            ),
-            child: secret == null
-                ? KeyedSubtree(
-                    key: const ValueKey('locked'),
-                    child: _lockedView(payload),
-                  )
-                : KeyedSubtree(
-                    key: const ValueKey('opened'),
-                    child: _openedView(secret, payload),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeOutCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale:
+                        Tween<double>(begin: 0.92, end: 1).animate(animation),
+                    child: child,
                   ),
+                ),
+                child: showInline
+                    ? KeyedSubtree(
+                        key: const ValueKey('opened'),
+                        child: _openedView(secret, payload),
+                      )
+                    : KeyedSubtree(
+                        key: const ValueKey('locked'),
+                        child: _lockedView(payload),
+                      ),
+              ),
+              // Lè + tik anndan kat la, anba dwat (6h23 ✓✓).
+              if (widget.metaLabel != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Text(
+                        widget.metaLabel!,
+                        style: _sans(11.5, FontWeight.w600,
+                            Colors.white.withValues(alpha: 0.85)),
+                      ),
+                      if (widget.metaTicks != null) ...[
+                        const SizedBox(width: 4),
+                        widget.metaTicks!,
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plen ekran prive kapsil la: kontni a parèt isit la sèlman,
+/// lè w soti li re-retounen kache anndan kat la.
+class _CapsuleFullscreenPage extends StatelessWidget {
+  const _CapsuleFullscreenPage({
+    required this.secret,
+    required this.payload,
+    required this.voiceView,
+  });
+
+  final CapsuleSecret secret;
+  final CapsulePayload payload;
+  final Widget voiceView;
+
+  @override
+  Widget build(BuildContext context) {
+    final caption = secret.body?.trim();
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: _capsuleGradient),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded,
+                        color: Colors.white),
+                  ),
+                  const Icon(Icons.lock_open_rounded,
+                      color: Colors.white, size: 18),
+                  const SizedBox(width: 6),
+                  Text(_t('capsuleOpened'),
+                      style: _sans(14, FontWeight.w800, Colors.white)),
+                ],
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (secret.kind == CapsuleSecretKind.photo &&
+                          secret.mediaItems.isNotEmpty) ...[
+                        GestureDetector(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => _CapsulePhotoViewer(
+                                  items: secret.mediaItems),
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: secret.mediaItems.first.isVideo
+                                ? Container(
+                                    height: 320,
+                                    color: Colors.black54,
+                                    child: const Icon(
+                                        Icons.play_circle_rounded,
+                                        color: Colors.white,
+                                        size: 72),
+                                  )
+                                : CachedNetImage(
+                                    url: secret.mediaItems.first.url,
+                                    height: 320,
+                                    fit: BoxFit.cover,
+                                    placeholder: Container(
+                                      height: 320,
+                                      color: Colors.white
+                                          .withValues(alpha: 0.15),
+                                      child: const Icon(Icons.photo_rounded,
+                                          color: Colors.white70, size: 48),
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      if (secret.kind == CapsuleSecretKind.voice) voiceView,
+                      if (caption != null && caption.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          caption,
+                          style: _sans(18, FontWeight.w600, Colors.white)
+                              .copyWith(height: 1.4),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

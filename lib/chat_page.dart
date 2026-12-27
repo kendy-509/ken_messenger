@@ -3965,6 +3965,9 @@ class ChatBubble extends StatelessWidget {
     final bigEmoji = !deleted &&
         message.kind == 'text' &&
         singleEmojiOf(decodeKenEmojiTokens(message.body)) != null;
+    // Kapsil: kat degradé a li menm vin bul la, san gwo bwat
+    // nwa/blan ekstra otou l, lè/tik anndan kat la.
+    final bareCapsule = !deleted && message.kind == 'capsule';
     // Sou wallpaper a (gwo emoji san bul), lè/tik yo chita sou
     // yon ti pil nwa dous pou yo rete lizib sou nenpòt fond.
     final metaColor = bigEmoji
@@ -4003,20 +4006,24 @@ class ChatBubble extends StatelessWidget {
                   onLongPress: onLongPress,
                   child: Container(
                     constraints: BoxConstraints(maxWidth: maxWidth),
-                    padding: bigEmoji
+                    padding: bareCapsule
+                        ? EdgeInsets.zero
+                        : bigEmoji
                         ? const EdgeInsets.all(2)
                         : message.kind == 'photo' || message.kind == 'video'
                             ? const EdgeInsets.all(4)
                             : const EdgeInsets.fromLTRB(14, 9, 14, 7),
                     decoration: BoxDecoration(
-                      color: bigEmoji ? Colors.transparent : bubbleColor,
+                      color: bigEmoji || bareCapsule
+                          ? Colors.transparent
+                          : bubbleColor,
                       borderRadius: BorderRadius.only(
                         topLeft: const Radius.circular(22),
                         topRight: const Radius.circular(22),
                         bottomLeft: Radius.circular(mine ? 22 : 6),
                         bottomRight: Radius.circular(mine ? 6 : 22),
                       ),
-                      boxShadow: bigEmoji
+                      boxShadow: bigEmoji || bareCapsule
                           ? const []
                           : [
                               BoxShadow(
@@ -4098,6 +4105,7 @@ class ChatBubble extends StatelessWidget {
                             ),
                           ),
                         _bubbleContent(context, textColor),
+                        if (!bareCapsule)
                         Padding(
                           padding: EdgeInsets.only(
                             top: 3,
@@ -4290,6 +4298,13 @@ class ChatBubble extends StatelessWidget {
           body: message.body,
           isMine: mine,
           conversationId: message.conversationId,
+          metaLabel: formatChatTime(message.createdAt),
+          metaTicks: mine
+              ? _Ticks(
+                  state: tickState(message, otherOnline: otherOnline),
+                  metaColor: Colors.white.withValues(alpha: 0.85),
+                )
+              : null,
         );
       case 'safe_checkin':
       case 'safe_alert':
@@ -4356,6 +4371,7 @@ class ChatBubble extends StatelessWidget {
                                 url: message.mediaUrl!,
                                 localPath: message.localMediaPath,
                                 viewOnce: message.viewOnce,
+                                createdAt: message.createdAt,
                               ),
                         ),
                       ),
@@ -4392,16 +4408,22 @@ class ChatBubble extends StatelessWidget {
                           height: 280,
                           color: const Color(0xFFE9E9EE),
                         ),
-                        errorWidget: Container(
-                          width: 240,
-                          height: 180,
-                          color: const Color(0xFFE9E9EE),
-                          child: const Icon(
-                            Icons.broken_image_outlined,
-                            size: 40,
-                            color: Color(0xFF8A8A93),
-                          ),
-                        ),
+                        // Erè chajman + plis pase 30 jou + pa nan
+                        // kach la = medya ekspire, mesaj pwòp olye
+                        // ikòn kase a. Kopi nan kach la parèt nòmal.
+                        errorWidget:
+                            OfflineMediaCache.isExpiredMedia(message.createdAt)
+                                ? const _ExpiredMediaCard()
+                                : Container(
+                                    width: 240,
+                                    height: 180,
+                                    color: const Color(0xFFE9E9EE),
+                                    child: const Icon(
+                                      Icons.broken_image_outlined,
+                                      size: 40,
+                                      color: Color(0xFF8A8A93),
+                                    ),
+                                  ),
                       ),
               ),
             ),
@@ -4659,6 +4681,44 @@ class _StatusReplyCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Medya chat ekspire: plis pase 30 jou, kopi lokal la pa la epi
+/// telechajman an pa pase. Mesaj pwòp, pa erè brit. Kopi ki deja
+/// nan kach la kontinye parèt apre 30 jou (pa efase otomatik).
+class _ExpiredMediaCard extends StatelessWidget {
+  const _ExpiredMediaCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 240,
+      height: 180,
+      color: const Color(0xFFE9E9EE),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(
+            Icons.timer_off_outlined,
+            size: 38,
+            color: Color(0xFF8A8A93),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            AppSettings.instance.t('mediaExpired'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 13.5,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF6E6E76),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -5223,8 +5283,16 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
       photoUrl: widget.photoUrl,
     );
     if (!ok && mounted) {
+      final expired =
+          OfflineMediaCache.isExpiredMedia(widget.message.createdAt) &&
+              (widget.message.localMediaPath == null ||
+                  widget.message.localMediaPath!.isEmpty);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppSettings.instance.t('error'))),
+        SnackBar(
+          content: Text(
+            AppSettings.instance.t(expired ? 'mediaExpired' : 'error'),
+          ),
+        ),
       );
     }
   }
@@ -5617,6 +5685,34 @@ class _VideoBubbleState extends State<_VideoBubble> {
                     child: VideoPlayer(controller),
                   ),
                 )
+              else if (_error &&
+                  OfflineMediaCache.isExpiredMedia(
+                      widget.message.createdAt))
+                // Videyo ekspire (plis pase 30 jou, pa nan kach
+                // la): mesaj pwòp nan plas ikòn erè a.
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.timer_off_outlined,
+                            size: 44, color: Colors.white54),
+                        const SizedBox(height: 10),
+                        Text(
+                          AppSettings.instance.t('mediaExpired'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            height: 1.3,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
               else
                 Center(
                   child: Icon(
@@ -5630,7 +5726,10 @@ class _VideoBubbleState extends State<_VideoBubble> {
               if (_initializing)
                 const Center(
                     child: CircularProgressIndicator(color: Colors.white))
-              else if (!_playing)
+              else if (!_playing &&
+                  !(_error &&
+                      OfflineMediaCache.isExpiredMedia(
+                          widget.message.createdAt)))
                 Center(
                   child: Container(
                     width: 60,
@@ -5816,12 +5915,25 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
         top: false,
         child: Center(
         child: _error
-            ? const Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.error_outline_rounded,
-                    color: Colors.white54, size: 52),
-                SizedBox(height: 10),
-                Text(OfflineMediaCache.videoNeedsConnectionMessage,
-                    style: TextStyle(color: Colors.white70)),
+            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(
+                    OfflineMediaCache.isExpiredMedia(
+                            widget.message.createdAt)
+                        ? Icons.timer_off_outlined
+                        : Icons.error_outline_rounded,
+                    color: Colors.white54,
+                    size: 52),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: Text(
+                      OfflineMediaCache.isExpiredMedia(
+                              widget.message.createdAt)
+                          ? AppSettings.instance.t('mediaExpired')
+                          : OfflineMediaCache.videoNeedsConnectionMessage,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70)),
+                ),
               ])
             : (!_ready || controller == null)
                 ? const CircularProgressIndicator(color: Colors.white)
@@ -5853,9 +5965,11 @@ class _PhotoViewerPage extends StatelessWidget {
     required this.url,
     this.localPath,
     this.viewOnce = false,
+    this.createdAt,
   });
   final String url;
   final String? localPath;
+  final DateTime? createdAt;
 
   /// Vue unique: bouton sove a absan nèt.
   final bool viewOnce;
@@ -5887,6 +6001,27 @@ class _PhotoViewerPage extends StatelessWidget {
               url: url,
               fit: BoxFit.contain,
               cacheWidth: 1440,
+              errorWidget: createdAt != null &&
+                      OfflineMediaCache.isExpiredMedia(createdAt!)
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.timer_off_outlined,
+                                color: Colors.white54, size: 52),
+                            const SizedBox(height: 10),
+                            Text(
+                              AppSettings.instance.t('mediaExpired'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
             ),
           ),
         ),
@@ -7376,14 +7511,6 @@ class _MissedCallCard extends StatelessWidget {
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     color: fg,
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  formatChatTime(message.createdAt),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: fg.withValues(alpha: 0.65),
                   ),
                 ),
               ],

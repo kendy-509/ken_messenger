@@ -4,79 +4,62 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'cached_image.dart';
-import 'auth_service.dart';
-import 'chat_service.dart';
+import 'ken_avatar.dart';
+import 'nav.dart';
+import 'salon_friend_picker.dart';
+import 'salon_service.dart';
 import 'ui_polish.dart';
 import 'voice_room_service.dart';
 
-/// Vag 4 — #14 Salon Vwa: paj lis salon aktif yo + kreyasyon
-/// (non + 2 a 5 zanmi chwazi nan kontak diskisyon yo) + paj
-/// salon an (antre / mute / soti, sèk lumineux sou moun k ap pale).
-/// Tèks nouvo yo an fransè sèlman (règ Vag 3/4).
-const Color _bg = Color(0xFF0B0B0D);
-const Color _card = Color(0xFF17171B);
-
-/// Vèt sèlman pou salon aktif/apèl, aksan pou aksyon prensipal,
-/// wouj sèlman pou danje (Upgrade 10/10 pati C).
+/// Salon vokal 10 max (Pati B): lis la (onglet Vokal nan
+/// SalonsPage), kreyasyon 1 a 9 zanmi + kreyatè, paj salon an
+/// (antre / mute / Kite, sèk lumineux sou moun k ap pale).
+/// Avatar yo se KenAvatar silwèt toupatou — pa janm lèt.
+/// Prezans lan se heartbeat la (< 45 s): 0 aktif = kat kalm
+/// gri, san badj Actif, san ba son; badj la sèlman si >= 1.
+const Color _bg = salonBg;
+const Color _card = salonCard;
 const Color _accent = KenDesign.callGreen;
 const Color _danger = KenDesign.danger;
 
-void _snack(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-  );
+String _fmt(String key, Map<String, String> values) {
+  var text = salonT(key);
+  values.forEach((k, v) => text = text.replaceAll('{$k}', v));
+  return text;
 }
 
-Widget _avatar(VoiceRoomMember member, double size) {
-  final photo = member.photoUrl;
-  final initial = member.label.isEmpty ? '?' : member.label[0].toUpperCase();
-  return ClipOval(
-    child: SizedBox(
-      width: size,
-      height: size,
-      child: (photo != null && photo.isNotEmpty)
-          ? CachedNetImage(
-              url: photo,
-              width: size,
-              height: size,
-              placeholder: _initialBox(initial, size),
-              errorWidget: _initialBox(initial, size),
-            )
-          : _initialBox(initial, size),
-    ),
+/// Kreye yon salon vokal epi louvri l. Retounen true si yon
+/// salon kreye (lis la dwe rafrechi).
+Future<bool> createVoiceRoomFlow(BuildContext context) async {
+  final created = await safePush<VoiceRoomSummary>(
+    context,
+    MaterialPageRoute(builder: (_) => const _CreateVoiceRoomPage()),
+    guardKey: 'create-voice-room',
   );
+  if (created == null || !context.mounted) return false;
+  await safePush(
+    context,
+    MaterialPageRoute(builder: (_) => VoiceRoomPage(summary: created)),
+    guardKey: 'voice-room-${created.room.id}',
+  );
+  return true;
 }
 
-Widget _initialBox(String initial, double size) {
-  return Container(
-    color: const Color(0xFF26262E),
-    alignment: Alignment.center,
-    child: Text(
-      initial,
-      style: TextStyle(
-        color: Colors.white,
-        fontSize: size * 0.42,
-        fontWeight: FontWeight.w700,
-      ),
-    ),
-  );
-}
-
-/// Lis salon vwa aktif mwen manm ladan yo + bouton kreye.
-class VoiceRoomsPage extends StatefulWidget {
-  const VoiceRoomsPage({super.key});
+/// Lis salon vokal yo, san Scaffold (onglet SalonsPage la).
+class VoiceRoomsList extends StatefulWidget {
+  const VoiceRoomsList({super.key});
 
   @override
-  State<VoiceRoomsPage> createState() => _VoiceRoomsPageState();
+  State<VoiceRoomsList> createState() => VoiceRoomsListState();
 }
 
-class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
+class VoiceRoomsListState extends State<VoiceRoomsList> {
   List<VoiceRoomSummary> _rooms = const [];
   bool _loading = true;
   String? _error;
   RealtimeChannel? _channel;
   Timer? _debounce;
+  Timer? _presenceTick;
 
   @override
   void initState() {
@@ -86,14 +69,20 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 400), _load);
     });
+    // Prezans heartbeat la ekspire san evènman realtime:
+    // re-li lis la chak 20 s pou fantòm yo disparèt.
+    _presenceTick = Timer.periodic(const Duration(seconds: 20), (_) => _load());
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _presenceTick?.cancel();
     unawaited(VoiceRoomService.instance.unwatch(_channel));
     super.dispose();
   }
+
+  Future<void> reload() => _load();
 
   Future<void> _load() async {
     try {
@@ -104,63 +93,32 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
         _loading = false;
         _error = null;
       });
+      SalonService.instance.vocalActive.value =
+          rooms.any((r) => r.activeCount >= 1);
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Impossible de charger les salons vocaux.';
+        _error = salonT('salonVocalLoadFailed');
       });
     }
   }
 
-  Future<void> _create() async {
-    final created = await Navigator.of(context).push<VoiceRoomSummary>(
-      MaterialPageRoute(builder: (_) => const _CreateVoiceRoomPage()),
-    );
-    if (created == null || !mounted) return;
-    await _load();
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => VoiceRoomPage(summary: created)),
-    );
-    await _load();
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      appBar: AppBar(
-        backgroundColor: _bg,
-        foregroundColor: Colors.white,
-        title: Text('Salons vocaux',
-            style: KenDesign.title(size: 21, color: Colors.white)),
+    if (_loading) {
+      return const Center(
+          child: CircularProgressIndicator(color: KenDesign.accent));
+    }
+    if (_error != null) return _empty(_error!, retry: true);
+    if (_rooms.isEmpty) return _empty(salonT('salonVocalEmpty'));
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        itemCount: _rooms.length,
+        itemBuilder: (context, i) => _roomCard(_rooms[i]),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: KenDesign.accent,
-        foregroundColor: Colors.white,
-        onPressed: _create,
-        icon: const Icon(Icons.add),
-        label: const Text('Créer un salon'),
-      ),
-      body: _loading
-          ? const Center(
-              child: CircularProgressIndicator(color: KenDesign.accent))
-          : _error != null
-              ? _empty(_error!, retry: true)
-              : _rooms.isEmpty
-                  ? _empty(
-                      'Aucun salon vocal actif.\n'
-                      'Créez-en un avec 2 à 5 amis.',
-                    )
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                        itemCount: _rooms.length,
-                        itemBuilder: (context, i) => _roomCard(_rooms[i]),
-                      ),
-                    ),
     );
   }
 
@@ -171,7 +129,8 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.groups_rounded, color: Colors.white38, size: 56),
+            const Icon(Icons.headset_mic_rounded,
+                color: Colors.white38, size: 56),
             const SizedBox(height: 16),
             Text(
               text,
@@ -182,7 +141,7 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
               const SizedBox(height: 16),
               OutlinedButton(
                 onPressed: _load,
-                child: const Text('Réessayer'),
+                child: Text(salonT('retry')),
               ),
             ],
           ],
@@ -191,114 +150,126 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
     );
   }
 
+  Future<void> _open(VoiceRoomSummary summary) async {
+    await safePush(
+      context,
+      MaterialPageRoute(builder: (_) => VoiceRoomPage(summary: summary)),
+      guardKey: 'voice-room-${summary.room.id}',
+    );
+    await _load();
+  }
+
+  /// Kat 1 liy: non an + « 1 actif · 3 / 10 ». Badj Actif ak
+  /// ba son an sèlman si gen moun aktif vre (>= 1 heartbeat).
   Widget _roomCard(VoiceRoomSummary summary) {
-    final inside = summary.members.where((m) => m.leftAt == null).length;
+    final active = summary.activeCount;
+    final live = active >= 1;
     return Card(
       color: _card,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => VoiceRoomPage(summary: summary),
-            ),
-          );
-          await _load();
-        },
+        onTap: () => _open(summary),
         child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  const KenEqualizer(size: 44),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
+              if (live)
+                const KenEqualizer(size: 40)
+              else
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF26262E),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.headset_mic_rounded,
+                      color: Colors.white38, size: 21),
+                ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
                       summary.room.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: KenDesign.title(size: 18, color: Colors.white),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'Actif',
-                      style: TextStyle(
-                        fontFamily: KenDesign.sans,
-                        color: _accent,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
+                      style: KenDesign.title(
+                        size: 17,
+                        color: live ? Colors.white : Colors.white70,
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  for (final m in summary.members.take(4))
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _avatar(m, 34),
-                    ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      '${summary.members.length} membres'
-                      '${inside > 0 ? ' · $inside dedans' : ''}',
-                      maxLines: 2,
+                    const SizedBox(height: 2),
+                    Text(
+                      _fmt('salonActiveMembers', {
+                        'active': '$active',
+                        'members': '${summary.memberCount}',
+                      }),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: KenDesign.sans,
-                        color: Colors.white60,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  // Rejoindre sou kat la menm: vèt salon aktif la.
-                  FilledButton.icon(
-                    key: const ValueKey('room-join'),
-                    onPressed: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => VoiceRoomPage(summary: summary),
-                        ),
-                      );
-                      await _load();
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _accent,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                    icon: const Icon(Icons.mic_rounded, size: 17),
-                    label: const Text(
-                      'Rejoindre',
                       style: TextStyle(
                         fontFamily: KenDesign.sans,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: live ? _accent : Colors.white38,
+                        fontWeight: live ? FontWeight.w700 : FontWeight.w500,
                       ),
                     ),
+                  ],
+                ),
+              ),
+              for (final m in summary.members.take(3))
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Opacity(
+                    opacity: m.isPresent ? 1 : 0.45,
+                    child:
+                        KenAvatar(radius: 15, photoUrl: m.photoUrl, dark: true),
                   ),
-                ],
+                ),
+              if (live) ...[
+                const SizedBox(width: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _accent.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    salonT('salonActive'),
+                    style: const TextStyle(
+                      fontFamily: KenDesign.sans,
+                      color: _accent,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 8),
+              FilledButton(
+                key: const ValueKey('room-join'),
+                onPressed: () => _open(summary),
+                style: FilledButton.styleFrom(
+                  backgroundColor: live ? _accent : const Color(0xFF26262E),
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                child: Text(
+                  salonT('salonJoin'),
+                  style: const TextStyle(
+                    fontFamily: KenDesign.sans,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ],
           ),
@@ -308,8 +279,44 @@ class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
   }
 }
 
-/// Kreyasyon: non salon an + chwazi 2 a 5 zanmi (kontak senp:
-/// moun mwen deja gen diskisyon avè yo).
+/// Ansyen paj lis la (konpatibilite): SalonsPage ranplase l.
+class VoiceRoomsPage extends StatefulWidget {
+  const VoiceRoomsPage({super.key});
+
+  @override
+  State<VoiceRoomsPage> createState() => _VoiceRoomsPageState();
+}
+
+class _VoiceRoomsPageState extends State<VoiceRoomsPage> {
+  final GlobalKey<VoiceRoomsListState> _listKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _bg,
+      appBar: AppBar(
+        backgroundColor: _bg,
+        foregroundColor: Colors.white,
+        title: Text(salonT('salonVocalTitle'),
+            style: KenDesign.title(size: 21, color: Colors.white)),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: KenDesign.accent,
+        foregroundColor: Colors.white,
+        onPressed: () async {
+          if (await createVoiceRoomFlow(context)) {
+            await _listKey.currentState?.reload();
+          }
+        },
+        icon: const Icon(Icons.add),
+        label: Text(salonT('salonCreate')),
+      ),
+      body: VoiceRoomsList(key: _listKey),
+    );
+  }
+}
+
+/// Kreyasyon: non salon an + chwazi 1 a 9 zanmi (10 max).
 class _CreateVoiceRoomPage extends StatefulWidget {
   const _CreateVoiceRoomPage();
 
@@ -319,8 +326,8 @@ class _CreateVoiceRoomPage extends StatefulWidget {
 
 class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
   final TextEditingController _name = TextEditingController();
-  final Set<String> _selected = {};
-  List<ConversationSummary> _contacts = const [];
+  Set<String> _selected = {};
+  List<SalonFriend> _friends = const [];
   bool _loading = true;
   bool _creating = false;
   String? _loadError;
@@ -328,7 +335,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
   @override
   void initState() {
     super.initState();
-    _loadContacts();
+    _loadFriends();
   }
 
   @override
@@ -337,63 +344,17 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
     super.dispose();
   }
 
-  Future<void> _loadContacts() async {
+  Future<void> _loadFriends() async {
     setState(() {
       _loading = true;
       _loadError = null;
     });
-    final myId = VoiceRoomService.instance.myId;
-    final byId = <String, ConversationSummary>{};
-    Object? firstError;
-    // Sous 1: diskisyon yo. Sous 2: kontak anrejistre yo (zanmi
-    // san diskisyon dwe parèt tou). Yon sous ki echwe pa efase
-    // lòt la; erè a parèt klè sèlman si toude vid.
-    try {
-      final summaries = await ChatService.instance
-          .summariesStream()
-          .first
-          .timeout(const Duration(seconds: 15));
-      for (final s in summaries) {
-        if (s.otherId.isEmpty || s.otherId == myId || s.deleted) continue;
-        byId[s.otherId] = s;
-      }
-    } catch (e) {
-      firstError = e;
-    }
-    try {
-      final rows = await AuthService.instance
-          .contactsStream()
-          .first
-          .timeout(const Duration(seconds: 15));
-      for (final c in rows) {
-        final id = '${c['profile_id'] ?? ''}';
-        if (id.isEmpty || id == myId || byId.containsKey(id)) continue;
-        byId[id] = ConversationSummary(
-          conversationId: '',
-          otherId: id,
-          otherName: '${c['contact_name'] ?? ''}',
-          otherPhone: '${c['contact_phone'] ?? ''}',
-          otherPhotoUrl: c['photo_url']?.toString(),
-          lastMessage: null,
-          unreadCount: 0,
-          lastMessageAt: DateTime.fromMillisecondsSinceEpoch(0),
-        );
-      }
-    } catch (e) {
-      firstError ??= e;
-    }
+    final friends = await SalonService.instance.loadFriends();
     if (!mounted) return;
-    final contacts = byId.values.toList()
-      ..sort((a, b) => (a.otherName.isNotEmpty ? a.otherName : a.otherPhone)
-          .toLowerCase()
-          .compareTo((b.otherName.isNotEmpty ? b.otherName : b.otherPhone)
-              .toLowerCase()));
     setState(() {
-      _contacts = contacts;
+      _friends = friends;
       _loading = false;
-      _loadError = contacts.isEmpty && firstError != null
-          ? 'Impossible de charger vos amis. Vérifiez la connexion.'
-          : null;
+      _loadError = friends.isEmpty ? salonT('salonNoFriends') : null;
     });
   }
 
@@ -414,11 +375,11 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
     } on VoiceRoomException catch (e) {
       if (!mounted) return;
       setState(() => _creating = false);
-      _snack(context, e.message);
+      salonSnack(context, e.message);
     } catch (_) {
       if (!mounted) return;
       setState(() => _creating = false);
-      _snack(context, 'Création du salon impossible. Réessayez.');
+      salonSnack(context, salonT('salonCreateFailed'));
     }
   }
 
@@ -429,7 +390,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
       appBar: AppBar(
         backgroundColor: _bg,
         foregroundColor: Colors.white,
-        title: Text('Nouveau salon vocal',
+        title: Text(salonT('salonNewVocal'),
             style: KenDesign.title(size: 20, color: Colors.white)),
       ),
       body: Column(
@@ -443,7 +404,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
                   fontFamily: KenDesign.sans, color: Colors.white),
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                hintText: 'Nom du salon',
+                hintText: salonT('salonNameHint'),
                 hintStyle: const TextStyle(color: Colors.white38),
                 filled: true,
                 fillColor: _card,
@@ -460,103 +421,23 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                _contacts.length < 2 && !_loading
-                    ? 'Il faut au moins 2 amis pour créer un salon '
-                        '(${_contacts.length} disponible'
-                        '${_contacts.length > 1 ? 's' : ''}).'
-                    : 'Choisissez 2 à 5 amis (${_selected.length} choisi'
-                        '${_selected.length > 1 ? 's' : ''})',
+                _fmt('salonChooseFriendsVocal', {
+                  'count': '${_selected.length}',
+                }),
                 style: const TextStyle(color: Colors.white70),
               ),
             ),
           ),
           Expanded(
-            child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: KenDesign.accent),
-                  )
-                : _contacts.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _loadError ??
-                                    'Aucun ami disponible pour le moment.\n'
-                                        'Ajoutez au moins 2 contacts, puis '
-                                        'créez le salon.',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white70),
-                              ),
-                              if (_loadError != null) ...[
-                                const SizedBox(height: 16),
-                                OutlinedButton(
-                                  onPressed: _loadContacts,
-                                  child: const Text('Réessayer'),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: _contacts.length,
-                        itemBuilder: (context, i) {
-                          final c = _contacts[i];
-                          final chosen = _selected.contains(c.otherId);
-                          final full = !chosen &&
-                              _selected.length >= VoiceRoomLogic.maxFriends;
-                          return ListTile(
-                            enabled: !full,
-                            leading: _avatar(
-                              VoiceRoomMember(
-                                userId: c.otherId,
-                                role: 'member',
-                                displayName: c.otherName,
-                                phone: c.otherPhone,
-                                photoUrl: c.otherPhotoUrl,
-                              ),
-                              44,
-                            ),
-                            title: Text(
-                              c.otherName.trim().isNotEmpty
-                                  ? c.otherName
-                                  : c.otherPhone,
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                            subtitle: Text(
-                              c.otherPhone,
-                              style: const TextStyle(color: Colors.white54),
-                            ),
-                            trailing: Checkbox(
-                              value: chosen,
-                              activeColor: KenDesign.accent,
-                              checkColor: Colors.white,
-                              side: const BorderSide(color: Colors.white54),
-                              onChanged: full
-                                  ? null
-                                  : (_) => setState(() {
-                                        if (chosen) {
-                                          _selected.remove(c.otherId);
-                                        } else {
-                                          _selected.add(c.otherId);
-                                        }
-                                      }),
-                            ),
-                            onTap: full
-                                ? null
-                                : () => setState(() {
-                                      if (chosen) {
-                                        _selected.remove(c.otherId);
-                                      } else {
-                                        _selected.add(c.otherId);
-                                      }
-                                    }),
-                          );
-                        },
-                      ),
+            child: SalonFriendPicker(
+              friends: _friends,
+              selected: _selected,
+              maxSelected: VoiceRoomLogic.maxFriends,
+              loading: _loading,
+              errorText: _loadError,
+              onRetry: _loadFriends,
+              onChanged: (next) => setState(() => _selected = next),
+            ),
           ),
           SafeArea(
             child: Padding(
@@ -583,9 +464,9 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
                             color: Colors.white,
                           ),
                         )
-                      : const Text(
-                          'Créer le salon',
-                          style: TextStyle(
+                      : Text(
+                          salonT('salonCreateRoom'),
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
@@ -600,7 +481,7 @@ class _CreateVoiceRoomPageState extends State<_CreateVoiceRoomPage> {
   }
 }
 
-/// Paj salon an: antre, mute, soti; sèk lumineux sou moun k ap pale.
+/// Paj salon an: antre, mute, Kite; sèk lumineux sou moun k ap pale.
 class VoiceRoomPage extends StatefulWidget {
   const VoiceRoomPage({super.key, required this.summary});
   final VoiceRoomSummary summary;
@@ -611,9 +492,46 @@ class VoiceRoomPage extends StatefulWidget {
 
 class _VoiceRoomPageState extends State<VoiceRoomPage> {
   bool _busy = false;
+  late VoiceRoomSummary _summary;
+  Timer? _refreshTick;
+  RealtimeChannel? _channel;
+  Timer? _debounce;
 
   VoiceRoomService get _service => VoiceRoomService.instance;
-  bool get _isHost => widget.summary.room.createdBy == _service.myId;
+  bool get _isHost => _summary.room.createdBy == _service.myId;
+
+  @override
+  void initState() {
+    super.initState();
+    _summary = widget.summary;
+    _channel = _service.watchRooms(() {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 400), _refreshSummary);
+    });
+    _refreshTick =
+        Timer.periodic(const Duration(seconds: 20), (_) => _refreshSummary());
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _refreshTick?.cancel();
+    unawaited(_service.unwatch(_channel));
+    super.dispose();
+  }
+
+  Future<void> _refreshSummary() async {
+    try {
+      final rooms = await _service.myRooms();
+      if (!mounted) return;
+      for (final r in rooms) {
+        if (r.room.id == widget.summary.room.id) {
+          setState(() => _summary = r);
+          return;
+        }
+      }
+    } catch (_) {}
+  }
 
   Future<void> _join() async {
     if (_busy) return;
@@ -621,37 +539,30 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
     try {
       final status = await Permission.microphone.request();
       if (!status.isGranted) {
-        if (mounted) {
-          _snack(
-            context,
-            'Autorisez le microphone pour parler dans le salon.',
-          );
-        }
+        if (mounted) salonSnack(context, salonT('salonMicPermission'));
         return;
       }
-      await _service.join(widget.summary.room.id);
+      await _service.join(_summary.room.id);
+      await _refreshSummary();
     } on VoiceRoomException catch (e) {
-      if (mounted) _snack(context, e.message);
+      if (mounted) salonSnack(context, e.message);
     } catch (_) {
-      if (mounted) {
-        _snack(context, 'Impossible d\'entrer dans le salon. Réessayez.');
-      }
+      if (mounted) salonSnack(context, salonT('salonJoinFailed'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// Quitter: soti pwòp nan salon an. Konekte/k ap konekte =
-  /// leave() (koupe LiveKit + make prezans deyò), sinon senp retou.
-  /// Pati apèl/sonri jele yo pa touche.
+  /// Kite: soti pwòp (LiveKit + prezans DB retire imedyatman),
+  /// sinon senp retou. Re-antre a mache apre.
   Future<void> _quit() async {
     final session = _service.session.value;
-    final inThisRoom = session.roomId == widget.summary.room.id &&
+    final inThisRoom = session.roomId == _summary.room.id &&
         (session.connected || session.connecting);
     if (inThisRoom) {
       await _leave();
     } else if (mounted) {
-      Navigator.of(context).pop();
+      safePop(context);
     }
   }
 
@@ -661,32 +572,33 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
     await _service.leave();
     if (!mounted) return;
     setState(() => _busy = false);
-    Navigator.of(context).pop();
+    safePop(context);
   }
 
   Future<void> _endRoom() async {
-    final ok = await showDialog<bool>(
+    final ok = await safeShowDialog<bool>(
       context: context,
+      guardKey: 'end-voice-room',
       builder: (ctx) => AlertDialog(
         backgroundColor: _card,
-        title: const Text(
-          'Terminer le salon ?',
-          style: TextStyle(color: Colors.white),
+        title: Text(
+          salonT('salonEndTitle'),
+          style: const TextStyle(color: Colors.white),
         ),
-        content: const Text(
-          'Le salon sera fermé pour tous les membres.',
-          style: TextStyle(color: Colors.white70),
+        content: Text(
+          salonT('salonEndText'),
+          style: const TextStyle(color: Colors.white70),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Annuler'),
+            child: Text(salonT('cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text(
-              'Terminer',
-              style: TextStyle(color: _danger),
+            child: Text(
+              salonT('salonEnd'),
+              style: const TextStyle(color: _danger),
             ),
           ),
         ],
@@ -694,18 +606,18 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
     );
     if (ok != true || !mounted) return;
     try {
-      await _service.endRoom(widget.summary.room.id);
-      if (mounted) Navigator.of(context).pop();
+      await _service.endRoom(_summary.room.id);
+      if (mounted) safePop(context);
     } on VoiceRoomException catch (e) {
-      if (mounted) _snack(context, e.message);
+      if (mounted) salonSnack(context, e.message);
     } catch (_) {
-      if (mounted) _snack(context, 'Impossible de fermer le salon.');
+      if (mounted) salonSnack(context, salonT('salonEndFailed'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final summary = widget.summary;
+    final summary = _summary;
     return Scaffold(
       backgroundColor: _bg,
       appBar: AppBar(
@@ -716,7 +628,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
         actions: [
           if (_isHost)
             IconButton(
-              tooltip: 'Terminer le salon',
+              tooltip: salonT('salonEndTitle'),
               onPressed: _endRoom,
               icon: const Icon(Icons.close_rounded),
             ),
@@ -728,6 +640,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
           final inThisRoom = session.roomId == summary.room.id;
           final connected = inThisRoom && session.connected;
           final connecting = inThisRoom && session.connecting;
+          final active = summary.activeCount;
           return Column(
             children: [
               Padding(
@@ -735,16 +648,22 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    KenEqualizer(size: 34, active: connected || connecting),
+                    if (connected || connecting || active >= 1)
+                      KenEqualizer(size: 34, active: connected || connecting)
+                    else
+                      const Icon(Icons.headset_mic_rounded,
+                          color: Colors.white38, size: 26),
                     const SizedBox(width: 10),
                     Flexible(
                       child: Text(
                         connected
-                            ? 'Vous êtes dans le salon'
+                            ? salonT('salonYouAreIn')
                             : connecting
-                                ? 'Connexion au salon…'
-                                : '${summary.members.length} membres · '
-                                    'salon actif',
+                                ? salonT('salonConnecting')
+                                : _fmt('salonActiveMembers', {
+                                    'active': '$active',
+                                    'members': '${summary.memberCount}',
+                                  }),
                         style: const TextStyle(
                           fontFamily: KenDesign.sans,
                           color: Colors.white60,
@@ -770,7 +689,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                         session.speakingIds.contains(member.userId);
                     final present = connected
                         ? session.presentIds.contains(member.userId)
-                        : member.leftAt == null;
+                        : member.isPresent;
                     final muted =
                         connected && session.mutedIds.contains(member.userId);
                     return _memberTile(
@@ -809,8 +728,8 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   ),
                                   label: Text(
                                     session.micMuted
-                                        ? 'Réactiver le micro'
-                                        : 'Couper le micro',
+                                        ? salonT('salonUnmuteMic')
+                                        : salonT('salonMuteMic'),
                                   ),
                                 ),
                               ),
@@ -833,9 +752,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                     Icons.call_end_rounded,
                                     size: 22,
                                   ),
-                                  label: const Text(
-                                    'Quitter',
-                                    style: TextStyle(
+                                  label: Text(
+                                    salonT('salonLeave'),
+                                    style: const TextStyle(
                                       fontFamily: KenDesign.sans,
                                       fontSize: 16.5,
                                       fontWeight: FontWeight.w800,
@@ -872,7 +791,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                         )
                                       : const Icon(Icons.mic_rounded),
                                   label: Text(
-                                    connecting ? 'Connexion…' : 'Rejoindre',
+                                    connecting
+                                        ? salonT('salonConnecting')
+                                        : salonT('salonJoin'),
                                     style: const TextStyle(
                                       fontFamily: KenDesign.sans,
                                       fontSize: 16,
@@ -905,9 +826,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   Icons.call_end_rounded,
                                   size: 21,
                                 ),
-                                label: const Text(
-                                  'Quitter',
-                                  style: TextStyle(
+                                label: Text(
+                                  salonT('salonLeave'),
+                                  style: const TextStyle(
                                     fontFamily: KenDesign.sans,
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
@@ -957,7 +878,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
           ),
           child: Opacity(
             opacity: present ? 1 : 0.45,
-            child: _avatar(member, 68),
+            child: KenAvatar(radius: 34, photoUrl: member.photoUrl, dark: true),
           ),
         ),
         const SizedBox(height: 8),
@@ -989,9 +910,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
           ],
         ),
         if (member.isHost)
-          const Text(
-            'Créateur',
-            style: TextStyle(color: Colors.white38, fontSize: 11),
+          Text(
+            salonT('salonCreator'),
+            style: const TextStyle(color: Colors.white38, fontSize: 11),
           ),
       ],
     );

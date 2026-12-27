@@ -259,7 +259,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('02:03:04'), findsOneWidget);
+      expect(find.textContaining('02:03:04'), findsOneWidget);
       await tester.tap(find.byType(CapsuleCard));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -269,7 +269,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('lè a rive: klik louvri epi montre tèks la', (tester) async {
+    testWidgets('lè a rive: klik louvri plen ekran, prive nan lis la', (tester) async {
       final now = DateTime(2026, 12, 25, 12, 0, 0);
       final body = CapsulePayload(
         mode: CapsuleMode.capsule,
@@ -289,10 +289,18 @@ void main() {
           ),
         ),
       );
+      expect(find.text('Touchez pour ouvrir'), findsOneWidget);
       await tester.tap(find.byType(CapsuleCard));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      // Kontni a nan plen ekran an sèlman.
       expect(find.text('Sipriz!'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      // Apre soti, kontni a re-retounen kache nan lis la.
+      expect(find.text('Sipriz!'), findsNothing);
+      expect(find.text('Touchez pour ouvrir'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
@@ -458,8 +466,9 @@ void main() {
       // Chwa minit/èdtan egzak la vizib (Kendy 2026-12-26).
       expect(find.text('minutes'), findsOneWidget);
       expect(find.text('heures'), findsOneWidget);
-      expect(find.text('Ajouter des photos'), findsOneWidget);
-      expect(find.text('Ajouter une vidéo (15 s max)'), findsOneWidget);
+      expect(find.text('Photos'), findsOneWidget);
+      expect(find.text('Vidéo 15 s max'), findsOneWidget);
+      expect(find.text('Max : 30 jours'), findsOneWidget);
       await tester.scrollUntilVisible(find.byIcon(Icons.add_rounded), 120,
           scrollable: find.byType(Scrollable).first);
       await tester.tap(find.byIcon(Icons.add_rounded));

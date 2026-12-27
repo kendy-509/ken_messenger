@@ -60,19 +60,28 @@ bool statusBgIsDark(int index) =>
         .computeLuminance() <
     0.5;
 
-/// Koulè tèks ki rete lizib sou background lan: si tèks chwazi a
-/// twò fonse pou yon fon fonse (oswa blan sou fon klè), li vin
-/// blan #FFFFFF (oswa nwa sou fon klè) san moun lan pa bezwen
-/// korije l alamen.
-Color statusTextColorFor(int bgIndex, int textColor) {
-  final color = Color(textColor);
-  if (statusBgIsDark(bgIndex) && color.computeLuminance() < 0.5) {
-    return const Color(0xFFFFFFFF);
-  }
-  if (!statusBgIsDark(bgIndex) && color.computeLuminance() > 0.85) {
-    return const Color(0xFF111114);
-  }
-  return color;
+/// Koulè tèks statut la: se koulè moun lan chwazi a egzakteman,
+/// san okenn ranplasman otomatik. Anvan, sou fon fonse a tout
+/// koulè fonse yo (nwa, ble, vyolèt, wouj, vèt) te vin blan,
+/// kidonk tape ti koulè yo pa t chanje anyen nan aperçu a ni
+/// nan statut pibliye a (remak Kendy 2026-12-27). Yon ti lonbraj
+/// kontraste (statusTextShadowsFor) kenbe tèks la lizib menm
+/// lè koulè a pre koulè fon an.
+Color statusTextColorFor(int bgIndex, int textColor) => Color(textColor);
+
+/// Ti lonbraj kontraste anba tèks statut la: fonse anba tèks
+/// klè, klè anba tèks fonse, pou koulè chwazi a rete lizib.
+List<Shadow> statusTextShadowsFor(Color color) {
+  final light = color.computeLuminance() > 0.5;
+  return [
+    Shadow(
+      color: light
+          ? Colors.black.withValues(alpha: 0.45)
+          : Colors.white.withValues(alpha: 0.55),
+      offset: const Offset(0, 1),
+      blurRadius: 6,
+    ),
+  ];
 }
 
 String statusTimeAgo(DateTime at) {
@@ -87,6 +96,232 @@ String statusTimeAgo(DateTime at) {
 
 void _toast(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Yon ranje nan lis Vu par / J'aime yo: foto, non, kilè.
+/// Tape ranje a louvri diskisyon 1-a-1 a ak moun nan (remak
+/// Kendy 2026-12-27: klike moun ki gade statut ou a pou w
+/// ekri l nòmal nan chat la), ikòn chat la montre l klè.
+class StatusPersonRow extends StatelessWidget {
+  const StatusPersonRow({
+    super.key,
+    required this.person,
+    required this.icon,
+    required this.iconColor,
+    this.onTap,
+  });
+
+  final StatusViewer person;
+  final IconData icon;
+  final Color iconColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: ValueKey('status-person-${person.userId}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: _blue.withValues(alpha: 0.55),
+                  width: 2,
+                ),
+              ),
+              child: PersonAvatar(
+                name: person.name,
+                radius: 21,
+                photoUrl: person.photoUrl,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    person.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: Color(0xFF111114),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    statusTimeAgo(person.viewedAt),
+                    style: const TextStyle(
+                      color: Color(0xFF8A8A93),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              onTap == null ? icon : Icons.chat_bubble_rounded,
+              size: 18,
+              color: iconColor,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Fèy lis moun ki gade / renmen statut la (Vu par): li louvri
+/// wo (85% ekran an) pou lis la defile touswit nòmal lè moun yo
+/// anpil, san l pa bloke sou agrandisman fèy la anvan (remak
+/// Kendy 2026-12-27). Tape yon moun louvri chat la avè l.
+class StatusPeopleSheet extends StatelessWidget {
+  const StatusPeopleSheet({
+    super.key,
+    required this.title,
+    required this.emptyText,
+    required this.stream,
+    required this.icon,
+    this.iconColor = _blue,
+    this.onTapPerson,
+  });
+
+  final String title;
+  final String emptyText;
+  final Stream<List<StatusViewer>> stream;
+  final IconData icon;
+  final Color iconColor;
+  final void Function(StatusViewer person, BuildContext sheetContext)?
+      onTapPerson;
+
+  @override
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.85,
+      minChildSize: 0.35,
+      maxChildSize: 0.92,
+      expand: false,
+      builder: (sheetContext, scrollController) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: StreamBuilder<List<StatusViewer>>(
+          stream: stream,
+          builder: (context, snapshot) {
+            final people = snapshot.data ?? const <StatusViewer>[];
+            return Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 42,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD8D8DE),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: iconColor.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(icon, size: 20, color: iconColor),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF111114),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: _blue.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          '${people.length}',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: _blue,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (people.isEmpty)
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          emptyText,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Color(0xFF8A8A93)),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: ListView.separated(
+                      key: const ValueKey('status-people-list'),
+                      controller: scrollController,
+                      physics: const BouncingScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
+                      itemCount: people.length,
+                      separatorBuilder: (_, __) => const Divider(
+                        height: 1,
+                        indent: 68,
+                        color: Color(0xFFF0F0F3),
+                      ),
+                      itemBuilder: (context, i) {
+                        final person = people[i];
+                        return StatusPersonRow(
+                          person: person,
+                          icon: icon,
+                          iconColor: iconColor,
+                          onTap: onTapPerson == null
+                              ? null
+                              : () => onTapPerson!(person, sheetContext),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
 /// Ranje sèk statut yo anlè Akèy la, jan modèl la.
@@ -1553,6 +1788,7 @@ class _PendingStatusCard extends StatelessWidget {
               fontSize: 22,
               fontWeight: FontWeight.w700,
               color: Color(job.textColor),
+              shadows: statusTextShadowsFor(Color(job.textColor)),
             ),
           ),
         );
@@ -1670,6 +1906,7 @@ class _StatusTextPageState extends State<StatusTextPage> {
                           height: 1.25,
                           fontWeight: FontWeight.w800,
                           color: textColor,
+                          shadows: statusTextShadowsFor(textColor),
                         ),
                         decoration: InputDecoration(
                           border: InputBorder.none,
@@ -1722,6 +1959,8 @@ class _StatusTextPageState extends State<StatusTextPage> {
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 5),
                         child: GestureDetector(
+                          key: ValueKey('status-text-color-$color'),
+                          behavior: HitTestBehavior.opaque,
                           onTap: () => setState(() => _color = color),
                           child: Container(
                             width: 34,
@@ -2429,6 +2668,14 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   late List<StatusGroup> _groups;
   StreamSubscription<List<StatusGroup>>? _groupsSub;
   bool _closed = false;
+
+  /// Direksyon slide tranzisyon ant kontak yo: true = nouvo
+  /// kontak la antre depi adwat (pwochen), false = depi agòch.
+  bool _slideFromRight = true;
+
+  /// Glise desann pou fèmen (jan WhatsApp): distans dwèt la
+  /// desann, kontni an swiv li epi li fonn.
+  double _dragDy = 0;
   bool _likeBusy = false;
   bool _replyBusy = false;
 
@@ -2452,6 +2699,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     super.initState();
     _groups = widget.groups;
     _groupIndex = widget.initialGroup;
+    // Rekòmanse sou premye statut poko wè a (jan WhatsApp); si
+    // tout wè, li rekòmanse nan kòmansman an.
+    final firstUnseen = _group.firstUnseenIndex;
+    _itemIndex =
+        firstUnseen > 0 ? firstUnseen.clamp(0, _group.items.length - 1) : 0;
     // Chanjman statut yo an tan reyèl pandan w ap gade yo: nouvo
     // statut, efasman, ekspirasyon — tout bagay reyèl, apati sèvè a.
     _groupsSub = StatusService.instance.groupsStream().listen(
@@ -2662,7 +2914,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       if (_paused || !mounted || itemSeq != _itemSeq) return;
       if (item.isExpired) {
-        _next();
+        _next(auto: true);
         return;
       }
       final video = _video;
@@ -2673,11 +2925,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         final posMs = video.value.position.inMilliseconds;
         final elapsed = posMs - item.mediaStartMs;
         _progress.value = (elapsed / totalMs).clamp(0, 1);
-        if (elapsed >= totalMs) _next();
+        if (elapsed >= totalMs) _next(auto: true);
         return;
       }
       _progress.value += 50 / totalMs;
-      if (_progress.value >= 1) _next();
+      if (_progress.value >= 1) _next(auto: true);
     });
   }
 
@@ -2736,11 +2988,39 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _audio?.resume();
   }
 
-  void _next() {
+  /// Pwochen statut la. Nan menm moun lan: 2yèm, 3yèm... youn
+  /// apre lòt. Lè moun lan fini:
+  /// - otomatik (timer): sote dirèk sou pwochen kontak ki gen
+  ///   statut poko wè, li kòmanse sou premye poko wè li a; si
+  ///   pa gen poko wè ankò, visualizè a fèmen (jan WhatsApp).
+  /// - tape adwat (manyèl): kontak apre a nan lòd la, menm si
+  ///   tout statut li yo deja wè.
+  void _next({bool auto = false}) {
     if (_itemIndex < _group.items.length - 1) {
       setState(() => _itemIndex++);
       _startItem();
-    } else if (_groupIndex < _groups.length - 1) {
+      return;
+    }
+    _slideFromRight = true;
+    if (auto) {
+      for (var g = _groupIndex + 1; g < _groups.length; g++) {
+        final group = _groups[g];
+        if (!group.isMine && group.hasUnseen) {
+          setState(() {
+            _groupIndex = g;
+            final firstUnseen = group.firstUnseenIndex;
+            _itemIndex = firstUnseen > 0
+                ? firstUnseen.clamp(0, group.items.length - 1)
+                : 0;
+          });
+          _startItem();
+          return;
+        }
+      }
+      _closeViewer();
+      return;
+    }
+    if (_groupIndex < _groups.length - 1) {
       setState(() {
         _groupIndex++;
         _itemIndex = 0;
@@ -2756,6 +3036,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       setState(() => _itemIndex--);
       _startItem();
     } else if (_groupIndex > 0) {
+      _slideFromRight = false;
       setState(() {
         _groupIndex--;
         _itemIndex = _group.items.length - 1;
@@ -2874,172 +3155,54 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     Color iconColor = _blue,
   }) {
     _pause();
+    final viewerContext = context;
+    var openingChat = false;
     safeShowModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => DraggableScrollableSheet(
-        initialChildSize: 0.55,
-        minChildSize: 0.35,
-        maxChildSize: 0.92,
-        expand: false,
-        builder: (context, scrollController) => Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: StreamBuilder<List<StatusViewer>>(
-            stream: stream,
-            builder: (context, snapshot) {
-              final people = snapshot.data ?? const <StatusViewer>[];
-              return Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 42,
-                    height: 4.5,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD8D8DE),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: iconColor.withValues(alpha: 0.12),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(icon, size: 20, color: iconColor),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF111114),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 11, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: _blue.withValues(alpha: 0.10),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Text(
-                            '${people.length}',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: _blue,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (people.isEmpty)
-                    Expanded(
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            emptyText,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Color(0xFF8A8A93)),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: ListView.separated(
-                        controller: scrollController,
-                        physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
-                        itemCount: people.length,
-                        separatorBuilder: (_, __) => const Divider(
-                          height: 1,
-                          indent: 68,
-                          color: Color(0xFFF0F0F3),
-                        ),
-                        itemBuilder: (context, i) {
-                          final person = people[i];
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 9),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(2),
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: _blue.withValues(alpha: 0.55),
-                                      width: 2,
-                                    ),
-                                  ),
-                                  child: PersonAvatar(
-                                    name: person.name,
-                                    radius: 21,
-                                    photoUrl: person.photoUrl,
-                                    openOnTap: true,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        person.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 15,
-                                          color: Color(0xFF111114),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        statusTimeAgo(person.viewedAt),
-                                        style: const TextStyle(
-                                          color: Color(0xFF8A8A93),
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Icon(icon, size: 18, color: iconColor),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
+      builder: (sheetContext) => StatusPeopleSheet(
+        title: title,
+        emptyText: emptyText,
+        stream: stream,
+        icon: icon,
+        iconColor: iconColor,
+        onTapPerson: (person, sheetCtx) {
+          // Klike moun ki gade statut ou a: fèmen fèy la,
+          // louvri diskisyon 1-a-1 a nòmal nan chat la.
+          // Visualizè a rete an poz dèyè chat la, li
+          // reprann lè w soti.
+          openingChat = true;
+          if (!safePop(sheetCtx)) {
+            openingChat = false;
+            return;
+          }
+          safePush(
+            viewerContext,
+            MaterialPageRoute<void>(
+              builder: (_) => ChatPage(
+                dark: AppSettings.instance.dark.value,
+                otherId: person.userId,
+                name: person.name,
+                phone: '',
+                photoUrl: person.photoUrl,
+              ),
+            ),
+            guardKey: 'status-chat-${person.userId}',
+          ).whenComplete(() {
+            if (!mounted) return;
+            _sheetClosedAt = DateTime.now();
+            _resume();
+          });
+        },
       ),
     ).whenComplete(() {
       // Tape ki fèmen fèy la pa dwe tonbe sou zòn tape a epi
       // sote yon statut: nou inyore tape yo pandan 400 ms.
+      // Si se chat la k ap louvri, visualizè a rete an poz
+      // dèyè chat la epi li reprann lè w soti nan chat la.
       _sheetClosedAt = DateTime.now();
-      _resume();
+      if (!openingChat) _resume();
     });
   }
 
@@ -3488,9 +3651,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                     fontSize: 30,
                     height: 1.28,
                     fontWeight: FontWeight.w800,
-                    // Fon fonse = tèks blan #FFFFFF, menm si
-                    // ansyen statut la te sove ak tèks fonse.
+                    // Koulè chwazi a egzakteman, jan l te
+                    // parèt nan aperçu a lè yo te pibliye l.
                     color: statusTextColorFor(bg, item.textColor),
+                    shadows: statusTextShadowsFor(
+                        statusTextColorFor(bg, item.textColor)),
                   ),
                 ),
               ),
@@ -3516,7 +3681,33 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                _content(),
+                // Tranzisyon slide/fade lè kontak la chanje (kle =
+                // pwopriyetè a: chanjman statut menm moun pa
+                // re-anime), epi kontni an swiv dwèt la lè yo
+                // glise desann pou fèmen.
+                Transform.translate(
+                  offset: Offset(0, _dragDy),
+                  child: Opacity(
+                    opacity: 1 - (_dragDy / 500).clamp(0.0, 0.45),
+                    child: TweenAnimationBuilder<double>(
+                      key: ValueKey('status-group-${_group.ownerId}'),
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, child) => Opacity(
+                        opacity: value,
+                        child: Transform.translate(
+                          offset: Offset(
+                            (1 - value) * 34 * (_slideFromRight ? 1 : -1),
+                            0,
+                          ),
+                          child: child,
+                        ),
+                      ),
+                      child: _content(),
+                    ),
+                  ),
+                ),
                 // Zòn tape: agòch anvan, adwat apre; kenbe pou poz.
                 // Yon sèl detektè pou pinch-zoum foto a ka genyen jès la
                 // lè 2 dwèt sou ekran an; tape senp la navige toujou.
@@ -3543,6 +3734,34 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                     onLongPressEnd: _zoomed
                         ? null
                         : (_) {
+                            if (!_replyFocus.hasFocus) _resume();
+                          },
+                    // Glise desann = fèmen (jan WhatsApp). Pandan
+                    // zoum foto a, jès la dezaktive.
+                    onVerticalDragStart: _zoomed ? null : (_) => _pause(),
+                    onVerticalDragUpdate: _zoomed
+                        ? null
+                        : (details) {
+                            setState(() {
+                              _dragDy = (_dragDy + details.delta.dy)
+                                  .clamp(0.0, 420.0);
+                            });
+                          },
+                    onVerticalDragEnd: _zoomed
+                        ? null
+                        : (details) {
+                            final velocity = details.primaryVelocity ?? 0;
+                            if (_dragDy > 90 || velocity > 700) {
+                              _closeViewer();
+                              return;
+                            }
+                            setState(() => _dragDy = 0);
+                            if (!_replyFocus.hasFocus) _resume();
+                          },
+                    onVerticalDragCancel: _zoomed
+                        ? null
+                        : () {
+                            setState(() => _dragDy = 0);
                             if (!_replyFocus.hasFocus) _resume();
                           },
                   ),

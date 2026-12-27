@@ -39,6 +39,7 @@ class CachedImageCache {
       PaintingBinding.instance.imageCache.evict(FileImage(file));
     } catch (_) {}
   }
+
   static final Map<String, Future<File?>> _inFlight = {};
 
   /// Revizyon kach la: lè yon nouvo foto fin telechaje an
@@ -284,8 +285,7 @@ class CachedImageCache {
       // nan netwayaj la, sinon foto a vin « K » offline.
       final protected = <String>{
         for (final f in _known.values) f.path,
-        for (final url in _known.keys)
-          '${dir.path}/${stableFileNameFor(url)}',
+        for (final url in _known.keys) '${dir.path}/${stableFileNameFor(url)}',
       };
       var excess = files.length - maxFiles;
       for (final (file, _) in stats) {
@@ -295,6 +295,43 @@ class CachedImageCache {
         await file.delete().catchError((_) => file);
         excess--;
       }
+    } catch (_) {}
+  }
+
+  /// Gwosè kach foto a (bytes + kantite fichye) pou paj
+  /// « Espas ak done » a. Kopi lokal sèlman.
+  static Future<({int bytes, int files})> stats() async {
+    try {
+      final dir = await _directory();
+      var bytes = 0;
+      var files = 0;
+      await for (final entity in dir.list()) {
+        if (entity is File && !entity.path.endsWith('.tmp')) {
+          bytes += await entity.length();
+          files++;
+        }
+      }
+      return (bytes: bytes, files: files);
+    } catch (_) {
+      return (bytes: 0, files: 0);
+    }
+  }
+
+  /// Libere espas: efase tout kopi lokal foto yo. Mesaj tèks yo
+  /// pa touche; foto yo re-telechaje lè yo parèt ankò (avatar,
+  /// bul foto) si yo poko ekspire. San net, avatar yo montre
+  /// silwèt la jous koneksyon an retounen.
+  static Future<void> clearAll() async {
+    try {
+      final dir = await _directory();
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          _evictDecoded(entity);
+          await entity.delete().catchError((_) => entity);
+        }
+      }
+      _known.clear();
+      revision.value++;
     } catch (_) {}
   }
 

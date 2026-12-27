@@ -13,6 +13,10 @@ import 'call_service.dart';
 import 'chat_page.dart';
 import 'chat_service.dart';
 import 'game_service.dart';
+import 'home_badge_logic.dart';
+import 'offline_media_cache.dart';
+import 'salon_service.dart';
+import 'storage_page.dart';
 import 'ken_avatar.dart';
 import 'live_location_service.dart';
 import 'contacts_page.dart';
@@ -479,7 +483,7 @@ class _SheetOption extends StatelessWidget {
   }
 }
 
-class _TabBar extends StatelessWidget {
+class _TabBar extends StatefulWidget {
   const _TabBar({
     required this.dark,
     required this.tab,
@@ -493,6 +497,66 @@ class _TabBar extends StatelessWidget {
   final VoidCallback onHome;
   final VoidCallback onProfile;
   final VoidCallback onNewChat;
+
+  @override
+  State<_TabBar> createState() => _TabBarState();
+}
+
+class _TabBarState extends State<_TabBar> {
+  // Stream summaries pataje a, kreye yon sèl fwa: badj Akèy la
+  // = kantite KONVÈSASYON ki gen mesaj poko li (pa total la).
+  late final Stream<List<ConversationSummary>> _summariesStream =
+      ChatService.instance.summariesStream();
+
+  bool get dark => widget.dark;
+  int get tab => widget.tab;
+  VoidCallback get onHome => widget.onHome;
+  VoidCallback get onProfile => widget.onProfile;
+  VoidCallback get onNewChat => widget.onNewChat;
+
+  /// Ti badj chif sou ikòn tab la (menm stil ak badj diskisyon
+  /// yo): degrade aksan, tèks blan, 99+ maksimòm.
+  Widget _badge(String label) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 19, minHeight: 19),
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        gradient: KenDesign.accentGradient,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: dark ? const Color(0xFF0B0B0D) : Colors.white,
+          width: 1.6,
+        ),
+      ),
+      child: Center(
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontFamily: KenDesign.sans,
+            fontSize: 10.5,
+            height: 1,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dotBadge() {
+    return Container(
+      width: 11,
+      height: 11,
+      decoration: BoxDecoration(
+        gradient: KenDesign.accentGradient,
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: dark ? const Color(0xFF0B0B0D) : Colors.white,
+          width: 1.6,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -516,17 +580,44 @@ class _TabBar extends StatelessWidget {
                     scale: 0.94,
                     child: IconButton(
                       onPressed: onHome,
-                      icon: AnimatedSwitcher(
-                        duration: kenMotionDuration(context, 200),
-                        switchInCurve: Curves.easeOutBack,
-                        transitionBuilder: (child, animation) =>
-                            ScaleTransition(scale: animation, child: child),
-                        child: Icon(
-                          tab == 0 ? Icons.home_rounded : Icons.home_outlined,
-                          key: ValueKey('dock-home-$tab'),
-                          size: 28,
-                          color: tab == 0 ? fg : inactive,
-                        ),
+                      icon: StreamBuilder<List<ConversationSummary>>(
+                        stream: _summariesStream,
+                        builder: (context, snap) {
+                          final summaries = snap.data ?? const [];
+                          final label = badgeLabel(
+                            unreadConversationCount(
+                              summaries
+                                  .where((s) => !s.deleted)
+                                  .map((s) => s.unreadCount),
+                            ),
+                          );
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              AnimatedSwitcher(
+                                duration: kenMotionDuration(context, 200),
+                                switchInCurve: Curves.easeOutBack,
+                                transitionBuilder: (child, animation) =>
+                                    ScaleTransition(
+                                        scale: animation, child: child),
+                                child: Icon(
+                                  tab == 0
+                                      ? Icons.home_rounded
+                                      : Icons.home_outlined,
+                                  key: ValueKey('dock-home-$tab'),
+                                  size: 28,
+                                  color: tab == 0 ? fg : inactive,
+                                ),
+                              ),
+                              if (label != null)
+                                Positioned(
+                                  right: -11,
+                                  top: -7,
+                                  child: _badge(label),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -577,18 +668,47 @@ class _TabBar extends StatelessWidget {
                     scale: 0.94,
                     child: IconButton(
                       onPressed: onProfile,
-                      icon: AnimatedSwitcher(
-                        duration: kenMotionDuration(context, 200),
-                        switchInCurve: Curves.easeOutBack,
-                        transitionBuilder: (child, animation) =>
-                            ScaleTransition(scale: animation, child: child),
-                        child: Icon(
-                          tab == 1
-                              ? Icons.person_rounded
-                              : Icons.person_outline,
-                          key: ValueKey('dock-profile-$tab'),
-                          size: 28,
-                          color: tab == 1 ? fg : inactive,
+                      icon: ValueListenableBuilder<int>(
+                        valueListenable:
+                            SalonService.instance.textUnreadRooms,
+                        builder: (context, textUnread, _) =>
+                            ValueListenableBuilder<bool>(
+                          valueListenable: SalonService.instance.vocalActive,
+                          builder: (context, vocalActive, __) {
+                            final label = badgeLabel(textUnread);
+                            return Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: kenMotionDuration(context, 200),
+                                  switchInCurve: Curves.easeOutBack,
+                                  transitionBuilder: (child, animation) =>
+                                      ScaleTransition(
+                                          scale: animation, child: child),
+                                  child: Icon(
+                                    tab == 1
+                                        ? Icons.person_rounded
+                                        : Icons.person_outline,
+                                    key: ValueKey('dock-profile-$tab'),
+                                    size: 28,
+                                    color: tab == 1 ? fg : inactive,
+                                  ),
+                                ),
+                                if (label != null)
+                                  Positioned(
+                                    right: -11,
+                                    top: -7,
+                                    child: _badge(label),
+                                  )
+                                else if (vocalActive)
+                                  Positioned(
+                                    right: -3,
+                                    top: -3,
+                                    child: _dotBadge(),
+                                  ),
+                              ],
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -650,11 +770,234 @@ class _HomeTabState extends State<_HomeTab> {
       AuthService.instance.contactsStream();
   bool _openingAdminChannel = false;
 
+  /// Multi-seleksyon kache: null = mòd nòmal (Akèy 100% pwòp,
+  /// okenn bouton anplis). Li parèt sèlman apati long-press sou
+  /// yon chat → « Seleksyone ».
+  Set<String>? _selected;
+
+  /// Diskisyon vizib yo (pou « Tout seleksyone »), mete ajou nan
+  /// builder lis la.
+  List<ConversationSummary> _visibleSummaries = const [];
+
+  /// Rapèl espas la: gwosè kopi lokal medya yo; kat la parèt
+  /// sèlman si >= 220 Mo, epi × la fèmen l pou sesyon an.
+  int _cacheBytes = 0;
+  static bool _storageCardDismissed = false;
+
   @override
   void initState() {
     super.initState();
     // Vag 3 #5: chaje lis kof la pou chat kache yo pa parèt.
     VaultService.instance.load();
+    _loadCacheBytes();
+  }
+
+  Future<void> _loadCacheBytes() async {
+    final bytes = await kenCacheTotalBytes();
+    if (mounted && bytes != _cacheBytes) {
+      setState(() => _cacheBytes = bytes);
+    }
+  }
+
+  void _toggleSelected(String conversationId) {
+    setState(() {
+      final selected = _selected ??= <String>{};
+      if (!selected.remove(conversationId)) selected.add(conversationId);
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    final selected = _selected;
+    if (selected == null || selected.isEmpty) return;
+    final t = AppSettings.instance.t;
+    final ok = await safeShowDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(t('deleteDiscussion')),
+        content: Text(
+          t('deleteSelectedConfirm')
+              .replaceAll('{n}', '${selected.length}'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => safePop(dialogContext, false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => safePop(dialogContext, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFD64545),
+            ),
+            child: Text(t('storageClear')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    // Efase pou itilizatè sa a sèlman (deleted_at sou sèvè a pa
+    // kont), menm metòd ak opsyon efase yon sèl diskisyon an.
+    var failed = false;
+    for (final conversationId in selected.toList()) {
+      try {
+        await ChatService.instance.deleteConversationForMe(conversationId);
+      } catch (_) {
+        failed = true;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _selected = null);
+    if (failed) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(t('error'))));
+    }
+  }
+
+  /// Ti kat rapèl espas la: sèlman lè kopi lokal yo >= 220 Mo,
+  /// × fèmen l pou sesyon an, tape l louvri « Espas ak done ».
+  Widget _storageCard(BuildContext context, bool dark, Color fg) {
+    final t = AppSettings.instance.t;
+    final show = !_storageCardDismissed &&
+        shouldShowStorageReminder(_cacheBytes);
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: dark ? const Color(0xFF1C1C20) : Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () async {
+                    await safePush(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => StoragePage(dark: dark),
+                      ),
+                    );
+                    // Apre libere espas, kat la disparèt pou kont li.
+                    _loadCacheBytes();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 6, 11),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.storage_rounded,
+                            size: 21, color: KenDesign.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                t('storageReminderTitle'),
+                                style: TextStyle(
+                                  fontFamily: KenDesign.sans,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: fg,
+                                ),
+                              ),
+                              Text(
+                                t('storageReminderText').replaceAll(
+                                    '{size}', formatCacheSize(_cacheBytes)),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: dark
+                                      ? const Color(0xFF9A9AA2)
+                                      : const Color(0xFF8A8A93),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => setState(
+                              () => _storageCardDismissed = true),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 19,
+                            color: dark
+                                ? const Color(0xFF9A9AA2)
+                                : const Color(0xFF8A8A93),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+
+  /// Ba multi-seleksyon an: kontè · Tout seleksyone · Efase · ×.
+  /// Li flote anlè tab bar la, li parèt sèlman nan mòd seleksyon.
+  Widget _selectionBar(BuildContext context, bool dark) {
+    final t = AppSettings.instance.t;
+    final selected = _selected!;
+    return Positioned(
+      left: 18,
+      right: 18,
+      bottom: 104,
+      child: KenGlass(
+        dark: dark,
+        borderRadius: BorderRadius.circular(28),
+        child: SizedBox(
+          height: 58,
+          child: Row(
+            children: [
+              IconButton(
+                onPressed: () => setState(() => _selected = null),
+                icon: Icon(
+                  Icons.close_rounded,
+                  color: dark ? Colors.white : const Color(0xFF111114),
+                ),
+              ),
+              Text(
+                t('selectedCount').replaceAll('{n}', '${selected.length}'),
+                style: TextStyle(
+                  fontFamily: KenDesign.sans,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: dark ? Colors.white : const Color(0xFF111114),
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () => setState(() {
+                  _selected = _visibleSummaries
+                      .map((s) => s.conversationId)
+                      .toSet();
+                }),
+                child: Text(
+                  t('selectAll'),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: KenDesign.accent,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: selected.isEmpty ? null : _deleteSelected,
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  color: selected.isEmpty
+                      ? (dark
+                          ? const Color(0xFF6E6E76)
+                          : const Color(0xFFB9B9C2))
+                      : const Color(0xFFD64545),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   // Tit seksyon modèn, apa de lòt tèks yo: ti ba ble degrade
@@ -964,6 +1307,7 @@ class _HomeTabState extends State<_HomeTab> {
                       );
                     },
                   ),
+                  _storageCard(context, dark, fg),
                   Expanded(
                     child: ValueListenableBuilder<Set<String>>(
                       valueListenable: VaultService.instance.hiddenIds,
@@ -992,6 +1336,7 @@ class _HomeTabState extends State<_HomeTab> {
                             final summaries = all
                                 .where((s) => !s.archived && !s.deleted)
                                 .toList();
+                            _visibleSummaries = summaries;
                             final archived = all
                                 .where((s) => s.archived && !s.deleted)
                                 .toList();
@@ -1041,7 +1386,9 @@ class _HomeTabState extends State<_HomeTab> {
                                         return _ArchivedTile(
                                           dark: dark,
                                           count: archived.length,
-                                          onTap: () => safePush(
+                                          onTap: _selected != null
+                                              ? () {}
+                                              : () => safePush(
                                             context,
                                             MaterialPageRoute<void>(
                                               builder: (_) =>
@@ -1064,7 +1411,9 @@ class _HomeTabState extends State<_HomeTab> {
                                         key: ValueKey(
                                             'contact-${c['contact_phone']}'),
                                         discussionRow: true,
-                                        onTileTap: () => openChat(
+                                        onTileTap: _selected != null
+                                            ? () {}
+                                            : () => openChat(
                                           context,
                                           dark: dark,
                                           name:
@@ -1103,6 +1452,7 @@ class _HomeTabState extends State<_HomeTab> {
               ),
             ),
           ),
+          if (_selected != null) _selectionBar(context, dark),
         ],
       ),
     );
@@ -1173,7 +1523,9 @@ class _HomeTabState extends State<_HomeTab> {
 
   Widget _summaryTile(BuildContext context, ConversationSummary summary) {
     final dark = widget.dark;
-    return PersonTile(
+    final selecting = _selected != null;
+    final isSelected = _selected?.contains(summary.conversationId) ?? false;
+    final tile = PersonTile(
       discussionRow: true,
       dark: dark,
       name: summary.otherName,
@@ -1190,20 +1542,64 @@ class _HomeTabState extends State<_HomeTab> {
       badgeCount: summary.unreadCount,
       pinned: summary.pinned,
       isAdmin: summary.otherIsAdmin,
-      onTileTap: () => safePush(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => ChatPage(
-            dark: dark,
-            otherId: summary.otherId,
-            name: summary.otherName,
-            phone: summary.otherPhone,
-            photoUrl: summary.otherPhotoUrl,
+      onTileTap: selecting
+          ? () => _toggleSelected(summary.conversationId)
+          : () => safePush(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => ChatPage(
+                    dark: dark,
+                    otherId: summary.otherId,
+                    name: summary.otherName,
+                    phone: summary.otherPhone,
+                    photoUrl: summary.otherPhotoUrl,
+                  ),
+                ),
+              ),
+      onTileLongPress: selecting
+          ? () => _toggleSelected(summary.conversationId)
+          : () => showDiscussionOptions(
+                context,
+                dark: dark,
+                summary: summary,
+                onSelect: () => setState(
+                  () => _selected = {summary.conversationId},
+                ),
+              ),
+    );
+    if (!selecting) return tile;
+    return Stack(
+      children: [
+        tile,
+        Positioned(
+          left: 8,
+          top: 8,
+          child: Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? KenDesign.accent
+                  : (dark
+                      ? const Color(0xFF2A2A30)
+                      : Colors.white.withValues(alpha: 0.92)),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isSelected
+                    ? KenDesign.accent
+                    : (dark
+                        ? const Color(0xFF4A4A52)
+                        : const Color(0xFFC9C9D1)),
+                width: 1.8,
+              ),
+            ),
+            child: isSelected
+                ? const Icon(Icons.check_rounded,
+                    size: 16, color: Colors.white)
+                : null,
           ),
         ),
-      ),
-      onTileLongPress: () =>
-          showDiscussionOptions(context, dark: dark, summary: summary),
+      ],
     );
   }
 }
@@ -1642,6 +2038,7 @@ void showDiscussionOptions(
   BuildContext context, {
   required bool dark,
   required ConversationSummary summary,
+  VoidCallback? onSelect,
 }) {
   final t = AppSettings.instance.t;
   // otherName soti sou sèvè a: non anrejistre a si kontak la sove,
@@ -1704,6 +2101,19 @@ void showDiscussionOptions(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            // Multi-seleksyon kache: antre a se
+                            // long-press sa a sèlman.
+                            if (onSelect != null)
+                              _SheetOption(
+                                dark: dark,
+                                icon: Icons.check_circle_outline_rounded,
+                                title: t('selectAction'),
+                                subtitle: summary.otherName,
+                                onTap: () {
+                                  if (!safePop(dialogContext)) return;
+                                  onSelect();
+                                },
+                              ),
                             _SheetOption(
                               dark: dark,
                               icon: hasSaved

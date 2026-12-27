@@ -58,10 +58,11 @@ void main() {
     });
   });
   group('Vag4 #14 salon', () {
-    test('2-5 zanmi', () {
-      expect(VoiceRoomLogic.validFriendCount(2), isTrue);
-      expect(VoiceRoomLogic.validFriendCount(5), isTrue);
-      expect(VoiceRoomLogic.validFriendCount(6), isFalse);
+    test('1-9 zanmi (10 max ak kreyatè a, Pati B Salons)', () {
+      expect(VoiceRoomLogic.validFriendCount(0), isFalse);
+      expect(VoiceRoomLogic.validFriendCount(1), isTrue);
+      expect(VoiceRoomLogic.validFriendCount(9), isTrue);
+      expect(VoiceRoomLogic.validFriendCount(10), isFalse);
     });
   });
 

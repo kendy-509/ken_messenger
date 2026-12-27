@@ -105,6 +105,7 @@ class StatusGroup {
     required this.hasUnseen,
     required this.isMine,
     this.ownerIsAdmin = false,
+    this.firstUnseenIndex = -1,
   });
 
   final String ownerId;
@@ -116,6 +117,11 @@ class StatusGroup {
 
   /// Pwopriyetè a se admin vre: sèk lò, lòt moun sèk ble.
   final bool ownerIsAdmin;
+
+  /// Endèks premye statut poko wè a nan [items] (-1 si tout
+  /// wè): visualizè a rekòmanse la, jan WhatsApp. Pwòp statut
+  /// pa m = 0.
+  final int firstUnseenIndex;
 }
 
 /// Gwoupe statut yo pa moun, retire sa ki ekspire yo.
@@ -163,6 +169,9 @@ List<StatusGroup> groupStatuses(
           (liveProfile?['photo_url']?.toString()) ?? list.first.ownerPhotoUrl,
       items: list,
       hasUnseen: list.any((i) => !seenIds.contains(i.id)),
+      firstUnseenIndex: isMine
+          ? 0
+          : list.indexWhere((i) => !seenIds.contains(i.id)),
       isMine: entry.key == myId,
       ownerIsAdmin: adminIds.contains(entry.key),
     );

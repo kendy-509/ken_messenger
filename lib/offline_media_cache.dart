@@ -23,8 +23,8 @@ class OfflineMediaCache {
 
   Future<Directory> _kindDir(String userId, String kind) async {
     final base = overrideDirectory ?? await getApplicationDocumentsDirectory();
-    final dir = Directory(
-        '${base.path}/offline_media/${_safe(userId)}/${_safe(kind)}');
+    final dir =
+        Directory('${base.path}/offline_media/${_safe(userId)}/${_safe(kind)}');
     await dir.create(recursive: true);
     return dir;
   }
@@ -48,8 +48,7 @@ class OfflineMediaCache {
   }) async {
     if (userId.isEmpty || messageId.isEmpty) return null;
     try {
-      final file = await fileFor(userId, kind, messageId,
-          extension: extension);
+      final file = await fileFor(userId, kind, messageId, extension: extension);
       if (await file.exists() && await file.length() > 0) {
         await file.setLastModified(DateTime.now());
         return file;
@@ -67,8 +66,7 @@ class OfflineMediaCache {
   }) async {
     if (userId.isEmpty || messageId.isEmpty || bytes.isEmpty) return null;
     try {
-      final file = await fileFor(userId, kind, messageId,
-          extension: extension);
+      final file = await fileFor(userId, kind, messageId, extension: extension);
       final tmp = File('${file.path}.tmp');
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(file.path);
@@ -89,8 +87,7 @@ class OfflineMediaCache {
     if (userId.isEmpty || messageId.isEmpty) return null;
     try {
       if (!await source.exists() || await source.length() == 0) return null;
-      final file = await fileFor(userId, kind, messageId,
-          extension: extension);
+      final file = await fileFor(userId, kind, messageId, extension: extension);
       if (source.path != file.path) {
         final tmp = File('${file.path}.tmp');
         await source.copy(tmp.path);
@@ -125,8 +122,8 @@ class OfflineMediaCache {
           await res.drain<void>();
           return null;
         }
-        final file = await fileFor(userId, kind, messageId,
-            extension: extension);
+        final file =
+            await fileFor(userId, kind, messageId, extension: extension);
         final tmp = File('${file.path}.tmp');
         await res.pipe(tmp.openWrite());
         if (await tmp.length() == 0) {
@@ -146,7 +143,8 @@ class OfflineMediaCache {
 
   /// LRU videyo: depase 250 MB, pi ansyen (mtime) yo efase an
   /// premye jous total la retounen anba limit la.
-  Future<void> pruneVideos(String userId, {int maxBytes = maxVideoBytes}) async {
+  Future<void> pruneVideos(String userId,
+      {int maxBytes = maxVideoBytes}) async {
     try {
       final dir = await _kindDir(userId, 'video');
       final files = <File>[];
@@ -173,6 +171,60 @@ class OfflineMediaCache {
     } catch (_) {}
   }
 
+  /// Gwosè kach la pa kategori ('voice', 'video') pou paj
+  /// « Espas ak done » a: bytes + kantite fichye, kopi lokal
+  /// sèlman. Dosye ki poko egziste = 0, san kreye anyen.
+  Future<Map<String, CacheKindStats>> stats(String userId) async {
+    final result = <String, CacheKindStats>{};
+    for (final kind in const ['voice', 'video']) {
+      result[kind] = await _kindStats(userId, kind);
+    }
+    return result;
+  }
+
+  Future<CacheKindStats> _kindStats(String userId, String kind) async {
+    if (userId.isEmpty) return const CacheKindStats(bytes: 0, files: 0);
+    try {
+      final base =
+          overrideDirectory ?? await getApplicationDocumentsDirectory();
+      final dir = Directory(
+          '${base.path}/offline_media/${_safe(userId)}/${_safe(kind)}');
+      if (!await dir.exists()) return const CacheKindStats(bytes: 0, files: 0);
+      var bytes = 0;
+      var files = 0;
+      await for (final entity in dir.list()) {
+        if (entity is File && !entity.path.endsWith('.tmp')) {
+          bytes += await entity.length();
+          files++;
+        }
+      }
+      return CacheKindStats(bytes: bytes, files: files);
+    } catch (_) {
+      return const CacheKindStats(bytes: 0, files: 0);
+    }
+  }
+
+  /// Libere espas: efase kopi lokal yon sèl kategori ('voice'
+  /// oswa 'video') pou kont sa a. Mesaj tèks yo pa janm touche;
+  /// medya a re-telechaje lè yo gade l ankò si l poko ekspire.
+  Future<void> clearKind(String userId, String kind) async {
+    if (userId.isEmpty) return;
+    try {
+      final base =
+          overrideDirectory ?? await getApplicationDocumentsDirectory();
+      final dir = Directory(
+          '${base.path}/offline_media/${_safe(userId)}/${_safe(kind)}');
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  /// Medya chat ki gen plis pase 30 jou: si kopi lokal la pa la
+  /// epi telechajman an echwe, se mesaj ekspire a ki parèt olye
+  /// yon erè brit. Kopi ki deja nan kach la rete jwe apre 30
+  /// jou — anyen pa efase otomatikman.
+  static bool isExpiredMedia(DateTime createdAt, {DateTime? now}) =>
+      (now ?? DateTime.now()).difference(createdAt) > const Duration(days: 30);
+
   /// Dekoneksyon / chajman kont: tout medya kach kont lan efase.
   Future<void> clearUser(String userId) async {
     if (userId.isEmpty) return;
@@ -183,4 +235,25 @@ class OfflineMediaCache {
       if (await dir.exists()) await dir.delete(recursive: true);
     } catch (_) {}
   }
+}
+
+/// Gwosè yon kategori kach lokal: bytes + kantite fichye.
+class CacheKindStats {
+  const CacheKindStats({required this.bytes, required this.files});
+
+  final int bytes;
+  final int files;
+}
+
+/// Fòma gwosè kach la pou moun lan: « 0 Mo », « 12,4 Mo »,
+/// « 1,2 Go ». Anba 0,1 Mo li montre « 0 Mo » (pa gen espas
+/// ki vo lapenn libere).
+String formatCacheSize(int bytes) {
+  if (bytes < 100 * 1024) return '0 Mo';
+  final mb = bytes / (1024 * 1024);
+  if (mb < 1024) {
+    return '${mb.toStringAsFixed(1).replaceAll('.', ',')} Mo';
+  }
+  final gb = mb / 1024;
+  return '${gb.toStringAsFixed(2).replaceAll('.', ',')} Go';
 }

@@ -108,15 +108,25 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
   }
 
-  test('kontras: fon fonse = blan, fon klè = nwa, koulè rete', () {
+  test('koulè chwazi a rete egzak sou tout fon yo (Kendy 2026-12-27)',
+      () {
     expect(statusBgIsDark(0), isTrue);
     for (var i = 1; i < 6; i++) {
       expect(statusBgIsDark(i), isFalse, reason: 'bg $i klè');
     }
-    expect(statusTextColorFor(0, 0xFF111114), const Color(0xFFFFFFFF));
-    expect(statusTextColorFor(0, 0xFF2F7CF6), const Color(0xFFFFFFFF));
-    expect(statusTextColorFor(1, 0xFFFFFFFF), const Color(0xFF111114));
-    expect(statusTextColorFor(1, 0xFFE5484D), const Color(0xFFE5484D));
+    // Tape ti koulè yo dwe chanje tèks la nòmal, menm sou fon
+    // fonse a: okenn ranplasman otomatik an blan/nwa ankò.
+    for (final c in [
+      0xFF111114,
+      0xFFFFFFFF,
+      0xFF2F7CF6,
+      0xFF8B7CF0,
+      0xFFE5484D,
+      0xFF0E9F6E,
+    ]) {
+      expect(statusTextColorFor(0, c), Color(c), reason: 'fon fonse $c');
+      expect(statusTextColorFor(1, c), Color(c), reason: 'fon klè $c');
+    }
   });
 
   testWidgets('5 statut tèks fon fonse: blan + Publier dezaktive/aktif',

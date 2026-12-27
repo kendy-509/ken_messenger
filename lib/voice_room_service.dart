@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'auth_service.dart';
 import 'ken_log.dart';
 
 /// Vag 4 — #14 Salon Vwa (LiveKit, odyo sèlman).
 ///
-/// Kreye yon salon (non + 2 a 5 zanmi), antre, mute, soti,
+/// Kreye yon salon (non + 1 a 9 zanmi, 10 max ak kreyatè a),
+/// antre, mute, soti,
 /// epi wè ki moun k ap pale (sèk lumineux nan paj la).
 /// SQL: sql-vag4.txt apa repo a (voice_rooms + voice_room_members,
 /// RLS manm sèlman, admin zewo aksè).
@@ -68,6 +70,8 @@ class VoiceRoomMember {
     required this.phone,
     this.photoUrl,
     this.leftAt,
+    this.lastSeenAt,
+    this.joinedAt,
   });
   final String userId;
   final String role; // host | member
@@ -75,17 +79,33 @@ class VoiceRoomMember {
   final String phone;
   final String? photoUrl;
   final DateTime? leftAt;
+
+  /// Heartbeat prezans lan: moun lan anndan vre sèlman si
+  /// left_at null epi last_seen_at < 45 s (fix fantòm
+  /// « 1 dedans » an: ansyen liy left_at null san heartbeat
+  /// pa konte ankò).
+  final DateTime? lastSeenAt;
+  final DateTime? joinedAt;
   bool get isHost => role == 'host';
 
-  /// Non pou afiche: non anrejistre a, sinon nimewo a.
-  String get label =>
-      displayName.trim().isNotEmpty ? displayName.trim() : phone;
+  bool isPresentAt(DateTime now) => VoiceRoomLogic.isPresent(
+      leftAt: leftAt, lastSeenAt: lastSeenAt, now: now);
+  bool get isPresent => isPresentAt(DateTime.now());
+
+  /// Non pou afiche: non kontak ANREJISTRE a sèlman, sinon
+  /// nimewo a (pa janm non piblik la).
+  String get label => AuthService.instance
+      .resolveCachedDisplayName(phone: phone, profileId: userId);
 }
 
 class VoiceRoomSummary {
   const VoiceRoomSummary({required this.room, required this.members});
   final VoiceRoom room;
   final List<VoiceRoomMember> members;
+
+  /// Konbyen moun aktif anndan kounya a (heartbeat < 45 s).
+  int get activeCount => VoiceRoomLogic.activeCount(members);
+  int get memberCount => members.length;
 }
 
 /// Eta sesyon LiveKit salon an (paj la koute l).
@@ -132,8 +152,30 @@ class VoiceRoomSession {
 
 /// Lojik pi, testab.
 class VoiceRoomLogic {
-  static const int minFriends = 2;
-  static const int maxFriends = 5;
+  static const int minFriends = 1;
+  static const int maxFriends = 9;
+  static const int maxMembers = 10;
+
+  /// Fenèt prezans lan: heartbeat chak 15 s, aktif si
+  /// dènye heartbeat la gen mwens pase 45 s.
+  static const Duration presenceWindow = Duration(seconds: 45);
+  static const Duration heartbeatEvery = Duration(seconds: 15);
+
+  static bool isPresent({
+    required DateTime? leftAt,
+    required DateTime? lastSeenAt,
+    required DateTime now,
+  }) {
+    if (leftAt != null || lastSeenAt == null) return false;
+    final age = now.difference(lastSeenAt);
+    return !age.isNegative && age < presenceWindow;
+  }
+
+  static int activeCount(List<VoiceRoomMember> members, [DateTime? now]) {
+    final at = now ?? DateTime.now();
+    return members.where((m) => m.isPresentAt(at)).length;
+  }
+
   static const int maxName = 60;
 
   static String cleanName(String s) {
@@ -166,6 +208,7 @@ class VoiceRoomService {
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _listener;
   bool _joining = false;
+  Timer? _heartbeat;
 
   String _requireMe() {
     final uid = myId;
@@ -189,7 +232,7 @@ class VoiceRoomService {
     final friends = friendIds.where((id) => id.isNotEmpty && id != uid).toSet();
     if (!VoiceRoomLogic.validFriendCount(friends.length)) {
       throw const VoiceRoomException(
-        'Choisissez entre 2 et 5 amis pour le salon.',
+        'Choisissez entre 1 et 9 amis pour le salon (10 max avec vous).',
       );
     }
     final List<dynamic> roomRows;
@@ -276,11 +319,23 @@ class VoiceRoomService {
           VoiceRoom.fromRow(Map<String, dynamic>.from(r))!,
     ];
     if (rooms.isEmpty) return const [];
-    final memberRows = await _client
-        .from('voice_room_members')
-        .select('room_id, user_id, role, left_at')
-        .inFilter('room_id', [for (final r in rooms) r.id]).timeout(
-            const Duration(seconds: 15));
+    // last_seen_at/joined_at: kolòn heartbeat yo (SQL Salons).
+    // Anvan SQL la kouri, select la echwe: rezèv san yo pou
+    // lis la pa kraze (prezans lan rete 0, pa fantòm).
+    List<dynamic> memberRows;
+    try {
+      memberRows = await _client
+          .from('voice_room_members')
+          .select('room_id, user_id, role, left_at, last_seen_at, joined_at')
+          .inFilter('room_id', [for (final r in rooms) r.id]).timeout(
+              const Duration(seconds: 15));
+    } on PostgrestException {
+      memberRows = await _client
+          .from('voice_room_members')
+          .select('room_id, user_id, role, left_at')
+          .inFilter('room_id', [for (final r in rooms) r.id]).timeout(
+              const Duration(seconds: 15));
+    }
     final userIds = <String>{
       for (final r in memberRows) '${(r as Map)['user_id'] ?? ''}',
     }..remove('');
@@ -309,6 +364,9 @@ class VoiceRoomService {
               phone: '${p?['phone'] ?? ''}',
               photoUrl: p?['photo_url']?.toString(),
               leftAt: DateTime.tryParse('${m['left_at'] ?? ''}')?.toLocal(),
+              lastSeenAt:
+                  DateTime.tryParse('${m['last_seen_at'] ?? ''}')?.toLocal(),
+              joinedAt: DateTime.tryParse('${m['joined_at'] ?? ''}')?.toLocal(),
             ),
           );
     }
@@ -412,8 +470,13 @@ class VoiceRoomService {
         micMuted: false,
       );
       _syncPresence();
-      // Prezans sou sèvè a (kat aktif la wè m anndan).
+      // Prezans sou sèvè a + heartbeat chak 15 s (kat aktif la
+      // wè m anndan sèlman pandan heartbeat la fre).
       unawaited(_markPresence(roomId, uid, inside: true));
+      _startHeartbeat(roomId, uid);
+      // Envite lòt manm yo (push salon_invite, send-push verifye
+      // manm/prezans/blokaj/preferans sou sèvè a).
+      unawaited(_pushInvite(roomId));
     } catch (e) {
       await _disposeRoom(room, listener);
       session.value = const VoiceRoomSession();
@@ -439,7 +502,15 @@ class VoiceRoomService {
       ..on<lk.TrackMutedEvent>((_) => _syncPresence())
       ..on<lk.TrackUnmutedEvent>((_) => _syncPresence())
       ..on<lk.RoomDisconnectedEvent>((_) {
+        final roomId = session.value.roomId;
+        final uid = myId;
+        _stopHeartbeat();
+        _room = null;
+        _listener = null;
         session.value = const VoiceRoomSession();
+        if (roomId != null && uid != null) {
+          unawaited(_markPresence(roomId, uid, inside: false));
+        }
       });
   }
 
@@ -476,8 +547,12 @@ class VoiceRoomService {
     }
   }
 
-  /// Soti nan salon an (salon an rete aktif pou lòt manm yo).
+  /// Soti nan salon an: heartbeat la kanpe an premye, prezans
+  /// DB a retire imedyatman (left_at + last_seen_at null) an
+  /// paralèl ak dekoneksyon LiveKit la. Manm lan rete manm:
+  /// re-antre a mache san bug.
   Future<void> leave() async {
+    _stopHeartbeat();
     final roomId = session.value.roomId;
     final uid = myId;
     final room = _room;
@@ -485,9 +560,37 @@ class VoiceRoomService {
     _room = null;
     _listener = null;
     session.value = const VoiceRoomSession();
-    await _disposeRoom(room, listener);
-    if (roomId != null && uid != null) {
-      await _markPresence(roomId, uid, inside: false);
+    await Future.wait([
+      _disposeRoom(room, listener),
+      if (roomId != null && uid != null)
+        _markPresence(roomId, uid, inside: false),
+    ]);
+  }
+
+  void _startHeartbeat(String roomId, String uid) {
+    _stopHeartbeat();
+    _heartbeat = Timer.periodic(VoiceRoomLogic.heartbeatEvery, (_) {
+      if (session.value.roomId != roomId || !session.value.connected) {
+        _stopHeartbeat();
+        return;
+      }
+      unawaited(_markPresence(roomId, uid, inside: true, heartbeat: true));
+    });
+  }
+
+  void _stopHeartbeat() {
+    _heartbeat?.cancel();
+    _heartbeat = null;
+  }
+
+  Future<void> _pushInvite(String roomId) async {
+    try {
+      await _client.functions.invoke('send-push', body: {
+        'type': 'salon_invite',
+        'voice_room_id': roomId,
+      }).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Push la se anplis: salon an deja louvri.
     }
   }
 
@@ -516,19 +619,33 @@ class VoiceRoomService {
     String roomId,
     String uid, {
     required bool inside,
+    bool heartbeat = false,
   }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
     try {
       await _client
           .from('voice_room_members')
           .update({
-            'left_at': inside ? null : DateTime.now().toUtc().toIso8601String(),
-            if (inside) 'joined_at': DateTime.now().toUtc().toIso8601String(),
+            'left_at': inside ? null : now,
+            'last_seen_at': inside ? now : null,
+            if (inside && !heartbeat) 'joined_at': now,
           })
           .eq('room_id', roomId)
           .eq('user_id', uid)
           .timeout(const Duration(seconds: 10));
     } catch (_) {
-      // Prezans lan se afichaj sèlman; LiveKit se verite odyo a.
+      // Anvan SQL heartbeat la: rezèv left_at sèlman pou
+      // Kite a toujou make deyò a.
+      try {
+        await _client
+            .from('voice_room_members')
+            .update({'left_at': inside ? null : now})
+            .eq('room_id', roomId)
+            .eq('user_id', uid)
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        // Prezans lan se afichaj sèlman; LiveKit se verite odyo a.
+      }
     }
   }
 
