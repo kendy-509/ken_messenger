@@ -682,8 +682,14 @@ class AdminService {
       final cached = data?['app_backgrounds'];
       if (cached is Map) {
         _cachedBackgrounds = AppBackgrounds.fromCache(cached);
-        CachedImageCache.warm(_cachedBackgrounds?.homeUrl);
-        CachedImageCache.warm(_cachedBackgrounds?.profileUrl);
+        // Dekode fond yo anvan premye frame lan (pèmanan):
+        // okenn fond defò / flash lè app la re-louvri.
+        await Future.wait([
+          CachedImageCache.warmDecoded(_cachedBackgrounds?.homeUrl,
+              decodeWidth: 1440),
+          CachedImageCache.warmDecoded(_cachedBackgrounds?.profileUrl,
+              decodeWidth: 1440),
+        ]);
       }
     } catch (_) {}
   }
@@ -735,8 +741,8 @@ class AdminService {
             }),
           );
         }
-        CachedImageCache.warm(backgrounds.homeUrl);
-        CachedImageCache.warm(backgrounds.profileUrl);
+        CachedImageCache.warm(backgrounds.homeUrl, permanent: true);
+        CachedImageCache.warm(backgrounds.profileUrl, permanent: true);
         yield backgrounds;
       }
     } catch (_) {

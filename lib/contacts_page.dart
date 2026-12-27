@@ -2689,6 +2689,7 @@ class FullPhotoPage extends StatelessWidget {
             url: photoUrl,
             fit: BoxFit.contain,
             cacheWidth: 1080,
+            permanent: true,
             errorWidget: PersonAvatar(name: name, radius: 72),
           ),
         ),

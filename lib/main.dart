@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
+import 'cached_image.dart';
 import 'app_settings.dart';
 import 'auth_gate.dart';
 import 'auth_service.dart';
@@ -48,6 +49,9 @@ Future<void> main() async {
   // pa janm bloke si fichye a ralanti.
   try {
     await Future.wait([
+      // Endèks kach foto a an premye: foto pwofil + fond yo
+      // jwenn an senkron depi premye frame lan.
+      CachedImageCache.preload(),
       ChatService.instance.preloadCache(),
       StatusService.instance.preloadCache(),
       AuthService.instance.preloadProfile(),

@@ -996,30 +996,37 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  /// Pwen 3: chwazi yon kontak (anrejistre + telefòn) epi voye kat la.
+  /// Pwen 3: chwazi kontak yo (seleksyon miltip, anrejistre +
+  /// telefòn) epi voye chak kat kòm mesaj contact apa.
   Future<void> _pickContact() async {
     final convId = _conversationId;
     if (convId == null) return;
     final picked = await safePush<
-        ({String name, String phone, String? photoUrl, String? profileId})>(
+        List<({String name, String phone, String? photoUrl, String? profileId})>>(
       context,
       MaterialPageRoute(
         builder: (_) => _ContactPickerPage(dark: widget.dark),
       ),
     );
-    if (picked == null || !mounted) return;
-    try {
-      await ChatService.instance.sendContact(
-        convId,
-        name: picked.name,
-        phone: picked.phone,
-        photoUrl: picked.photoUrl,
-        profileId: picked.profileId,
-      );
-      _scrollToBottom();
-    } catch (e) {
-      _showError(e);
+    if (picked == null || picked.isEmpty || !mounted) return;
+    Object? firstError;
+    for (final contact in picked) {
+      try {
+        await ChatService.instance.sendContact(
+          convId,
+          name: contact.name,
+          phone: contact.phone,
+          photoUrl: contact.photoUrl,
+          profileId: contact.profileId,
+        );
+      } catch (e) {
+        // Yon kontak ki echwe pa bloke lòt yo.
+        firstError ??= e;
+      }
     }
+    if (!mounted) return;
+    _scrollToBottom();
+    if (firstError != null) _showError(firstError);
   }
 
   /// Pwen 7: dokiman 10 Mo maksimòm.
@@ -2667,10 +2674,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       fit: StackFit.expand,
                       children: [
                         if (_wallpaper.startsWith('http'))
+                          // Fond chat la pèmanan: Libere espas
+                          // pa janm efase l.
                           CachedNetImage(
                             url: _wallpaper,
                             fit: BoxFit.cover,
                             cacheWidth: 1080,
+                            permanent: true,
                           ),
                         if (_wallpaper.startsWith('http'))
                           ColoredBox(
@@ -7557,6 +7567,12 @@ class _ContactPickerPage extends StatefulWidget {
 class _ContactPickerPageState extends State<_ContactPickerPage> {
   String _query = '';
 
+  /// Seleksyon miltip la: telefòn -> kontak (lòd seleksyon an
+  /// rete, rechèch la pa efase sa ki deja koche).
+  final Map<String,
+          ({String name, String phone, String? photoUrl, String? profileId})>
+      _selected = {};
+
   @override
   void initState() {
     super.initState();
@@ -7655,6 +7671,14 @@ class _ContactPickerPageState extends State<_ContactPickerPage> {
                       itemCount: items.length,
                       itemBuilder: (context, i) {
                         final item = items[i];
+                        final checked = _selected.containsKey(item.phone);
+                        void toggle() => setState(() {
+                              if (checked) {
+                                _selected.remove(item.phone);
+                              } else {
+                                _selected[item.phone] = item;
+                              }
+                            });
                         return ListTile(
                           leading: PersonAvatar(
                             name: item.name,
@@ -7670,13 +7694,45 @@ class _ContactPickerPageState extends State<_ContactPickerPage> {
                           ),
                           subtitle:
                               Text(item.phone, style: TextStyle(color: p.sub)),
-                          onTap: () => safePop(context, item),
+                          trailing: Checkbox(
+                            value: checked,
+                            activeColor: const Color(0xFF2563EB),
+                            onChanged: (_) => toggle(),
+                          ),
+                          onTap: toggle,
                         );
                       },
                     );
                   },
                 );
               },
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  key: const ValueKey('contact-send-multi'),
+                  onPressed: _selected.isEmpty
+                      ? null
+                      : () => safePop(context, _selected.values.toList()),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: Text(
+                    '${t('send')} (${_selected.length})',
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
             ),
           ),
         ],

@@ -3518,6 +3518,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                     width: double.infinity,
                     height: double.infinity,
                     cacheWidth: 360,
+                    permanent: true,
                     placeholder: const SizedBox.expand(),
                     errorWidget: const SizedBox.expand(),
                   ),

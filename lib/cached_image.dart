@@ -6,6 +6,12 @@ import 'package:path_provider/path_provider.dart';
 import 'r2_media_service.dart';
 
 /// Kach imaj DISK Ken Messenger, san nouvo plugin lou:
+/// Foto pwofil + fond background yo PÈMANAN (2026-12-27, lòd
+/// Kendy): yo rete nan sou-dosye `permanent/` a, « Libere espas »
+/// ak netwayaj otomatik la pa janm touche yo, epi demaraj la
+/// endekse disk la + dekode yo ANVAN premye frame lan pou yo
+/// parèt enstantane, san sèk vid / flash lè app la re-louvri.
+/// Senkronizasyon an fèt an background sèlman (nouvo ?v=).
 /// path_provider deja la + HttpClient dart:io. Yon foto telechaje
 /// yon sèl fwa, li rete sou telefòn lan, relouvri app la pa
 /// re-telechaje avatar/foto yo ankò. Se yon kopi pou vitès sèlman:
@@ -23,6 +29,16 @@ class CachedImageCache {
 
   static final Map<String, File> _known = {};
   static final Map<String, int> _urlRevision = {};
+
+  /// Endèks disk la (non fichye -> fichye), chaje nan demaraj la
+  /// pa [preload]: premye frame lan jwenn foto a an senkron,
+  /// san tann yon chèk disk async (se sa ki te bay sèk vid yo).
+  static final Map<String, File> _index = {};
+  static final Map<String, File> _permanentIndex = {};
+  static Directory? _permanentDir;
+
+  static String _key(String url, bool permanent) =>
+      permanent ? 'p:$url' : 'n:$url';
 
   /// Revizyon pa URL: widget foto sa a rebati lè foto sa a
   /// menm ranplase (nouvo ?v= telechaje oswa upload mèt kont lan),
@@ -93,69 +109,174 @@ class CachedImageCache {
     return dir;
   }
 
+  /// Sou-dosye pèmanan an (foto pwofil + fond background):
+  /// `clearAll`, `stats` ak `_prune` liste dosye prensipal la
+  /// san rekirsyon, kidonk yo pa janm wè ni efase fichye sa yo.
+  static Future<Directory> _permanentDirectory() async {
+    final existing = _permanentDir;
+    if (existing != null && overrideDirectory == null) return existing;
+    final base = await _directory();
+    final dir = Directory('${base.path}/permanent');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    _permanentDir = dir;
+    return dir;
+  }
+
+  static Future<Directory> _targetDirectory(bool permanent) =>
+      permanent ? _permanentDirectory() : _directory();
+
+  /// Demaraj: rezoud dosye yo epi endekse fichye ki deja sou
+  /// disk la, pou [knownFile] reponn an senkron depi premye
+  /// frame lan. Pa telechaje anyen, pa efase anyen.
+  static Future<void> preload() async {
+    try {
+      final dir = await _directory();
+      final permanent = await _permanentDirectory();
+      await _scanInto(dir, _index);
+      await _scanInto(permanent, _permanentIndex);
+    } catch (_) {}
+  }
+
+  static Future<void> _scanInto(
+      Directory dir, Map<String, File> index) async {
+    await for (final entity in dir.list()) {
+      if (entity is File && !entity.path.endsWith('.tmp')) {
+        index[entity.uri.pathSegments.last] = entity;
+      }
+    }
+  }
+
+  static void _indexFile(File file, bool permanent) {
+    (permanent ? _permanentIndex : _index)[file.uri.pathSegments.last] =
+        file;
+  }
+
   /// Fichye deja koni an memwa a, an senkron: premye frame lan
-  /// montre foto a touswit, san placeholder.
-  static File? knownFile(String url) => _known[url];
+  /// montre foto a touswit, san placeholder. Si endèks disk la
+  /// (oswa dosye a menm) deja gen fichye egzak la oswa kopi
+  /// estab la, li retounen la menm, san tann async.
+  static File? knownFile(String url, {bool permanent = false}) {
+    if (url.isEmpty) return null;
+    final known = _known[_key(url, permanent)];
+    if (known != null) return known;
+    final found = _probeSync(url, permanent: permanent);
+    if (found != null) {
+      _known[_key(url, permanent)] = found;
+      if (permanent) unawaited(_migrateToPermanent(url, found));
+    }
+    return found;
+  }
+
+  /// Chèk disk senkron an: endèks demaraj la an premye, sinon
+  /// `existsSync` sou dosye konnen an. Foto pèmanan an chèche
+  /// nan `permanent/` an premye, apre nan ansyen plas la
+  /// (migrasyon dous, san pèdi foto ki deja sou telefòn lan).
+  static File? _probeSync(String url, {required bool permanent}) {
+    for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
+      final indexed =
+          (permanent ? _permanentIndex[name] : _index[name]) ??
+              (permanent ? _index[name] : null);
+      if (indexed != null) return indexed;
+    }
+    final dirs = <Directory?>[
+      if (permanent) _permanentDir,
+      _dir,
+    ];
+    for (final dir in dirs) {
+      if (dir == null) continue;
+      for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
+        try {
+          final file = File('${dir.path}/$name');
+          if (file.existsSync() && file.lengthSync() > 0) {
+            _indexFile(file, permanent && dir == _permanentDir);
+            return file;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  /// Kopye yon foto pèmanan ki te nan ansyen plas la nan
+  /// `permanent/` an background: depi lè sa a, « Libere espas »
+  /// pa ka efase l ankò. Ansyen kopi a rete, li pa deranje.
+  static Future<void> _migrateToPermanent(String url, File current) async {
+    try {
+      final dir = await _permanentDirectory();
+      if (current.path.startsWith('${dir.path}/')) return;
+      for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
+        final source = File('${(await _directory()).path}/$name');
+        final target = File('${dir.path}/$name');
+        if (await source.exists() &&
+            await source.length() > 0 &&
+            !await target.exists()) {
+          await source.copy(target.path);
+          _indexFile(target, true);
+        }
+      }
+      final migrated = _probeSync(url, permanent: true);
+      if (migrated != null &&
+          migrated.path.startsWith('${dir.path}/') &&
+          _known[_key(url, true)]?.path != migrated.path) {
+        _known[_key(url, true)] = migrated;
+        _bump(url);
+      }
+    } catch (_) {}
+  }
 
   /// Fichye kach la si l deja sou disk la (san telechajman).
   /// Si URL egzak la poko la men kopi estab la la (menm foto,
   /// ansyen ?v=), kopi estab la retounen: foto a parèt offline.
-  static Future<File?> cachedFile(String url) async {
-    final known = _known[url];
+  static Future<File?> cachedFile(String url,
+      {bool permanent = false}) async {
+    final known = knownFile(url, permanent: permanent);
     if (known != null) return known;
     try {
-      final dir = await _directory();
-      final file = File('${dir.path}/${fileNameFor(url)}');
-      if (await file.exists() && await file.length() > 0) {
-        _known[url] = file;
-        return file;
-      }
-      final stable = File('${dir.path}/${stableFileNameFor(url)}');
-      if (stable.path != file.path &&
-          await stable.exists() &&
-          await stable.length() > 0) {
-        _known[url] = stable;
-        return stable;
-      }
+      await _targetDirectory(permanent);
+      if (permanent) await _directory();
+      return knownFile(url, permanent: permanent);
     } catch (_) {}
     return null;
   }
 
-  static Future<void> _saveStableCopy(String url, File file) async {
+  static Future<void> _saveStableCopy(String url, File file,
+      {bool permanent = false}) async {
     try {
-      final dir = await _directory();
+      final dir = await _targetDirectory(permanent);
       final stable = File('${dir.path}/${stableFileNameFor(url)}');
       if (stable.path == file.path) return;
       await file.copy(stable.path);
+      _indexFile(stable, permanent);
     } catch (_) {}
   }
 
   /// Fichye kach la, telechaje l yon sèl fwa si l poko la.
   /// Plizyè apèl an menm tan pou menm URL la pataje menm telechajman an.
-  static Future<File?> fileFor(String url) {
+  static Future<File?> fileFor(String url, {bool permanent = false}) {
     if (url.isEmpty) return Future.value(null);
-    final known = _known[url];
+    final known = knownFile(url, permanent: permanent);
     if (known != null) {
       // Foto konnen an parèt touswit; si se kopi estab la (nouvo
       // ?v=), nouvo foto a telechaje an background epi revizyon
       // an fè l parèt depi l pare, san flash, san « K ».
-      unawaited(_refreshIfStale(url, known));
+      unawaited(_refreshIfStale(url, known, permanent: permanent));
       return Future.value(known);
     }
-    return _inFlight.putIfAbsent(url, () async {
+    final flightKey = _key(url, permanent);
+    return _inFlight.putIfAbsent(flightKey, () async {
       try {
-        final onDisk = await cachedFile(url);
+        final onDisk = await cachedFile(url, permanent: permanent);
         if (onDisk != null) {
-          unawaited(_refreshIfStale(url, onDisk));
+          unawaited(_refreshIfStale(url, onDisk, permanent: permanent));
           return onDisk;
         }
-        final file = await _downloadExact(url);
+        final file = await _downloadExact(url, permanent: permanent);
         if (file == null) return null;
         return file;
       } catch (_) {
         return null;
       } finally {
-        _inFlight.remove(url);
+        _inFlight.remove(flightKey);
       }
     });
   }
@@ -164,10 +285,11 @@ class CachedImageCache {
   /// kopi estab la. Se sa ki kase bouk la: ansyen kòd la te
   /// rele fileFor() ki te remete kopi estab ansyen an, nouvo
   /// foto a pa janm te telechaje.
-  static Future<File?> _downloadExact(String url) async {
+  static Future<File?> _downloadExact(String url,
+      {bool permanent = false}) async {
     final fetchUrl = await R2MediaService.instance.resolve(url);
     if (fetchUrl == null || fetchUrl.isEmpty) return null;
-    final dir = await _directory();
+    final dir = await _targetDirectory(permanent);
     final file = File('${dir.path}/${fileNameFor(url)}');
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
@@ -202,13 +324,14 @@ class CachedImageCache {
     } finally {
       client.close(force: true);
     }
-    _known[url] = file;
-    await _saveStableCopy(url, file);
+    _known[_key(url, permanent)] = file;
+    _indexFile(file, permanent);
+    await _saveStableCopy(url, file, permanent: permanent);
     _evictDecoded(File('${dir.path}/${stableFileNameFor(url)}'));
     _bump(url);
-    if (++_downloadsSincePrune >= 40) {
+    if (!permanent && ++_downloadsSincePrune >= 40) {
       _downloadsSincePrune = 0;
-      unawaited(_prune(dir));
+      unawaited(_prune(await _directory()));
     }
     return file;
   }
@@ -216,17 +339,19 @@ class CachedImageCache {
   /// Ekri bytes yon foto dirèkteman nan kach la (upload mèt
   /// kont lan): depi sèvè a konfime, nouvo foto a parèt menm
   /// moman an nan akèy, pwofil, statut, san tann telechajman.
-  static Future<File?> storeBytes(String url, List<int> bytes) async {
+  static Future<File?> storeBytes(String url, List<int> bytes,
+      {bool permanent = false}) async {
     if (url.isEmpty || bytes.isEmpty) return null;
     try {
-      final dir = await _directory();
+      final dir = await _targetDirectory(permanent);
       final file = File('${dir.path}/${fileNameFor(url)}');
       final tmp = File('${file.path}.tmp');
       await tmp.writeAsBytes(bytes, flush: true);
       _evictDecoded(file);
       await tmp.rename(file.path);
-      _known[url] = file;
-      await _saveStableCopy(url, file);
+      _known[_key(url, permanent)] = file;
+      _indexFile(file, permanent);
+      await _saveStableCopy(url, file, permanent: permanent);
       _evictDecoded(File('${dir.path}/${stableFileNameFor(url)}'));
       _bump(url);
       return file;
@@ -240,32 +365,69 @@ class CachedImageCache {
   /// Si fichye yo bay la se kopi estab la epi URL egzak la poko
   /// telechaje, telechaje l an background (online sèlman ap
   /// reyisi; offline ansyen foto a rete, okenn erè pa parèt).
-  static Future<void> _refreshIfStale(String url, File current) async {
+  static Future<void> _refreshIfStale(String url, File current,
+      {bool permanent = false}) async {
     try {
-      final dir = await _directory();
+      final dir = await _targetDirectory(permanent);
       final exact = File('${dir.path}/${fileNameFor(url)}');
       if (current.path == exact.path) return;
       if (await exact.exists() && await exact.length() > 0) {
-        _known[url] = exact;
+        _known[_key(url, permanent)] = exact;
+        _indexFile(exact, permanent);
         _bump(url);
         return;
       }
-      if (!_refreshing.add(url)) return;
+      final refreshKey = _key(url, permanent);
+      if (!_refreshing.add(refreshKey)) return;
       try {
         // Telechajman fòse fichye egzak la, san pase pa kopi
         // estab la. Offline li echwe an silans, ansyen foto a
         // rete parèt (gapless), pa « K ».
-        await _downloadExact(url);
+        await _downloadExact(url, permanent: permanent);
       } finally {
-        _refreshing.remove(url);
+        _refreshing.remove(refreshKey);
       }
     } catch (_) {}
   }
 
   /// Prechaje yon foto an background (pwochen statut la, elatriye).
-  static void warm(String? url) {
+  static void warm(String? url, {bool permanent = false}) {
     if (url == null || url.isEmpty) return;
-    unawaited(fileFor(url));
+    unawaited(fileFor(url, permanent: permanent));
+  }
+
+  /// Lajè dekodaj avatar yo (tout gwosè): yon sèl bucket pou
+  /// dekodaj prechaje demaraj la koresponn egzakteman ak sa
+  /// widget la mande a, sinon foto a ta re-dekode epi flache.
+  static const int avatarDecodeWidth = 256;
+
+  /// Prechaje + DEKODE yon foto pèmanan anvan premye frame lan
+  /// (demaraj): lè widget la parèt, imaj la deja nan imageCache
+  /// la, li parèt enstantane san sèk vid. Offline / echèk: foto
+  /// disk la rete, okenn erè pa parèt.
+  static Future<void> warmDecoded(String? url,
+      {bool permanent = true, int decodeWidth = avatarDecodeWidth}) async {
+    if (url == null || url.isEmpty) return;
+    try {
+      final file = await fileFor(url, permanent: permanent);
+      if (file == null) return;
+      final provider = ResizeImage(FileImage(file), width: decodeWidth);
+      final stream = provider.resolve(ImageConfiguration.empty);
+      final completer = Completer<void>();
+      late final ImageStreamListener listener;
+      listener = ImageStreamListener(
+        (_, __) {
+          if (!completer.isCompleted) completer.complete();
+        },
+        onError: (_, __) {
+          if (!completer.isCompleted) completer.complete();
+        },
+      );
+      stream.addListener(listener);
+      await completer.future.timeout(const Duration(seconds: 2),
+          onTimeout: () {});
+      stream.removeListener(listener);
+    } catch (_) {}
   }
 
   static Future<void> _prune(Directory dir) async {
@@ -285,7 +447,8 @@ class CachedImageCache {
       // nan netwayaj la, sinon foto a vin « K » offline.
       final protected = <String>{
         for (final f in _known.values) f.path,
-        for (final url in _known.keys) '${dir.path}/${stableFileNameFor(url)}',
+        for (final key in _known.keys)
+          '${dir.path}/${stableFileNameFor(key.substring(2))}',
       };
       var excess = files.length - maxFiles;
       for (final (file, _) in stats) {
@@ -317,10 +480,11 @@ class CachedImageCache {
     }
   }
 
-  /// Libere espas: efase tout kopi lokal foto yo. Mesaj tèks yo
-  /// pa touche; foto yo re-telechaje lè yo parèt ankò (avatar,
-  /// bul foto) si yo poko ekspire. San net, avatar yo montre
-  /// silwèt la jous koneksyon an retounen.
+  /// Libere espas: efase kopi lokal foto yo SÈLMAN (bul foto,
+  /// medya chat). Foto pwofil + fond background yo nan
+  /// `permanent/` a: yo PA janm efase isit la, yo rete parèt
+  /// enstantane menm apre yon netwayaj, menm san net. Mesaj
+  /// tèks yo pa touche nonplis.
   static Future<void> clearAll() async {
     try {
       final dir = await _directory();
@@ -330,7 +494,8 @@ class CachedImageCache {
           await entity.delete().catchError((_) => entity);
         }
       }
-      _known.clear();
+      _known.removeWhere((key, _) => !key.startsWith('p:'));
+      _index.clear();
       revision.value++;
     } catch (_) {}
   }
@@ -341,7 +506,10 @@ class CachedImageCache {
     _urlRevision.clear();
     _inFlight.clear();
     _refreshing.clear();
+    _index.clear();
+    _permanentIndex.clear();
     _dir = null;
+    _permanentDir = null;
     _downloadsSincePrune = 0;
   }
 }
@@ -359,6 +527,7 @@ class CachedNetImage extends StatefulWidget {
     this.cacheWidth,
     this.placeholder,
     this.errorWidget,
+    this.permanent = false,
   });
 
   final String url;
@@ -370,6 +539,10 @@ class CachedNetImage extends StatefulWidget {
   final int? cacheWidth;
   final Widget? placeholder;
   final Widget? errorWidget;
+
+  /// Foto pwofil / fond background: kach pèmanan, « Libere
+  /// espas » pa janm efase l, parèt enstantane nan demaraj la.
+  final bool permanent;
 
   @override
   State<CachedNetImage> createState() => _CachedNetImageState();
@@ -383,7 +556,8 @@ class _CachedNetImageState extends State<CachedNetImage> {
   @override
   void initState() {
     super.initState();
-    _file = CachedImageCache.knownFile(widget.url);
+    _file = CachedImageCache.knownFile(widget.url,
+        permanent: widget.permanent);
     _seenRevision = CachedImageCache.urlRevisionFor(widget.url);
     CachedImageCache.revision.addListener(_onRevision);
     _load();
@@ -398,7 +572,8 @@ class _CachedNetImageState extends State<CachedNetImage> {
   void _onRevision() {
     final rev = CachedImageCache.urlRevisionFor(widget.url);
     if (rev == _seenRevision) return;
-    final file = CachedImageCache.knownFile(widget.url);
+    final file = CachedImageCache.knownFile(widget.url,
+        permanent: widget.permanent);
     if (file != null && mounted) {
       setState(() {
         _seenRevision = rev;
@@ -425,7 +600,8 @@ class _CachedNetImageState extends State<CachedNetImage> {
       if (mounted) setState(() => _failed = true);
       return;
     }
-    final file = await CachedImageCache.fileFor(url);
+    final file =
+        await CachedImageCache.fileFor(url, permanent: widget.permanent);
     if (!mounted || widget.url != url) return;
     setState(() {
       // Offline / echèk telechajman: ansyen foto a rete parèt,
@@ -459,6 +635,16 @@ class _CachedNetImageState extends State<CachedNetImage> {
       fit: widget.fit,
       cacheWidth: decodeWidth,
       gaplessPlayback: true,
+      // Pandan dekodaj la (premye telechajman / demaraj frèt):
+      // placeholder la rete parèt, pa janm yon sèk vid transparan.
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded || frame != null) return child;
+        return SizedBox(
+          width: widget.width,
+          height: widget.height,
+          child: widget.placeholder,
+        );
+      },
       errorBuilder: (context, error, stack) => SizedBox(
         width: widget.width,
         height: widget.height,

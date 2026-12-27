@@ -129,6 +129,7 @@ class R2MediaService {
     required String contentType,
     required int sizeBytes,
     String? conversationId,
+    String? salonId,
   }) async {
     final res = await _client.functions
         .invoke(
@@ -141,6 +142,7 @@ class R2MediaService {
             'size_bytes': sizeBytes,
             if (conversationId != null && conversationId.isNotEmpty)
               'conversation_id': conversationId,
+            if (salonId != null && salonId.isNotEmpty) 'salon_id': salonId,
           },
         )
         .timeout(const Duration(seconds: 20));
@@ -161,6 +163,7 @@ class R2MediaService {
     required List<int> bytes,
     required String contentType,
     String? conversationId,
+    String? salonId,
     Duration timeout = const Duration(seconds: 120),
   }) async {
     final ct = contentType.toLowerCase().trim();
@@ -170,6 +173,7 @@ class R2MediaService {
       contentType: ct,
       sizeBytes: bytes.length,
       conversationId: conversationId,
+      salonId: salonId,
     );
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
@@ -196,6 +200,7 @@ class R2MediaService {
     required File file,
     required String contentType,
     String? conversationId,
+    String? salonId,
     Duration timeout = const Duration(seconds: 120),
   }) async {
     final ct = contentType.toLowerCase().trim();
@@ -206,6 +211,7 @@ class R2MediaService {
       contentType: ct,
       sizeBytes: size,
       conversationId: conversationId,
+      salonId: salonId,
     );
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);

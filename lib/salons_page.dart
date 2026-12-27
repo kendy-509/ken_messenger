@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'home_badge_logic.dart';
 import 'nav.dart';
 import 'salon_friend_picker.dart';
 import 'salon_service.dart';
@@ -220,8 +221,8 @@ class _SalonTabs extends StatelessWidget {
               )
             else
               ValueListenableBuilder<int>(
-                valueListenable: SalonService.instance.textUnreadRooms,
-                builder: (context, count, _) => count > 0
+                valueListenable: SalonService.instance.textUnreadMessages,
+                builder: (context, count, _) => badgeLabel(count) != null
                     ? Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 7, vertical: 2),
@@ -230,7 +231,7 @@ class _SalonTabs extends StatelessWidget {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '$count',
+                          badgeLabel(count)!,
                           style: TextStyle(
                             color: selected ? KenDesign.accent : Colors.white,
                             fontSize: 11.5,

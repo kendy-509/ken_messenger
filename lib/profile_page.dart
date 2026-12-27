@@ -17,6 +17,7 @@ import 'qr_profile_page.dart';
 import 'vibe_widgets.dart';
 import 'vag3_widgets.dart';
 import 'vag4_widgets.dart';
+import 'home_badge_logic.dart';
 import 'salon_service.dart';
 import 'salons_page.dart';
 import 'security_page.dart';
@@ -2362,41 +2363,47 @@ class _SalonsRowState extends State<_SalonsRow> {
                     ),
                   ),
                 ),
-                ValueListenableBuilder<bool>(
-                  valueListenable: SalonService.instance.vocalActive,
-                  builder: (context, active, _) => active
-                      ? Container(
-                          width: 10,
-                          height: 10,
-                          margin: const EdgeInsets.only(right: 8),
-                          decoration: const BoxDecoration(
-                            color: KenDesign.callGreen,
-                            shape: BoxShape.circle,
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
+                // Badj chif = mesaj salon tèks poko li total
+                // (99+ max); pwen vèt la sèlman si 0 mesaj epi
+                // yon salon vokal aktif.
                 ValueListenableBuilder<int>(
-                  valueListenable: SalonService.instance.textUnreadRooms,
-                  builder: (context, count, _) => count > 0
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            color: KenDesign.callGreen,
-                            borderRadius: BorderRadius.circular(999),
+                  valueListenable: SalonService.instance.textUnreadMessages,
+                  builder: (context, count, _) {
+                    final label = badgeLabel(count);
+                    if (label != null) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          color: KenDesign.callGreen,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          label,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
                           ),
-                          child: Text(
-                            '$count',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
+                        ),
+                      );
+                    }
+                    return ValueListenableBuilder<bool>(
+                      valueListenable: SalonService.instance.vocalActive,
+                      builder: (context, active, _) => active
+                          ? Container(
+                              width: 10,
+                              height: 10,
+                              margin: const EdgeInsets.only(right: 8),
+                              decoration: const BoxDecoration(
+                                color: KenDesign.callGreen,
+                                shape: BoxShape.circle,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    );
+                  },
                 ),
                 Icon(Icons.arrow_forward_rounded, size: 18, color: sub),
               ],

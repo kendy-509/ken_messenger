@@ -28,13 +28,19 @@ import 'voice_room_service.dart';
 /// lifecycle 30 jou a kouvri yo). Foto salon an pase pa kind
 /// `avatar` pou lifecycle chat/ la pa efase l apre 30 jou.
 ///
-/// LIMIT ONÈT: `r2-media` deplwaye a pa nan repo a. Si li mande
-/// `conversation_id` pou kind `chat`, upload medya salon an ap
-/// bezwen yon branch salon nan r2-media anvan l mache vre
-/// (nou pa voye conversation_id: yon salon se pa yon konvèsasyon).
+/// LIMIT ONÈT: `r2-media` deplwaye a pa nan repo a. Kliyan an
+/// voye `salon_id` (pa `conversation_id`: yon salon se pa yon
+/// konvèsasyon) — branch salon an dwe ajoute nan r2-media
+/// deplwaye a apre audit (fichye 1-R2-Media-Branch-Salon.txt)
+/// anvan medya salon yo mache vre sou sèvè a.
 class SalonException implements Exception {
-  const SalonException(this.message);
+  const SalonException(this.message, {this.detail});
   final String message;
+
+  /// Kòd/detay erè sèvè a (egzanp « 42501: ... » oswa
+  /// « r2 sign-put failed: ... ») pou UI a montre l anba
+  /// « Message non envoyé » a. Pa janm yon sekrè.
+  final String? detail;
   @override
   String toString() => message;
 }
@@ -182,6 +188,7 @@ class SalonMessage {
     this.failed = false,
     this.deleted = false,
     this.localMediaPath,
+    this.errorDetail,
   });
 
   final String id;
@@ -202,6 +209,10 @@ class SalonMessage {
   final bool deleted;
   final String? localMediaPath;
 
+  /// Detay erè a pou yon bul lokal failed (afiche anba
+  /// « Message non envoyé » a). Lokal sèlman, pa nan baz la.
+  final String? errorDetail;
+
   bool get isSystem => kind == 'system';
 
   SalonMessage copyWith({
@@ -211,6 +222,8 @@ class SalonMessage {
     bool? deleted,
     String? body,
     String? mediaUrl,
+    String? errorDetail,
+    bool clearErrorDetail = false,
   }) =>
       SalonMessage(
         id: id,
@@ -227,6 +240,8 @@ class SalonMessage {
         failed: failed ?? this.failed,
         deleted: deleted ?? this.deleted,
         localMediaPath: localMediaPath,
+        errorDetail:
+            clearErrorDetail ? null : (errorDetail ?? this.errorDetail),
       );
 
   Map<String, dynamic> toJson() => {
@@ -308,6 +323,50 @@ class SalonLogic {
   static bool validTextFriendCount(int n) =>
       n >= minTextFriends && n <= maxTextFriends;
 
+  static const int maxVideoMs = 15000;
+  static const int maxVoiceMs = 120000;
+
+  /// Clamp duration anvan insert la (check sèvè a: videyo
+  /// <= 15500, vokal <= 120000). Dokiman yo sèvi ak
+  /// duration_ms kòm gwosè fichye: yo pa touche.
+  static int clampDurationMs(String kind, int durationMs) {
+    if (durationMs < 0) return 0;
+    switch (kind) {
+      case 'video':
+        return durationMs > maxVideoMs ? maxVideoMs : durationMs;
+      case 'voice':
+        return durationMs > maxVoiceMs ? maxVoiceMs : durationMs;
+      default:
+        return durationMs;
+    }
+  }
+
+  /// Badj salon tèks la = kantite MESAJ poko li total
+  /// (sòm unreadCount chak salon), pa kantite salon.
+  static int unreadMessagesTotal(Iterable<int> unreadCounts) =>
+      unreadCounts.fold(0, (sum, n) => sum + (n > 0 ? n : 0));
+
+  /// Detay kout erè a pou log + UI (kòd Postgrest / mesaj
+  /// sign-put / HTTP), koupe a 160 karaktè.
+  static String errorDetailFor(Object e) {
+    String text;
+    if (e is PostgrestException) {
+      final code = (e.code ?? '').trim();
+      text = code.isEmpty ? e.message : '$code: ${e.message}';
+    } else if (e is StateError) {
+      text = e.message;
+    } else if (e is HttpException) {
+      text = e.message;
+    } else if (e is TimeoutException) {
+      text = 'timeout';
+    } else {
+      text = '$e';
+    }
+    text = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text.isEmpty) text = e.runtimeType.toString();
+    return text.length <= 160 ? text : '${text.substring(0, 160)}…';
+  }
+
   /// Endèks koulè non an: menm moun = menm koulè, tout tan,
   /// sou tout telefòn (hash stab sou user_id a).
   static int colorIndexFor(String userId, int paletteLength) {
@@ -369,8 +428,21 @@ class SalonService {
     }
   }
 
-  /// Konbyen salon tèks ki gen mesaj poko li (badj Pwofil/tab).
-  final ValueNotifier<int> textUnreadRooms = ValueNotifier<int>(0);
+  /// Kantite MESAJ salon tèks poko li total (sòm unreadCount
+  /// chak salon) — badj Pwofil/tab/Salons. 99+ nan UI a.
+  final ValueNotifier<int> textUnreadMessages = ValueNotifier<int>(0);
+
+  /// Dènye unreadCount pa salon (pou markRead desann badj la
+  /// touswit, anvan refresh sèvè a konfime).
+  final Map<String, int> _unreadBySalon = {};
+
+  void _setUnread(List<Salon> salons) {
+    _unreadBySalon
+      ..clear()
+      ..addEntries(salons.map((s) => MapEntry(s.id, s.unreadCount)));
+    textUnreadMessages.value =
+        SalonLogic.unreadMessagesTotal(salons.map((s) => s.unreadCount));
+  }
 
   /// True si omwen 1 salon vokal gen omwen 1 moun aktif
   /// (prezans heartbeat < 45 s) kounya a.
@@ -378,6 +450,58 @@ class SalonService {
 
   int _channelSeq = 0;
   bool _refreshing = false;
+  RealtimeChannel? _globalChannel;
+  Timer? _globalDebounce;
+
+  /// Listener global badj yo: nenpòt mesaj/manm salon tèks oswa
+  /// manm salon vokal ki chanje rafrechi badj yo (debounce
+  /// 400 ms), menm si itilizatè a sou Akèy la. Shell la
+  /// kòmanse l nan initState, kanpe l nan dispose.
+  void startGlobal() {
+    if (_globalChannel != null) return;
+    try {
+      final channel =
+          _client.channel('salon-global-${_channelSeq++}-${myId ?? 'anon'}');
+      void schedule(Object _) {
+        _globalDebounce?.cancel();
+        _globalDebounce =
+            Timer(const Duration(milliseconds: 400), () => refresh());
+      }
+
+      channel
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'salon_messages',
+            callback: schedule,
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'salon_members',
+            callback: schedule,
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'voice_room_members',
+            callback: schedule,
+          )
+          .subscribe();
+      _globalChannel = channel;
+    } catch (e) {
+      logError('salon-global-start', e);
+    }
+    unawaited(refresh());
+  }
+
+  void stopGlobal() {
+    _globalDebounce?.cancel();
+    _globalDebounce = null;
+    final channel = _globalChannel;
+    _globalChannel = null;
+    if (channel != null) unawaited(unwatch(channel));
+  }
 
   String _requireMe() {
     final uid = myId;
@@ -415,9 +539,7 @@ class SalonService {
             .catchError((_) => null),
       ]);
       final salons = results[0];
-      if (salons is List<Salon>) {
-        textUnreadRooms.value = salons.where((s) => s.unreadCount > 0).length;
-      }
+      if (salons is List<Salon>) _setUnread(salons);
       final rooms = results[1];
       if (rooms is List<VoiceRoomSummary>) {
         vocalActive.value = rooms.any((r) => r.activeCount >= 1);
@@ -498,13 +620,13 @@ class SalonService {
       salons.sort((a, b) => (b.lastMessageAt ?? b.createdAt)
           .compareTo(a.lastMessageAt ?? a.createdAt));
       unawaited(_cacheSalonList(uid, salons));
-      textUnreadRooms.value = salons.where((s) => s.unreadCount > 0).length;
+      _setUnread(salons);
       return salons;
     } catch (e) {
       logError('salon-list', e);
       final cached = await _cachedSalonList(uid);
       if (cached != null) {
-        textUnreadRooms.value = cached.where((s) => s.unreadCount > 0).length;
+        _setUnread(cached);
         return cached;
       }
       rethrow;
@@ -682,6 +804,13 @@ class SalonService {
   Future<void> markRead(String salonId) async {
     final uid = myId;
     if (uid == null) return;
+    // Badj la desann touswit (optimis), refresh la konfime.
+    final known = _unreadBySalon[salonId] ?? 0;
+    if (known > 0) {
+      _unreadBySalon[salonId] = 0;
+      final next = textUnreadMessages.value - known;
+      textUnreadMessages.value = next < 0 ? 0 : next;
+    }
     try {
       await _client
           .from('salon_members')
@@ -690,6 +819,7 @@ class SalonService {
           .eq('user_id', uid)
           .timeout(const Duration(seconds: 10));
     } catch (_) {}
+    unawaited(refresh());
   }
 
   /// Admin sèlman (sèvè a verifye): non + foto salon an.
@@ -835,6 +965,7 @@ class SalonService {
   }) async {
     final uid = _requireMe();
     final id = newId();
+    final safeDurationMs = SalonLogic.clampDurationMs(kind, durationMs);
     String? mediaUrl = existingMediaUrl;
     if (mediaUrl == null && (mediaBytes != null || mediaFile != null)) {
       final ext = mediaExtension.toLowerCase().replaceAll('.', '');
@@ -842,19 +973,27 @@ class SalonService {
       final contentType = kind == 'document'
           ? documentContentType(ext)
           : R2MediaService.contentTypeForExtension(ext);
-      mediaUrl = mediaFile != null
-          ? await R2MediaService.instance.uploadFile(
-              kind: 'chat',
-              key: key,
-              file: mediaFile,
-              contentType: contentType,
-            )
-          : await R2MediaService.instance.uploadBytes(
-              kind: 'chat',
-              key: key,
-              bytes: mediaBytes!,
-              contentType: contentType,
-            );
+      try {
+        mediaUrl = mediaFile != null
+            ? await R2MediaService.instance.uploadFile(
+                kind: 'chat',
+                key: key,
+                file: mediaFile,
+                contentType: contentType,
+                salonId: salonId,
+              )
+            : await R2MediaService.instance.uploadBytes(
+                kind: 'chat',
+                key: key,
+                bytes: mediaBytes!,
+                contentType: contentType,
+                salonId: salonId,
+              );
+      } catch (e) {
+        final detail = SalonLogic.errorDetailFor(e);
+        logError('salon-media-upload', e, detail: 'kind=$kind $detail');
+        throw SalonException(_t('salonSendFailed'), detail: detail);
+      }
     }
     final row = {
       'id': id,
@@ -863,7 +1002,7 @@ class SalonService {
       'kind': kind,
       'body': body,
       'media_url': mediaUrl,
-      'duration_ms': durationMs,
+      'duration_ms': safeDurationMs,
       'reply_to': replyToId,
     };
     try {
@@ -879,8 +1018,9 @@ class SalonService {
       unawaited(_pushSalonMessage(message.id));
       return message;
     } catch (e) {
-      logError('salon-send', e);
-      throw SalonException(_t('salonSendFailed'));
+      final detail = SalonLogic.errorDetailFor(e);
+      logError('salon-send-insert', e, detail: 'kind=$kind $detail');
+      throw SalonException(_t('salonSendFailed'), detail: detail);
     }
   }
 

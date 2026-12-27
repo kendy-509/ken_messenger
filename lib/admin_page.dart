@@ -1927,6 +1927,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                       url: url,
                       fit: BoxFit.cover,
                       cacheWidth: 1080,
+                      permanent: true,
                       placeholder: Image.asset(asset, fit: BoxFit.cover),
                       errorWidget: Image.asset(asset, fit: BoxFit.cover),
                     )

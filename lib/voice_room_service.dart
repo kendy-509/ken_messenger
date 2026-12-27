@@ -178,6 +178,19 @@ class VoiceRoomLogic {
 
   static const int maxName = 60;
 
+  /// Kite définitivement: si sesyon an nan salon sa a, kite
+  /// apèl la anvan (leave), apre RPC a efase manm lan.
+  static bool shouldLeaveSessionFirst({
+    required String? sessionRoomId,
+    required String roomId,
+  }) =>
+      sessionRoomId == roomId;
+
+  /// Dènye manm ki kite définitivement = salon an fèmen
+  /// (sèvè a mete status ended nan RPC a).
+  static bool closesRoomAfterLeave(int remainingMembers) =>
+      remainingMembers <= 0;
+
   static String cleanName(String s) {
     final v = s.trim().replaceAll(RegExp(r'\s+'), ' ');
     return v.length <= maxName ? v : v.substring(0, maxName).trim();
@@ -565,6 +578,35 @@ class VoiceRoomService {
       if (roomId != null && uid != null)
         _markPresence(roomId, uid, inside: false),
     ]);
+  }
+
+  /// Kite salon vokal la DÉFINITIVEMENT: manm lan disparèt
+  /// nan lis la (RPC voice_room_leave_forever, SQL apa pou
+  /// audit). Si mwen anndan salon sa a, leave() anvan pou
+  /// koupe odyo/prezans lan. Pa gen fallback delete dirèk:
+  /// si RPC a poko sou sèvè a, erè klè ak kòd la.
+  Future<void> leaveForever(String roomId) async {
+    _requireMe();
+    if (VoiceRoomLogic.shouldLeaveSessionFirst(
+        sessionRoomId: session.value.roomId, roomId: roomId)) {
+      await leave();
+    }
+    try {
+      await _client.rpc('voice_room_leave_forever', params: {
+        'p_room_id': roomId,
+      }).timeout(const Duration(seconds: 15));
+    } on PostgrestException catch (e) {
+      logError('voice-room-leave-forever', e, detail: e.code);
+      throw VoiceRoomException(
+        'Impossible de quitter définitivement le salon '
+        '(${e.code ?? 'serveur'}). Réessayez.',
+      );
+    } catch (e) {
+      logError('voice-room-leave-forever', e);
+      throw const VoiceRoomException(
+        'Impossible de quitter définitivement le salon. Réessayez.',
+      );
+    }
   }
 
   void _startHeartbeat(String roomId, String uid) {

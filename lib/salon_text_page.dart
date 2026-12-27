@@ -22,7 +22,6 @@ import 'emoji_panel.dart';
 import 'ken_avatar.dart';
 import 'ken_emoji_catalog.dart';
 import 'link_text.dart';
-import 'live_location_service.dart';
 import 'location_message.dart';
 import 'location_picker_page.dart';
 import 'nav.dart';
@@ -34,8 +33,9 @@ import 'voice_player_service.dart';
 
 /// Salon tèks 20 max (Pati B): vre chat gwoup — konpozè
 /// [+] [Ekri... 😊] [Mikwo] san kamera ekstra, meni + (foto
-/// kamera, videyo kamera, galri, videyo 15 s, kontak, dokiman,
-/// lokalizasyon), Ken Emoji 3D inline, vokal, reply, reyaksyon,
+/// kamera, videyo kamera, galri, videyo 15 s, kontak, dokiman
+/// — san lokalizasyon, Kendy retire l nan Salon Tèks sèlman),
+/// Ken Emoji 3D inline, vokal, reply, reyaksyon,
 /// non koulè diferan anlè bul la + KenAvatar, mesaj sistèm,
 /// Muet pa salon, pwofil manm (ekri prive / rele), admin
 /// (foto/non, ajoute/retire manm 20 max), Kite.
@@ -415,6 +415,12 @@ class _SalonTextPageState extends State<SalonTextPage> {
         if (!known.contains(m.senderId) && !_profiles.containsKey(m.senderId))
           m.senderId,
       for (final m in messages)
+        if (m.kind == 'contact' &&
+            decodeContactCard(m.body)?.profileId != null &&
+            !known.contains(decodeContactCard(m.body)!.profileId) &&
+            !_profiles.containsKey(decodeContactCard(m.body)!.profileId))
+          decodeContactCard(m.body)!.profileId!,
+      for (final m in messages)
         if (m.isSystem &&
             SalonLogic.parseSystem(m.body)?.targetId != null &&
             !known.contains(SalonLogic.parseSystem(m.body)!.targetId) &&
@@ -508,18 +514,21 @@ class _SalonTextPageState extends State<SalonTextPage> {
         _retry.remove(localId);
       });
       await _load();
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      final detail = e is SalonException ? e.detail : null;
       setState(() {
         final i = _local.indexWhere((m) => m.id == localId);
         if (i >= 0) {
-          _local[i] = _local[i].copyWith(pending: false, failed: true);
+          _local[i] = _local[i]
+              .copyWith(pending: false, failed: true, errorDetail: detail);
         }
         _retry[localId] = () async {
           setState(() {
             final j = _local.indexWhere((m) => m.id == localId);
             if (j >= 0) {
-              _local[j] = _local[j].copyWith(pending: true, failed: false);
+              _local[j] = _local[j].copyWith(
+                  pending: true, failed: false, clearErrorDetail: true);
             }
           });
           try {
@@ -530,12 +539,14 @@ class _SalonTextPageState extends State<SalonTextPage> {
               _retry.remove(localId);
             });
             await _load();
-          } catch (_) {
+          } catch (e2) {
             if (!mounted) return;
+            final detail2 = e2 is SalonException ? e2.detail : null;
             setState(() {
               final j = _local.indexWhere((m) => m.id == localId);
               if (j >= 0) {
-                _local[j] = _local[j].copyWith(pending: false, failed: true);
+                _local[j] = _local[j].copyWith(
+                    pending: false, failed: true, errorDetail: detail2);
               }
             });
           }
@@ -609,8 +620,6 @@ class _SalonTextPageState extends State<SalonTextPage> {
                     const Color(0xFFF59E0B),
                     salonT('sendDocument'),
                     _pickDocument),
-                _plusOption(sheetContext, Icons.location_on_rounded,
-                    const Color(0xFFEF4444), salonT('location'), _sendLocation),
               ],
             ),
           ),
@@ -621,21 +630,24 @@ class _SalonTextPageState extends State<SalonTextPage> {
 
   Widget _plusOption(BuildContext sheetContext, IconData icon, Color color,
       String title, VoidCallback action) {
-    return ListTile(
-      leading: CircleAvatar(
-        radius: 21,
-        backgroundColor: color.withValues(alpha: 0.16),
-        child: Icon(icon, color: color, size: 21),
+    return Material(
+      color: Colors.transparent,
+      child: ListTile(
+        leading: CircleAvatar(
+          radius: 21,
+          backgroundColor: color.withValues(alpha: 0.16),
+          child: Icon(icon, color: color, size: 21),
+        ),
+        title: Text(title,
+            style: const TextStyle(
+                fontFamily: KenDesign.sans,
+                color: Colors.white,
+                fontWeight: FontWeight.w600)),
+        onTap: () {
+          if (!safePop(sheetContext)) return;
+          action();
+        },
       ),
-      title: Text(title,
-          style: const TextStyle(
-              fontFamily: KenDesign.sans,
-              color: Colors.white,
-              fontWeight: FontWeight.w600)),
-      onTap: () {
-        if (!safePop(sheetContext)) return;
-        action();
-      },
     );
   }
 
@@ -718,81 +730,140 @@ class _SalonTextPageState extends State<SalonTextPage> {
     }
   }
 
+  /// Envoyer un contact: seleksyon miltip (koche), bouton
+  /// Envoyer (N), chak kontak voye kòm mesaj contact apa.
   Future<void> _pickContact() async {
     final friends = await SalonService.instance.loadFriends();
     if (!mounted) return;
-    final picked = await safeShowModalBottomSheet<SalonFriend>(
+    final picked = await safeShowModalBottomSheet<List<SalonFriend>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       guardKey: 'salon-contact-picker',
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-          child: Container(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
-            decoration: BoxDecoration(
-              color: _card,
-              borderRadius: BorderRadius.circular(26),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(salonT('sendContact'),
-                        style: const TextStyle(
-                            fontFamily: KenDesign.sans,
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800)),
-                  ),
+      builder: (sheetContext) {
+        final selected = <String, SalonFriend>{};
+        return StatefulBuilder(
+          builder: (context, setSheetState) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+              child: Container(
+                constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(26),
                 ),
-                Flexible(
-                  child: friends.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(salonT('salonNoFriends'),
-                              style: const TextStyle(color: Colors.white70)),
-                        )
-                      : ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: friends.length,
-                          itemBuilder: (context, i) {
-                            final f = friends[i];
-                            return ListTile(
-                              leading: KenAvatar(
-                                  radius: 22, photoUrl: f.photoUrl, dark: true),
-                              title: Text(f.name,
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w600)),
-                              subtitle: f.name == f.phone
-                                  ? null
-                                  : Text(f.phone,
-                                      style: const TextStyle(
-                                          color: Colors.white54)),
-                              onTap: () => Navigator.of(sheetContext).pop(f),
-                            );
-                          },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(salonT('sendContact'),
+                            style: const TextStyle(
+                                fontFamily: KenDesign.sans,
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                    Flexible(
+                      child: friends.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(salonT('salonNoFriends'),
+                                  style:
+                                      const TextStyle(color: Colors.white70)),
+                            )
+                          : ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: friends.length,
+                              itemBuilder: (context, i) {
+                                final f = friends[i];
+                                final checked = selected.containsKey(f.id);
+                                void toggle() => setSheetState(() {
+                                      if (checked) {
+                                        selected.remove(f.id);
+                                      } else {
+                                        selected[f.id] = f;
+                                      }
+                                    });
+                                return Material(
+                                  color: Colors.transparent,
+                                  child: ListTile(
+                                    leading: KenAvatar(
+                                        radius: 22,
+                                        photoUrl: f.photoUrl,
+                                        dark: true),
+                                    title: Text(f.name,
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w600)),
+                                    subtitle: f.name == f.phone
+                                        ? null
+                                        : Text(f.phone,
+                                            style: const TextStyle(
+                                                color: Colors.white54)),
+                                    trailing: Checkbox(
+                                      value: checked,
+                                      activeColor: salonBlue,
+                                      checkColor: Colors.white,
+                                      side: const BorderSide(
+                                          color: Colors.white54),
+                                      onChanged: (_) => toggle(),
+                                    ),
+                                    onTap: toggle,
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          key: const ValueKey('salon-contact-send-multi'),
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () => Navigator.of(sheetContext)
+                                  .pop(selected.values.toList()),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: salonBlue,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16)),
+                          ),
+                          child: Text(
+                            '${salonT('send')} (${selected.length})',
+                            style: const TextStyle(
+                                fontFamily: KenDesign.sans,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800),
+                          ),
                         ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
-    if (picked == null || !mounted) return;
-    await _send(
-      kind: 'contact',
-      body: encodeContactCard(
-          name: picked.name, phone: picked.phone, profileId: picked.id),
-      existingMediaUrl: picked.photoUrl,
-    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    for (final contact in picked) {
+      await _send(
+        kind: 'contact',
+        body: encodeContactCard(
+            name: contact.name, phone: contact.phone, profileId: contact.id),
+        existingMediaUrl: contact.photoUrl,
+      );
+      if (!mounted) return;
+    }
   }
 
   Future<void> _pickDocument() async {
@@ -821,25 +892,6 @@ class _SalonTextPageState extends State<SalonTextPage> {
       if (mounted) salonSnack(context, salonT('error'));
     } finally {
       _picking = false;
-    }
-  }
-
-  Future<void> _sendLocation() async {
-    try {
-      final pos = await LiveLocationService.instance.currentPosition();
-      if (!mounted) return;
-      final replyTo = _replyTo;
-      setState(() => _replyTo = null);
-      await SalonService.instance.sendLocation(
-        _salon.id,
-        lat: pos.latitude,
-        lng: pos.longitude,
-        accuracy: pos.accuracy,
-        replyToId: replyTo?.id,
-      );
-      await _load();
-    } catch (_) {
-      if (mounted) salonSnack(context, salonT('locationFailed'));
     }
   }
 
@@ -1032,11 +1084,25 @@ class _SalonTextPageState extends State<SalonTextPage> {
     );
   }
 
-  void _showMemberProfile(String userId) {
+  void _showMemberProfile(
+    String userId, {
+    String? fallbackName,
+    String? fallbackPhone,
+    String? fallbackPhoto,
+  }) {
     if (userId == _myId) return;
-    final label = _labelOf(userId);
-    final phone = _phoneOf(userId);
-    final photo = _photoOf(userId);
+    // Kontak transfere a ka pa manm salon an: non/nimewo/foto
+    // kat la sèvi kòm rezèv, sinon fèy la ta montre « Membre »
+    // san nimewo epi bouton prive/apèl yo ta kase.
+    final knownLabel = _labelOf(userId);
+    final label = knownLabel == salonT('salonMember') &&
+            fallbackName != null &&
+            fallbackName.isNotEmpty
+        ? fallbackName
+        : knownLabel;
+    final knownPhone = _phoneOf(userId);
+    final phone = knownPhone.isNotEmpty ? knownPhone : (fallbackPhone ?? '');
+    final photo = _photoOf(userId) ?? fallbackPhoto;
     final member = _memberOf(userId);
     safeShowModalBottomSheet<void>(
       context: context,
@@ -1603,9 +1669,50 @@ class _SalonTextPageState extends State<SalonTextPage> {
                   const SizedBox(width: 5),
                   const Icon(Icons.error_rounded,
                       size: 14, color: KenDesign.danger),
+                  const SizedBox(width: 4),
+                  InkWell(
+                    key: const ValueKey('salon-retry-inline'),
+                    onTap: _retry[message.id],
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 2),
+                      child: Text(
+                        salonT('retry'),
+                        style: const TextStyle(
+                          fontFamily: KenDesign.sans,
+                          color: KenDesign.danger,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ],
             ),
+            if (message.failed) ...[
+              const SizedBox(height: 2),
+              Text(
+                salonT('salonSendFailed'),
+                style: const TextStyle(
+                  fontFamily: KenDesign.sans,
+                  color: KenDesign.danger,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (message.errorDetail != null &&
+                  message.errorDetail!.isNotEmpty)
+                Text(
+                  message.errorDetail!,
+                  style: TextStyle(
+                    fontFamily: KenDesign.sans,
+                    color: mine ? Colors.white60 : Colors.white38,
+                    fontSize: 10.5,
+                  ),
+                ),
+            ],
           ],
         ),
       ),
@@ -1618,12 +1725,6 @@ class _SalonTextPageState extends State<SalonTextPage> {
       children: [
         bubble,
         if (message.reactions.isNotEmpty) _reactionsRow(message),
-        if (message.failed)
-          TextButton(
-            onPressed: _retry[message.id],
-            child: Text(salonT('salonRetrySend'),
-                style: const TextStyle(color: KenDesign.danger)),
-          ),
       ],
     );
 
@@ -1961,7 +2062,12 @@ class _SalonTextPageState extends State<SalonTextPage> {
     return GestureDetector(
       onTap: card?.profileId == null
           ? null
-          : () => _showMemberProfile(card!.profileId!),
+          : () => _showMemberProfile(
+                card!.profileId!,
+                fallbackName: card.name,
+                fallbackPhone: card.phone,
+                fallbackPhoto: message.mediaUrl,
+              ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

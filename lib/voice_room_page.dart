@@ -45,6 +45,41 @@ Future<bool> createVoiceRoomFlow(BuildContext context) async {
   return true;
 }
 
+/// Dyalòg « Kite définitivement » a: Anile / bouton wouj
+/// Kite définitivement. Retounen true si itilizatè a konfime.
+Future<bool?> showSalonLeaveForeverDialog(BuildContext context) {
+  return safeShowDialog<bool>(
+    context: context,
+    guardKey: 'salon-leave-forever',
+    builder: (ctx) => AlertDialog(
+      backgroundColor: _card,
+      title: Text(
+        salonT('salonLeaveForeverTitle'),
+        style: const TextStyle(color: Colors.white),
+      ),
+      content: Text(
+        salonT('salonLeaveForeverText'),
+        style: const TextStyle(color: Colors.white70),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(salonT('cancel')),
+        ),
+        FilledButton(
+          key: const ValueKey('salon-leave-forever-confirm'),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: FilledButton.styleFrom(
+            backgroundColor: _danger,
+            foregroundColor: Colors.white,
+          ),
+          child: Text(salonT('salonLeaveForever')),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Lis salon vokal yo, san Scaffold (onglet SalonsPage la).
 class VoiceRoomsList extends StatefulWidget {
   const VoiceRoomsList({super.key});
@@ -150,6 +185,29 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
     );
   }
 
+  /// Kite définitivement: dyalòg, RPC a, kat la disparèt
+  /// touswit epi lis la rafrechi.
+  Future<void> _confirmLeaveForever(VoiceRoomSummary summary) async {
+    final ok = await showSalonLeaveForeverDialog(context);
+    if (ok != true || !mounted) return;
+    try {
+      await VoiceRoomService.instance.leaveForever(summary.room.id);
+      if (!mounted) return;
+      setState(() {
+        _rooms = [
+          for (final r in _rooms)
+            if (r.room.id != summary.room.id) r,
+        ];
+      });
+      SalonService.instance.refresh();
+      await _load();
+    } on VoiceRoomException catch (e) {
+      if (mounted) salonSnack(context, e.message);
+    } catch (_) {
+      if (mounted) salonSnack(context, salonT('salonLeaveForeverFailed'));
+    }
+  }
+
   Future<void> _open(VoiceRoomSummary summary) async {
     await safePush(
       context,
@@ -171,6 +229,7 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: () => _open(summary),
+        onLongPress: () => _confirmLeaveForever(summary),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
@@ -221,7 +280,7 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
                   ],
                 ),
               ),
-              for (final m in summary.members.take(3))
+              for (final m in summary.members.take(2))
                 Padding(
                   padding: const EdgeInsets.only(left: 4),
                   child: Opacity(
@@ -270,6 +329,38 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+              ),
+              PopupMenuButton<String>(
+                key: const ValueKey('salon-voice-menu'),
+                color: _card,
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.more_vert_rounded,
+                    color: Colors.white54, size: 20),
+                onSelected: (value) {
+                  if (value == 'leave-forever') {
+                    _confirmLeaveForever(summary);
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem<String>(
+                    value: 'leave-forever',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.logout_rounded,
+                            color: _danger, size: 19),
+                        const SizedBox(width: 10),
+                        Text(
+                          salonT('salonLeaveForever'),
+                          style: const TextStyle(
+                            fontFamily: KenDesign.sans,
+                            color: _danger,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

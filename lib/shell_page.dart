@@ -68,6 +68,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     CallService.instance.startListening();
     AuthService.instance.startProfilesRealtime();
     ChatService.instance.startGlobal();
+    SalonService.instance.startGlobal();
     VibeService.instance.start();
     _checkBanned();
     PushService.instance.init(
@@ -154,6 +155,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
       PushService.instance.clearMessageNotifications();
       CallService.instance.onAppResumed();
       ChatService.instance.onAppResumed();
+      SalonService.instance.refresh();
       StatusService.instance.resync();
       _checkBanned();
     } else if (state == AppLifecycleState.paused ||
@@ -167,6 +169,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     CallService.instance.stopListening();
     ChatService.instance.stopGlobal();
+    SalonService.instance.stopGlobal();
     super.dispose();
   }
 
@@ -670,7 +673,7 @@ class _TabBarState extends State<_TabBar> {
                       onPressed: onProfile,
                       icon: ValueListenableBuilder<int>(
                         valueListenable:
-                            SalonService.instance.textUnreadRooms,
+                            SalonService.instance.textUnreadMessages,
                         builder: (context, textUnread, _) =>
                             ValueListenableBuilder<bool>(
                           valueListenable: SalonService.instance.vocalActive,

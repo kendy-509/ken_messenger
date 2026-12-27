@@ -57,6 +57,7 @@ class _AppBackgroundState extends State<AppBackground> {
               url: url,
               fit: BoxFit.cover,
               cacheWidth: 1440,
+              permanent: true,
               placeholder: _defaultBackground(),
               errorWidget: _defaultBackground(),
             ),

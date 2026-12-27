@@ -566,8 +566,7 @@ class AuthService {
         _cachedProfile = Map<String, dynamic>.from(profile);
         final photo = _cachedProfile?['photo_url']?.toString();
         if (photo != null && photo.isNotEmpty) {
-          await CachedImageCache.cachedFile(photo);
-          CachedImageCache.warm(photo);
+          await CachedImageCache.warmDecoded(photo);
         }
       }
       // Kontak anrejistre yo soti nan kach la tou: offline,
@@ -581,7 +580,7 @@ class AuthService {
         if (contacts.isNotEmpty) {
           _updateContactNameIndexes(uid, contacts);
           for (final c in contacts) {
-            CachedImageCache.warm(c['photo_url']?.toString());
+            unawaited(CachedImageCache.warmDecoded(c['photo_url']?.toString()));
           }
         }
       }
@@ -611,7 +610,9 @@ class AuthService {
       OfflineCache.instance.saveMerged(uid, {'my_profile': profile}),
     );
     final photo = profile['photo_url']?.toString();
-    if (photo != null && photo.isNotEmpty) CachedImageCache.warm(photo);
+    if (photo != null && photo.isNotEmpty) {
+      CachedImageCache.warm(photo, permanent: true);
+    }
   }
 
   Stream<Map<String, dynamic>?> myProfileStream() {
@@ -730,7 +731,7 @@ class AuthService {
     if (rows.isEmpty) throw StateError(AppSettings.instance.t('profileNotFound'));
     // Mèt kont lan wè nouvo foto a menm moman an: bytes yo deja
     // nan men nou, ekri yo nan kach la san tann telechajman.
-    await CachedImageCache.storeBytes(photoUrl, bytes);
+    await CachedImageCache.storeBytes(photoUrl, bytes, permanent: true);
     _cachedProfileUserId = user.id;
     _cachedProfile = Map<String, dynamic>.from(rows.first);
     _persistProfile(user.id, _cachedProfile!);
@@ -912,7 +913,7 @@ class AuthService {
         }
         final photo = row['photo_url']?.toString();
         if (photo != null && photo.isNotEmpty) {
-          CachedImageCache.warm(photo);
+          CachedImageCache.warm(photo, permanent: true);
         }
         if (_cachedContactsUserId == uid && _cachedContacts != null) {
           final next = applyProfilePhotoToContacts(_cachedContacts!, row);

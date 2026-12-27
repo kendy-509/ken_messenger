@@ -1225,7 +1225,9 @@ class ChatService {
       for (final summary
           in (_cachedSummaries ?? const <ConversationSummary>[]).take(60))
         if (summary.otherPhotoUrl != null && summary.otherPhotoUrl!.isNotEmpty)
-          CachedImageCache.cachedFile(summary.otherPhotoUrl!),
+          // Avatar diskisyon yo dekode anvan premye frame lan:
+          // kat yo parèt ak foto yo, pa sèk vid.
+          CachedImageCache.warmDecoded(summary.otherPhotoUrl!),
     ]);
   }
 

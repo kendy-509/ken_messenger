@@ -62,7 +62,11 @@ class KenAvatar extends StatelessWidget {
             width: size,
             height: size,
             fit: BoxFit.cover,
-            cacheWidth: (radius * 4).round().clamp(64, 320),
+            // Yon sèl bucket dekodaj pou tout avatar: dekodaj
+            // prechaje demaraj la koresponn, foto a parèt
+            // enstantane san re-dekode / sèk vid.
+            cacheWidth: CachedImageCache.avatarDecodeWidth,
+            permanent: true,
             // Pandan foto a ap soti nan kach la: silwèt la, pa lèt.
             placeholder: silhouette,
             errorWidget: silhouette,

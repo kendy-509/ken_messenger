@@ -7,6 +7,13 @@ import 'package:path_provider/path_provider.dart';
 /// message_id), pou yo jwe 100% san net. Videyo yo gen limit
 /// LRU 250 MB (pi ansyen yo efase an premye). Dekoneksyon /
 /// chajman kont efase tout kach kont lan nèt.
+///
+/// SEPARASYON DI (2026-12-27, lòd Kendy): kach sa a gen SÈLMAN
+/// kopi lokal medya chat/salon tèks (`voice` + `video`).
+/// Foto pwofil/avatar + fond background yo nan kach pèmanan
+/// `CachedImageCache` la: Libere espas ak LRU 250 MB la pa
+/// janm touche yo, ni mesaj tèks yo. Gad anba a refize nenpòt
+/// lòt kategori nan efasman yo.
 class OfflineMediaCache {
   OfflineMediaCache._();
   static final OfflineMediaCache instance = OfflineMediaCache._();
@@ -208,7 +215,9 @@ class OfflineMediaCache {
   /// oswa 'video') pou kont sa a. Mesaj tèks yo pa janm touche;
   /// medya a re-telechaje lè yo gade l ankò si l poko ekspire.
   Future<void> clearKind(String userId, String kind) async {
-    if (userId.isEmpty) return;
+    // Gad di: sèlman medya chat/salon (voice/video) ka efase.
+    // Avatar/background/tèks pa janm pase isit la.
+    if (userId.isEmpty || (kind != 'voice' && kind != 'video')) return;
     try {
       final base =
           overrideDirectory ?? await getApplicationDocumentsDirectory();

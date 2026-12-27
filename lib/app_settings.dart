@@ -987,7 +987,7 @@ class AppSettings {
       'storageClear': 'Effacer',
       'storageClearAll': 'Tout effacer',
       'storageNote':
-          'Copies locales uniquement : vos messages texte restent, et les médias se retéléchargent quand vous les regardez, sauf ceux expirés après 30 jours.',
+          'Copies locales des médias de discussion uniquement : vos messages texte, vos photos de profil et vos fonds d\'écran ne sont jamais effacés ici. Les médias se retéléchargent quand vous les regardez, sauf ceux expirés après 30 jours.',
       'storageConfirm':
           'Effacer les copies locales de {name} ({size}) ? Vos messages texte ne sont pas touchés.',
       'storageDone': 'Espace libéré',
@@ -1033,6 +1033,10 @@ class AppSettings {
       "salonLeaveFailed": "Impossible de quitter le salon.",
       "salonLeaveTitle": "Quitter le salon ?",
       "salonLeaveText": "Vous ne recevrez plus les messages de ce salon.",
+      "salonLeaveForever": "Quitter définitivement",
+      "salonLeaveForeverTitle": "Quitter définitivement ce salon vocal ?",
+      "salonLeaveForeverText": "Vous ne serez plus membre de ce salon vocal et il disparaîtra de votre liste.",
+      "salonLeaveForeverFailed": "Impossible de quitter définitivement le salon. Réessayez.",
       "salonEndTitle": "Terminer le salon ?",
       "salonEnd": "Terminer",
       "salonEndText": "Le salon sera fermé pour tous les membres.",
@@ -1999,7 +2003,7 @@ class AppSettings {
       'storageClear': 'Efase',
       'storageClearAll': 'Efase tout',
       'storageNote':
-          'Kopi lokal sèlman: mesaj tèks ou yo rete, epi medya yo re-telechaje lè w gade yo ankò, sof sa ki ekspire apre 30 jou yo.',
+          'Kopi lokal medya diskisyon sèlman: mesaj tèks ou yo, foto pwofil ou yo ak fond ekran ou yo pa janm efase isit la. Medya yo re-telechaje lè w gade yo ankò, sof sa ki ekspire apre 30 jou yo.',
       'storageConfirm':
           'Efase kopi lokal {name} yo ({size})? Mesaj tèks ou yo pa touche.',
       'storageDone': 'Espas libere',
@@ -2045,6 +2049,10 @@ class AppSettings {
       "salonLeaveFailed": "Nou pa ka kite salon an.",
       "salonLeaveTitle": "Kite salon an ?",
       "salonLeaveText": "Ou p ap resevwa mesaj salon sa a ankò.",
+      "salonLeaveForever": "Kite définitivement",
+      "salonLeaveForeverTitle": "Èske w ap kite salon vokal sa a définitivement ?",
+      "salonLeaveForeverText": "Ou p ap manm salon vokal sa a ankò epi l ap disparèt nan lis ou a.",
+      "salonLeaveForeverFailed": "Nou pa ka kite salon an définitivement. Re-eseye.",
       "salonEndTitle": "Fèmen salon an ?",
       "salonEnd": "Fèmen",
       "salonEndText": "Salon an ap fèmen pou tout manm yo.",
@@ -3013,7 +3021,7 @@ class AppSettings {
       'storageClear': 'Clear',
       'storageClearAll': 'Clear all',
       'storageNote':
-          'Local copies only: your text messages stay, and media downloads again when you view it, except media expired after 30 days.',
+          'Local chat media copies only: your text messages, profile photos and wallpapers are never cleared here. Media downloads again when you view it, except media expired after 30 days.',
       'storageConfirm':
           'Clear the local copies of {name} ({size})? Your text messages are not touched.',
       'storageDone': 'Space freed',
@@ -3059,6 +3067,10 @@ class AppSettings {
       "salonLeaveFailed": "Could not leave the room.",
       "salonLeaveTitle": "Leave the room?",
       "salonLeaveText": "You will no longer receive messages from this room.",
+      "salonLeaveForever": "Leave permanently",
+      "salonLeaveForeverTitle": "Leave this voice room permanently?",
+      "salonLeaveForeverText": "You will no longer be a member of this voice room and it will disappear from your list.",
+      "salonLeaveForeverFailed": "Could not leave the room permanently. Try again.",
       "salonEndTitle": "End the room?",
       "salonEnd": "End",
       "salonEndText": "The room will be closed for all members.",
@@ -4048,7 +4060,7 @@ class AppSettings {
       'storageClear': 'Borrar',
       'storageClearAll': 'Borrar todo',
       'storageNote':
-          'Solo copias locales: tus mensajes de texto se quedan, y los archivos se vuelven a descargar cuando los ves, excepto los expirados tras 30 días.',
+          'Solo copias locales de archivos de chat: tus mensajes de texto, fotos de perfil y fondos nunca se borran aquí. Los archivos se vuelven a descargar cuando los ves, excepto los expirados tras 30 días.',
       'storageConfirm':
           '¿Borrar las copias locales de {name} ({size})? Tus mensajes de texto no se tocan.',
       'storageDone': 'Espacio liberado',
@@ -4094,6 +4106,10 @@ class AppSettings {
       "salonLeaveFailed": "No se pudo salir de la sala.",
       "salonLeaveTitle": "¿Salir de la sala?",
       "salonLeaveText": "Ya no recibirás mensajes de esta sala.",
+      "salonLeaveForever": "Salir definitivamente",
+      "salonLeaveForeverTitle": "¿Salir definitivamente de esta sala de voz?",
+      "salonLeaveForeverText": "Ya no serás miembro de esta sala de voz y desaparecerá de tu lista.",
+      "salonLeaveForeverFailed": "No se pudo salir definitivamente de la sala. Inténtalo de nuevo.",
       "salonEndTitle": "¿Terminar la sala?",
       "salonEnd": "Terminar",
       "salonEndText": "La sala se cerrará para todos los miembros.",

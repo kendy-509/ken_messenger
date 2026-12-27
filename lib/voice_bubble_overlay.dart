@@ -143,6 +143,7 @@ class _VoicePill extends StatelessWidget {
                 width: 34,
                 height: 34,
                 fit: BoxFit.cover,
+                permanent: true,
               ),
             ),
             const SizedBox(width: 10),
