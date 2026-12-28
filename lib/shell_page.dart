@@ -943,10 +943,14 @@ class _HomeTabState extends State<_HomeTab> {
   Widget _selectionBar(BuildContext context, bool dark) {
     final t = AppSettings.instance.t;
     final selected = _selected!;
+    final padBottom = MediaQuery.paddingOf(context).bottom;
+    final viewBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final double safeTabClear =
+        padBottom > viewBottom + 96 ? padBottom : viewBottom + 96;
     return Positioned(
       left: 18,
       right: 18,
-      bottom: 104,
+      bottom: safeTabClear + 12,
       child: KenGlass(
         dark: dark,
         borderRadius: BorderRadius.circular(28),
@@ -961,17 +965,25 @@ class _HomeTabState extends State<_HomeTab> {
                   color: dark ? Colors.white : const Color(0xFF111114),
                 ),
               ),
-              Text(
-                t('selectedCount').replaceAll('{n}', '${selected.length}'),
-                style: TextStyle(
-                  fontFamily: KenDesign.sans,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: dark ? Colors.white : const Color(0xFF111114),
+              Expanded(
+                child: Text(
+                  t('selectedCount').replaceAll('{n}', '${selected.length}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: KenDesign.sans,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: dark ? Colors.white : const Color(0xFF111114),
+                  ),
                 ),
               ),
-              const Spacer(),
               TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 40),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: () => setState(() {
                   _selected = _visibleSummaries
                       .map((s) => s.conversationId)
@@ -979,6 +991,8 @@ class _HomeTabState extends State<_HomeTab> {
                 }),
                 child: Text(
                   t('selectAll'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     color: KenDesign.accent,
