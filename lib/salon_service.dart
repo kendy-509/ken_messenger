@@ -152,6 +152,7 @@ class SalonMember {
     required this.role,
     required this.phone,
     this.photoUrl,
+    this.displayName,
     this.joinedAt,
     this.muted = false,
   });
@@ -160,15 +161,31 @@ class SalonMember {
   final String role; // admin | member
   final String phone;
   final String? photoUrl;
+
+  /// Non pwofil piblik la (profiles.display_name), pou idantite
+  /// nan salon an sèlman (gade [salonLabel]).
+  final String? displayName;
   final DateTime? joinedAt;
   final bool muted;
 
   bool get isAdmin => role == 'admin';
 
-  /// Non pou afiche: non kontak ANREJISTRE resevè a sèlman,
-  /// sinon nimewo a (règ Ken Messenger, pa janm non piblik la).
+  /// Non pou afiche deyò salon an (diskisyon/apèl 1-a-1): non
+  /// kontak ANREJISTRE resevè a sèlman, sinon nimewo a (règ
+  /// Ken Messenger, pa janm non piblik la).
   String get label => AuthService.instance
       .resolveCachedDisplayName(phone: phone, profileId: userId);
+
+  /// Non pou afiche ANNDAN salon an (bul mesaj, lis manm,
+  /// mini-fèy): non kontak anrejistre a si genyen, sinon non
+  /// pwofil la, sinon nimewo a — tout manm wè ki moun k ap
+  /// pale (koreksyon salon tèks, pati B).
+  String get salonLabel => SalonLogic.memberDisplayName(
+        savedName: AuthService.instance
+            .savedContactNameFor(phone: phone, profileId: userId),
+        profileName: displayName,
+        phone: phone,
+      );
 }
 
 /// Yon mesaj salon tèks.
@@ -398,6 +415,34 @@ class SalonLogic {
       default:
         return body;
     }
+  }
+
+  /// Non ekspeditè/manm anndan salon an: non kontak
+  /// anrejistre a an premye, apre non pwofil la, apre nimewo
+  /// a. Vid si tout vid (UI a mete « Membre »).
+  static String memberDisplayName({
+    String? savedName,
+    String? profileName,
+    required String phone,
+  }) {
+    final saved = savedName?.trim() ?? '';
+    if (saved.isNotEmpty) return saved;
+    final profile = profileName?.trim() ?? '';
+    if (profile.isNotEmpty) return profile;
+    return phone.trim();
+  }
+
+  /// Premye bul nan yon seri mesaj youn apre lòt menm
+  /// ekspeditè a: se la sèlman foto + non an parèt anlè bul
+  /// la. Yon mesaj sistèm oswa yon lòt ekspeditè anvan kase
+  /// seri a. [messages] nan lòd kwonolojik (ansyen → nouvo).
+  static bool startsSenderRun(List<SalonMessage> messages, int index) {
+    if (index < 0 || index >= messages.length) return false;
+    final message = messages[index];
+    if (message.isSystem) return false;
+    if (index == 0) return true;
+    final previous = messages[index - 1];
+    return previous.isSystem || previous.senderId != message.senderId;
   }
 
   /// Kòd mesaj sistèm yo: body JSON {event, target_id?}.
@@ -716,6 +761,7 @@ class SalonService {
           role: '${r['role'] ?? 'member'}',
           phone: '${profiles['${r['user_id']}']?['phone'] ?? ''}',
           photoUrl: profiles['${r['user_id']}']?['photo_url']?.toString(),
+          displayName: profiles['${r['user_id']}']?['display_name']?.toString(),
           joinedAt: DateTime.tryParse('${r['joined_at'] ?? ''}')?.toLocal(),
           muted: r['muted'] == true,
         ),
@@ -729,7 +775,7 @@ class SalonService {
     try {
       final rows = await _client
           .from('profiles')
-          .select('id, phone, photo_url')
+          .select('id, phone, photo_url, display_name')
           .inFilter('id', clean)
           .timeout(const Duration(seconds: 15));
       for (final r in rows) {
@@ -740,13 +786,16 @@ class SalonService {
     return out;
   }
 
-  /// Pwofil piblik (telefòn + foto) pou yon manm/expéditè.
-  Future<({String phone, String? photoUrl})> profileOf(String userId) async {
+  /// Pwofil piblik (telefòn + foto + non) pou yon
+  /// manm/expéditè, menm si l pa manm salon an ankò.
+  Future<({String phone, String? photoUrl, String? displayName})> profileOf(
+      String userId) async {
     final profiles = await _profiles([userId]);
     final p = profiles[userId];
     return (
       phone: '${p?['phone'] ?? ''}',
       photoUrl: p?['photo_url']?.toString(),
+      displayName: p?['display_name']?.toString(),
     );
   }
 

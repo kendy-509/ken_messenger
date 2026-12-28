@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import 'app_settings.dart';
+import 'auth_service.dart';
 import 'cached_image.dart';
 import 'call_models.dart';
 import 'call_service.dart';
@@ -26,6 +27,7 @@ import 'location_message.dart';
 import 'location_picker_page.dart';
 import 'nav.dart';
 import 'r2_media_service.dart';
+import 'report_sheet.dart';
 import 'salon_friend_picker.dart';
 import 'salon_service.dart';
 import 'ui_polish.dart';
@@ -81,6 +83,385 @@ Widget salonPhotoAvatar(String? photoUrl, double radius) {
     child:
         Icon(Icons.groups_rounded, color: Colors.white54, size: radius * 1.1),
   );
+}
+
+/// Mini-fèy Pwofil yon manm (pati B): klike sou foto/non an
+/// nan chat la oswa lis manm yo. Ekri an prive + apèl
+/// vokal/videyo louvri diskisyon/apèl 1-a-1 ki egziste yo
+/// dirèk (san modifye yo), Voir le profil, Signaler ce
+/// compte, epi Retirer du salon sèlman si [canRemove]
+/// (kreyatè salon an). [label] = non salon an (kontak
+/// anrejistre oswa non pwofil); [privateLabel] = non 1-a-1 a
+/// (kontak anrejistre oswa nimewo, règ nòmal la).
+void showSalonMemberSheet(
+  BuildContext context, {
+  required String salonId,
+  required String userId,
+  required String label,
+  required String privateLabel,
+  required String phone,
+  String? photoUrl,
+  bool isAdmin = false,
+  bool canRemove = false,
+  Future<void> Function()? onRemove,
+}) {
+  void writePrivate(BuildContext ctx) {
+    safePush(
+      ctx,
+      MaterialPageRoute(
+        builder: (_) => ChatPage(
+          dark: AppSettings.instance.dark.value,
+          otherId: userId,
+          name: privateLabel,
+          phone: phone,
+          photoUrl: photoUrl,
+        ),
+      ),
+      guardKey: 'chat-$userId',
+    );
+  }
+
+  void call(BuildContext ctx, CallType type) {
+    CallService.instance.startCall(
+      context: ctx,
+      callType: type,
+      phone: phone,
+      calleeId: userId,
+      displayName: privateLabel,
+      photoUrl: photoUrl,
+    );
+  }
+
+  safeShowModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    guardKey: 'salon-member-profile',
+    builder: (sheetContext) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(26),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              KenAvatar(radius: 38, photoUrl: photoUrl, dark: true),
+              const SizedBox(height: 12),
+              Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontFamily: KenDesign.sans,
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800)),
+              if (phone.isNotEmpty && phone != label)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(phone,
+                      style: const TextStyle(color: Colors.white54)),
+                ),
+              if (isAdmin)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(salonT('salonAdmin'),
+                      style: const TextStyle(
+                          color: salonBlue, fontWeight: FontWeight.w700)),
+                ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: salonBlue,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  onPressed: () {
+                    if (!safePop(sheetContext)) return;
+                    writePrivate(context);
+                  },
+                  icon: const Icon(Icons.chat_bubble_rounded, size: 19),
+                  label: Text(salonT('salonWritePrivate')),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: KenDesign.callGreen,
+                        side: const BorderSide(color: KenDesign.callGreen),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: () {
+                        if (!safePop(sheetContext)) return;
+                        call(context, CallType.audio);
+                      },
+                      icon: const Icon(Icons.call_rounded, size: 19),
+                      label: Text(salonT('salonCallVoice')),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white24),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: () {
+                        if (!safePop(sheetContext)) return;
+                        call(context, CallType.video);
+                      },
+                      icon: const Icon(Icons.videocam_rounded, size: 19),
+                      label: Text(salonT('salonCallVideo')),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.person_outline_rounded,
+                    color: Colors.white),
+                title: Text(salonT('salonViewProfile'),
+                    style: const TextStyle(color: Colors.white)),
+                onTap: () {
+                  if (!safePop(sheetContext)) return;
+                  safePush(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => _MemberProfilePage(
+                        salonId: salonId,
+                        userId: userId,
+                        label: label,
+                        privateLabel: privateLabel,
+                        phone: phone,
+                        photoUrl: photoUrl,
+                        isAdmin: isAdmin,
+                      ),
+                    ),
+                    guardKey: 'salon-member-page-$userId',
+                  );
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading:
+                    const Icon(Icons.flag_outlined, color: KenDesign.danger),
+                title: Text(salonT('reportAccount'),
+                    style: const TextStyle(color: KenDesign.danger)),
+                onTap: () {
+                  if (!safePop(sheetContext)) return;
+                  showReportSheet(
+                    context,
+                    title: salonT('reportReason'),
+                    reportedUserId: userId,
+                    salonId: salonId,
+                  );
+                },
+              ),
+              if (canRemove && onRemove != null)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.person_remove_rounded,
+                      color: KenDesign.danger),
+                  title: Text(salonT('salonRemoveFromSalon'),
+                      style: const TextStyle(color: KenDesign.danger)),
+                  onTap: () async {
+                    if (!safePop(sheetContext)) return;
+                    await onRemove();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Paj pwofil yon manm salon (Voir le profil): foto, non,
+/// nimewo, wòl, epi menm aksyon prive/apèl/siyale yo.
+class _MemberProfilePage extends StatelessWidget {
+  const _MemberProfilePage({
+    required this.salonId,
+    required this.userId,
+    required this.label,
+    required this.privateLabel,
+    required this.phone,
+    this.photoUrl,
+    this.isAdmin = false,
+  });
+
+  final String salonId;
+  final String userId;
+  final String label;
+  final String privateLabel;
+  final String phone;
+  final String? photoUrl;
+  final bool isAdmin;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _bg,
+      appBar: AppBar(
+        backgroundColor: _bg,
+        foregroundColor: Colors.white,
+        title: Text(salonT('salonViewProfile'),
+            style: KenDesign.title(size: 20, color: Colors.white)),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+        children: [
+          Center(child: KenAvatar(radius: 56, photoUrl: photoUrl, dark: true)),
+          const SizedBox(height: 16),
+          Center(
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: KenDesign.title(size: 24, color: Colors.white)),
+          ),
+          if (phone.isNotEmpty && phone != label)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Center(
+                child: Text(phone,
+                    style:
+                        const TextStyle(color: Colors.white54, fontSize: 15)),
+              ),
+            ),
+          if (isAdmin)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: salonBlue.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(salonT('salonAdmin'),
+                      style: const TextStyle(
+                          color: Color(0xFF7DA7FF),
+                          fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ),
+          const SizedBox(height: 28),
+          SizedBox(
+            height: 52,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: salonBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+              onPressed: () => safePush(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ChatPage(
+                    dark: AppSettings.instance.dark.value,
+                    otherId: userId,
+                    name: privateLabel,
+                    phone: phone,
+                    photoUrl: photoUrl,
+                  ),
+                ),
+                guardKey: 'chat-$userId',
+              ),
+              icon: const Icon(Icons.chat_bubble_rounded, size: 19),
+              label: Text(salonT('salonWritePrivate')),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: KenDesign.callGreen,
+                      side: const BorderSide(color: KenDesign.callGreen),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () => CallService.instance.startCall(
+                      context: context,
+                      callType: CallType.audio,
+                      phone: phone,
+                      calleeId: userId,
+                      displayName: privateLabel,
+                      photoUrl: photoUrl,
+                    ),
+                    icon: const Icon(Icons.call_rounded, size: 19),
+                    label: Text(salonT('salonCallVoice')),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white24),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () => CallService.instance.startCall(
+                      context: context,
+                      callType: CallType.video,
+                      phone: phone,
+                      calleeId: userId,
+                      displayName: privateLabel,
+                      photoUrl: photoUrl,
+                    ),
+                    icon: const Icon(Icons.videocam_rounded, size: 19),
+                    label: Text(salonT('salonCallVideo')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+            decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.flag_outlined, color: KenDesign.danger),
+              title: Text(salonT('reportAccount'),
+                  style: const TextStyle(color: KenDesign.danger)),
+              onTap: () => showReportSheet(
+                context,
+                title: salonT('reportReason'),
+                reportedUserId: userId,
+                salonId: salonId,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Kreyasyon salon tèks: non + foto (opsyonèl) + 1 a 19 zanmi.
@@ -325,7 +706,8 @@ class _SalonTextPageState extends State<SalonTextPage> {
   List<SalonMessage> _messages = const [];
   final List<SalonMessage> _local = [];
   final Map<String, Future<void> Function()> _retry = {};
-  final Map<String, ({String phone, String? photoUrl})> _profiles = {};
+  final Map<String, ({String phone, String? photoUrl, String? displayName})>
+      _profiles = {};
   bool _loading = true;
   String? _error;
   final KenEmojiTextEditingController _composer =
@@ -441,16 +823,37 @@ class _SalonTextPageState extends State<SalonTextPage> {
     return null;
   }
 
+  /// Non anndan salon an: kontak anrejistre a si genyen,
+  /// sinon non pwofil la, sinon nimewo a — tout manm wè ki
+  /// moun k ap pale, pa sèlman admin (pati B).
   String _labelOf(String userId) {
     if (userId == _myId) return salonT('salonYou');
     final member = _memberOf(userId);
-    if (member != null) return member.label;
+    if (member != null && member.salonLabel.isNotEmpty) {
+      return member.salonLabel;
+    }
     final profile = _profiles[userId];
-    if (profile != null && profile.phone.isNotEmpty) {
-      return SalonMember(userId: userId, role: 'member', phone: profile.phone)
-          .label;
+    if (profile != null) {
+      final label = SalonLogic.memberDisplayName(
+        savedName: AuthService.instance
+            .savedContactNameFor(phone: profile.phone, profileId: userId),
+        profileName: profile.displayName,
+        phone: profile.phone,
+      );
+      if (label.isNotEmpty) return label;
     }
     return salonT('salonMember');
+  }
+
+  /// Non pou diskisyon/apèl 1-a-1 yo: règ nòmal la rete
+  /// (kontak anrejistre oswa nimewo), salon an pa chanje l.
+  String _privateLabelOf(String userId) {
+    final member = _memberOf(userId);
+    if (member != null) return member.label;
+    return AuthService.instance.resolveCachedDisplayName(
+      phone: _phoneOf(userId),
+      profileId: userId,
+    );
   }
 
   String? _photoOf(String userId) =>
@@ -1055,6 +1458,26 @@ class _SalonTextPageState extends State<SalonTextPage> {
                               ClipboardData(text: message.body));
                         },
                       ),
+                    if (message.senderId != _myId)
+                      ListTile(
+                        leading: const Icon(Icons.flag_outlined,
+                            color: KenDesign.danger),
+                        title: Text(salonT('reportAccount'),
+                            style: const TextStyle(color: KenDesign.danger)),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          showReportSheet(
+                            context,
+                            title: salonT('reportReason'),
+                            reportedUserId: message.senderId,
+                            salonId: _salon.id,
+                            // Mesaj lokal (failed) pa gen id sèvè.
+                            messageId: message.id.startsWith('local-')
+                                ? null
+                                : message.id,
+                          );
+                        },
+                      ),
                     if (message.senderId == _myId && !message.pending)
                       ListTile(
                         leading: const Icon(Icons.delete_outline_rounded,
@@ -1104,122 +1527,29 @@ class _SalonTextPageState extends State<SalonTextPage> {
     final phone = knownPhone.isNotEmpty ? knownPhone : (fallbackPhone ?? '');
     final photo = _photoOf(userId) ?? fallbackPhoto;
     final member = _memberOf(userId);
-    safeShowModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      guardKey: 'salon-member-profile',
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-            decoration: BoxDecoration(
-              color: _card,
-              borderRadius: BorderRadius.circular(26),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                KenAvatar(radius: 38, photoUrl: photo, dark: true),
-                const SizedBox(height: 12),
-                Text(label,
-                    style: const TextStyle(
-                        fontFamily: KenDesign.sans,
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800)),
-                if (phone.isNotEmpty && phone != label)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(phone,
-                        style: const TextStyle(color: Colors.white54)),
-                  ),
-                if (member?.isAdmin == true)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(salonT('salonAdmin'),
-                        style: const TextStyle(
-                            color: salonBlue, fontWeight: FontWeight.w700)),
-                  ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: salonBlue,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                        ),
-                        onPressed: () {
-                          if (!safePop(sheetContext)) return;
-                          safePush(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ChatPage(
-                                dark: AppSettings.instance.dark.value,
-                                otherId: userId,
-                                name: label,
-                                phone: phone,
-                                photoUrl: photo,
-                              ),
-                            ),
-                            guardKey: 'chat-$userId',
-                          );
-                        },
-                        icon: const Icon(Icons.chat_bubble_rounded, size: 19),
-                        label: Text(salonT('salonWritePrivate')),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    IconButton.filled(
-                      style: IconButton.styleFrom(
-                        backgroundColor: KenDesign.callGreen,
-                        foregroundColor: Colors.white,
-                      ),
-                      tooltip: salonT('call'),
-                      onPressed: () {
-                        if (!safePop(sheetContext)) return;
-                        CallService.instance.startCall(
-                          context: context,
-                          callType: CallType.audio,
-                          phone: phone,
-                          calleeId: userId,
-                          displayName: label,
-                          photoUrl: photo,
-                        );
-                      },
-                      icon: const Icon(Icons.call_rounded),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton.filled(
-                      style: IconButton.styleFrom(
-                        backgroundColor: const Color(0xFF26262E),
-                        foregroundColor: Colors.white,
-                      ),
-                      tooltip: salonT('video'),
-                      onPressed: () {
-                        if (!safePop(sheetContext)) return;
-                        CallService.instance.startCall(
-                          context: context,
-                          callType: CallType.video,
-                          phone: phone,
-                          calleeId: userId,
-                          displayName: label,
-                          photoUrl: photo,
-                        );
-                      },
-                      icon: const Icon(Icons.videocam_rounded),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    final privateLabel = _privateLabelOf(userId);
+    showSalonMemberSheet(
+      context,
+      salonId: _salon.id,
+      userId: userId,
+      label: label,
+      privateLabel: privateLabel.isEmpty ? label : privateLabel,
+      phone: phone,
+      photoUrl: photo,
+      isAdmin: member?.isAdmin == true,
+      // Retire: kreyatè salon an sèlman, epi manm vre sèlman
+      // (pa yon kontak transfere ki pa nan salon an).
+      canRemove: member != null && _salon.createdBy == _myId,
+      onRemove: member == null
+          ? null
+          : () async {
+              try {
+                await SalonService.instance.removeMember(_salon.id, userId);
+                await _load();
+              } on SalonException catch (e) {
+                if (mounted) salonSnack(context, e.message);
+              }
+            },
     );
   }
 
@@ -1314,10 +1644,48 @@ class _SalonTextPageState extends State<SalonTextPage> {
                 ? Icons.notifications_off_rounded
                 : Icons.notifications_none_rounded),
           ),
-          IconButton(
+          PopupMenuButton<String>(
+            key: const ValueKey('salon-text-menu'),
             tooltip: salonT('salonInfo'),
-            onPressed: _openInfo,
+            color: _card,
             icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (value) {
+              if (value == 'info') {
+                _openInfo();
+              } else if (value == 'report') {
+                showReportSheet(
+                  context,
+                  title: salonT('reportSalonReason'),
+                  salonId: _salon.id,
+                );
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem<String>(
+                value: 'info',
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline_rounded,
+                        color: Colors.white, size: 20),
+                    const SizedBox(width: 10),
+                    Text(salonT('salonInfo'),
+                        style: const TextStyle(color: Colors.white)),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'report',
+                child: Row(
+                  children: [
+                    const Icon(Icons.flag_outlined,
+                        color: KenDesign.danger, size: 20),
+                    const SizedBox(width: 10),
+                    Text(salonT('reportSalon'),
+                        style: const TextStyle(color: KenDesign.danger)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1361,8 +1729,14 @@ class _SalonTextPageState extends State<SalonTextPage> {
                             reverse: true,
                             padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
                             itemCount: all.length,
-                            itemBuilder: (context, i) =>
-                                _messageRow(all[all.length - 1 - i]),
+                            itemBuilder: (context, i) {
+                              final index = all.length - 1 - i;
+                              return _messageRow(
+                                all[index],
+                                startsRun:
+                                    SalonLogic.startsSenderRun(all, index),
+                              );
+                            },
                           ),
           ),
           if (_replyTo != null) _replyBar(),
@@ -1590,7 +1964,7 @@ class _SalonTextPageState extends State<SalonTextPage> {
     return _fmt(key, {'actor': actor, 'target': target});
   }
 
-  Widget _messageRow(SalonMessage message) {
+  Widget _messageRow(SalonMessage message, {bool startsRun = true}) {
     if (message.isSystem) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1630,24 +2004,6 @@ class _SalonTextPageState extends State<SalonTextPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!mine)
-              GestureDetector(
-                onTap: () => _showMemberProfile(message.senderId),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Text(
-                    _labelOf(message.senderId),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: KenDesign.sans,
-                      color: salonNameColor(message.senderId),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13.5,
-                    ),
-                  ),
-                ),
-              ),
             if (message.replyToId != null) _replyQuote(message),
             _messageContent(message, mine),
             const SizedBox(height: 3),
@@ -1728,22 +2084,60 @@ class _SalonTextPageState extends State<SalonTextPage> {
       ],
     );
 
+    if (mine) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [Flexible(child: withReactions)],
+        ),
+      );
+    }
+    // Idantite ekspeditè a (pati B): foto pwofil + non klè
+    // anlè premye bul seri a; bul apre yo rete aliyen anba
+    // premye a (menm endantasyon), san repete foto/non an.
+    // Klike foto/non an louvri mini-fèy pwofil la.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        mainAxisAlignment:
-            mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
+      padding: EdgeInsets.only(top: startsRun ? 9 : 3, bottom: 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (!mine) ...[
+          if (startsRun)
             GestureDetector(
               onTap: () => _showMemberProfile(message.senderId),
-              child: KenAvatar(
-                  radius: 16, photoUrl: _photoOf(message.senderId), dark: true),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    KenAvatar(
+                        radius: 16,
+                        photoUrl: _photoOf(message.senderId),
+                        dark: true),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _labelOf(message.senderId),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: KenDesign.sans,
+                          color: salonNameColor(message.senderId),
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            const SizedBox(width: 7),
-          ],
-          Flexible(child: withReactions),
+          Padding(
+            padding: const EdgeInsets.only(left: 40),
+            child: withReactions,
+          ),
         ],
       ),
     );
@@ -2525,12 +2919,33 @@ class _SalonInfoPageState extends State<SalonInfoPage> {
               children: [
                 for (final member in _members)
                   ListTile(
+                    onTap: member.userId == _myId
+                        ? null
+                        : () => showSalonMemberSheet(
+                              context,
+                              salonId: _salon.id,
+                              userId: member.userId,
+                              label: member.salonLabel.isEmpty
+                                  ? salonT('salonMember')
+                                  : member.salonLabel,
+                              privateLabel: member.label.isEmpty
+                                  ? member.salonLabel
+                                  : member.label,
+                              phone: member.phone,
+                              photoUrl: member.photoUrl,
+                              isAdmin: member.isAdmin,
+                              // Retire nan mini-fèy la: kreyatè a sèlman.
+                              canRemove: _salon.createdBy == _myId,
+                              onRemove: () => _removeMember(member),
+                            ),
                     leading: KenAvatar(
                         radius: 21, photoUrl: member.photoUrl, dark: true),
                     title: Text(
                       member.userId == _myId
                           ? salonT('salonYou')
-                          : member.label,
+                          : (member.salonLabel.isEmpty
+                              ? salonT('salonMember')
+                              : member.salonLabel),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2540,11 +2955,11 @@ class _SalonInfoPageState extends State<SalonInfoPage> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    subtitle:
-                        member.phone.isEmpty || member.phone == member.label
-                            ? null
-                            : Text(member.phone,
-                                style: const TextStyle(color: Colors.white54)),
+                    subtitle: member.phone.isEmpty ||
+                            member.phone == member.salonLabel
+                        ? null
+                        : Text(member.phone,
+                            style: const TextStyle(color: Colors.white54)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'ken_avatar.dart';
 import 'nav.dart';
+import 'report_sheet.dart';
 import 'salon_friend_picker.dart';
 import 'salon_service.dart';
 import 'ui_polish.dart';
@@ -723,6 +724,33 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
               onPressed: _endRoom,
               icon: const Icon(Icons.close_rounded),
             ),
+          PopupMenuButton<String>(
+            key: const ValueKey('voice-room-menu'),
+            color: _card,
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (value) {
+              if (value == 'report') {
+                showReportSheet(
+                  context,
+                  title: salonT('reportSalonReason'),
+                  salonId: summary.room.id,
+                );
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem<String>(
+                value: 'report',
+                child: Row(
+                  children: [
+                    const Icon(Icons.flag_outlined, color: _danger, size: 20),
+                    const SizedBox(width: 10),
+                    Text(salonT('reportSalon'),
+                        style: const TextStyle(color: _danger)),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       body: ValueListenableBuilder<VoiceRoomSession>(

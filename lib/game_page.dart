@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'action_verite_page.dart';
 import 'app_settings.dart';
 import 'ken_avatar.dart';
 import 'balon_page.dart';
@@ -72,7 +73,7 @@ class GamePage extends StatefulWidget {
 /// Sèl makè jwèt NOUVO a: se jwèt sa a ki pran badj NOUVO a
 /// epi ki parèt yon sèl fwa an kat vedèt anlè a. Lè yon lòt
 /// nouvo jwèt vini, chanje id sa a sèlman, tit la pase ba li.
-const String _newGameId = 'katapilt';
+const String _newGameId = 'action_verite';
 
 class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
   late final Stream<GameSession?> _stream;
@@ -379,6 +380,10 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
               GameService.instance.invite(widget.conversationId, game: id)),
         );
     final all = <_HubGame>[
+      // Action ou Vérité: Amis + Couple (seksyon 0 = parèt nan
+      // toude kategori yo, yon sèl fwa nan chak).
+      g('action_verite', 0, const ActionVeriteLogo(),
+          t('gameActionVerite'), t('avSubtitle')),
       g('katapilt', 0, const KatapiltLogo(), t('gameKatapilt'),
           t('katapiltSubtitle')),
       g('knife_hit', 0, const KnifeLogo(), t('gameKnife'), t('knifeSubtitle')),
@@ -838,14 +843,26 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 !s.isVrai &&
                 !s.isLudo &&
                 !s.isKnife &&
-                !s.isMorpion) ||
+                !s.isMorpion &&
+                !s.isActionVerite) ||
             s.isInvited) ...[
           _playersHeader(s),
           const SizedBox(height: 10),
         ],
         if (s.isInvited && !iAmInviter) _invitationCard(s),
         if (s.isInvited && iAmInviter) _waitingCard(s),
-        if (s.isKesyon &&
+        if (s.isActionVerite &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          ActionVeriteTable(
+            key: ValueKey('action-verite-${s.id}'),
+            dark: widget.dark,
+            session: s,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isKesyon &&
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           KesyonTable(
             key: ValueKey('kesyon-${s.id}'),

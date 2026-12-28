@@ -22,6 +22,7 @@ import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'game_page.dart';
 import 'game_service.dart';
+import 'ken_avatar.dart';
 import 'ken_log.dart';
 import 'nav.dart';
 import 'push_service.dart';
@@ -2535,6 +2536,74 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             s.isFinished &&
             s.rematchRequestedBy != null &&
             s.rematchRequestedBy != _myId;
+        // Kat Action ou Vérité nan diskisyon an: pati aktif la
+        // parèt ak avatar toude jwè yo, klike ouvri ekran jwèt la.
+        if (s != null && s.isActionVerite && s.isActive) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                onTap: _openGames,
+                borderRadius: BorderRadius.circular(20),
+                child: Ink(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF2F7CF6), Color(0xFFFF5A5F)],
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      StreamBuilder<Map<String, dynamic>?>(
+                        stream: AuthService.instance.myProfileStream(),
+                        builder: (context, profileSnap) => KenAvatar(
+                          radius: 18,
+                          photoUrl:
+                              profileSnap.data?['photo_url']?.toString(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      KenAvatar(
+                        radius: 18,
+                        photoUrl: _otherPhotoUrl ?? widget.photoUrl,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              t('gameActionVerite'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              t('avOpenGame'),
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.9),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.play_circle_fill_rounded,
+                          color: Colors.white, size: 30),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
         if (!invited && !rematch) return const SizedBox.shrink();
         return Container(
           margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),

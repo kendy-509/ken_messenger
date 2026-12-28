@@ -1,0 +1,77 @@
+import 'dart:math' as math;
+
+/// Lojik pi wou « Action ou Vérité » la (san Flutter, san sèvè):
+/// 8 segman egal, repatisyon fiks 3 Vérité : 1 Action, nan lòd
+/// V, V, V, A, V, V, V, A (segman 3 ak 7 se Action).
+/// Tiraj la fèt sou SÈVÈ a (RPC action_verite_spin): kliyan an
+/// sèvi ak lojik sa a sèlman pou desine wou a, vire l jous segman
+/// sèvè a bay la, epi verifye règ « pa 2 Action kole » a.
+class ActionVeriteLogic {
+  ActionVeriteLogic._();
+
+  static const int segmentCount = 8;
+
+  /// true = Action, false = Vérité, nan lòd segman yo (0..7).
+  static const List<bool> segments = <bool>[
+    false, false, false, true, // V V V A
+    false, false, false, true, // V V V A
+  ];
+
+  static bool isActionSegment(int segment) =>
+      segment >= 0 && segment < segmentCount && segments[segment];
+
+  static int get veriteCount => segments.where((a) => !a).length;
+  static int get actionCount => segments.where((a) => a).length;
+
+  /// Segman sèvè a gen dwa tire: si dènye tiraj la te Action,
+  /// segman Action yo retire (pa janm 2 Action kole).
+  static List<int> allowedSegments({required bool lastWasAction}) => <int>[
+        for (var i = 0; i < segmentCount; i++)
+          if (!lastWasAction || !segments[i]) i,
+      ];
+
+  /// Ang chak segman: 45 degre, segman 0 kòmanse anlè (flèch la)
+  /// epi yo vire nan sans zegwi mont lan.
+  static const double segmentSweep = 2 * math.pi / segmentCount;
+
+  /// Ang sant segman an (radyan, 0 = anlè, sans zegwi mont).
+  static double segmentCenterAngle(int segment) =>
+      segment * segmentSweep + segmentSweep / 2;
+
+  /// Segman ki anba flèch anlè a pou yon wotasyon wou bay
+  /// (radyan, sans zegwi mont). Sèvi pou HapticFeedback lè
+  /// flèch la pase yon segman pandan animasyon an.
+  static int segmentUnderArrow(double rotation) {
+    final normalized = (-rotation) % (2 * math.pi);
+    final idx = (normalized / segmentSweep).floor();
+    return idx.clamp(0, segmentCount - 1);
+  }
+
+  /// Wotasyon final (radyan) pou flèch anlè a tonbe egzakteman
+  /// sou sant segman sib la, apre [fullTurns] tou konplè anplis
+  /// depi [currentRotation]. Toujou pi devan (sans zegwi mont),
+  /// janm bak, pou animasyon an rete dous epi li pa kanpe sèk.
+  static double targetRotation({
+    required double currentRotation,
+    required int segment,
+    int fullTurns = 4,
+  }) {
+    // Nou vle: segmentUnderArrow(target) == segment, sant la anba
+    // flèch la: target ≡ -segmentCenterAngle(segment) (mod 2π).
+    final wanted = -segmentCenterAngle(segment);
+    var target = wanted;
+    final minTarget = currentRotation + fullTurns * 2 * math.pi;
+    while (target < minTarget) {
+      target += 2 * math.pi;
+    }
+    return target;
+  }
+
+  /// Limit videyo Action an: 5 segond, tolerans 500 ms
+  /// (kamera telefòn yo depase yon ti kras). Menm limit la
+  /// verifye sou sèvè a (SQL + spec R2).
+  static const int maxVideoMs = 5500;
+
+  static bool videoDurationAllowed(int durationMs) =>
+      durationMs > 0 && durationMs <= maxVideoMs;
+}
