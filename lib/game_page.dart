@@ -18,6 +18,7 @@ import 'call_service.dart';
 import 'game_mic.dart';
 import 'ludo_page.dart';
 import 'morpion_page.dart';
+import 'quiz_page.dart';
 import 'vrai_page.dart';
 import 'nav.dart';
 import 'ui_polish.dart';
@@ -73,7 +74,7 @@ class GamePage extends StatefulWidget {
 /// Sèl makè jwèt NOUVO a: se jwèt sa a ki pran badj NOUVO a
 /// epi ki parèt yon sèl fwa an kat vedèt anlè a. Lè yon lòt
 /// nouvo jwèt vini, chanje id sa a sèlman, tit la pase ba li.
-const String _newGameId = 'action_verite';
+const String _newGameId = 'ken_quiz';
 
 class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
   late final Stream<GameSession?> _stream;
@@ -386,6 +387,9 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
           t('gameActionVerite'), t('avSubtitle')),
       g('katapilt', 0, const KatapiltLogo(), t('gameKatapilt'),
           t('katapiltSubtitle')),
+      // Ken Quiz Duel: Amis + Couple (seksyon 1, parèt nan toude).
+      g('ken_quiz', 1, const QuizLogo(), t('gameQuiz'),
+          t('quizSubtitle')),
       g('knife_hit', 0, const KnifeLogo(), t('gameKnife'), t('knifeSubtitle')),
       g('balon', 0, const BalonLogo(), t('gameBalon'), t('balonSubtitle')),
       g('morpion', 1, const MorpionLogo(), t('gameMorpion'),
@@ -844,6 +848,7 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 !s.isLudo &&
                 !s.isKnife &&
                 !s.isMorpion &&
+                !s.isQuiz &&
                 !s.isActionVerite) ||
             s.isInvited) ...[
           _playersHeader(s),
@@ -851,7 +856,18 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         ],
         if (s.isInvited && !iAmInviter) _invitationCard(s),
         if (s.isInvited && iAmInviter) _waitingCard(s),
-        if (s.isActionVerite &&
+        if (s.isQuiz &&
+            (s.isActive || s.isFinished || s.status == 'abandoned'))
+          QuizTable(
+            key: ValueKey('ken-quiz-${s.id}'),
+            dark: widget.dark,
+            session: s,
+            myName: widget.myName,
+            otherName: widget.otherName,
+            myPhotoUrl: widget.myPhotoUrl,
+            otherPhotoUrl: widget.otherPhotoUrl,
+          )
+        else if (s.isActionVerite &&
             (s.isActive || s.isFinished || s.status == 'abandoned'))
           ActionVeriteTable(
             key: ValueKey('action-verite-${s.id}'),

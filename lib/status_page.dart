@@ -181,10 +181,12 @@ class StatusPersonRow extends StatelessWidget {
 }
 
 
-/// Fèy lis moun ki gade / renmen statut la (Vu par): li louvri
-/// wo (85% ekran an) pou lis la defile touswit nòmal lè moun yo
-/// anpil, san l pa bloke sou agrandisman fèy la anvan (remak
-/// Kendy 2026-12-27). Tape yon moun louvri chat la avè l.
+/// Fèy lis moun ki gade / renmen statut la (Vu par / Aimé
+/// par): wotè otomatik selon kantite moun (kout pou 1 moun,
+/// maksimòm 55% ekran an), statut la rete vizib dèyè anlè,
+/// lis la defile anndan fèy la lè moun yo anpil
+/// (koreksyon Kendy 2026-12-29: pa gwo espas blan vid ankò).
+/// Tape yon moun louvri chat la avè l.
 class StatusPeopleSheet extends StatelessWidget {
   const StatusPeopleSheet({
     super.key,
@@ -206,119 +208,112 @@ class StatusPeopleSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.85,
-      minChildSize: 0.35,
-      maxChildSize: 0.92,
-      expand: false,
-      builder: (sheetContext, scrollController) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: StreamBuilder<List<StatusViewer>>(
-          stream: stream,
-          builder: (context, snapshot) {
-            final people = snapshot.data ?? const <StatusViewer>[];
-            return Column(
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 42,
-                  height: 4.5,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFD8D8DE),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.55;
+    return Container(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: StreamBuilder<List<StatusViewer>>(
+        stream: stream,
+        builder: (context, snapshot) {
+          final people = snapshot.data ?? const <StatusViewer>[];
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 42,
+                height: 4.5,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD8D8DE),
+                  borderRadius: BorderRadius.circular(3),
                 ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: iconColor.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(icon, size: 20, color: iconColor),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF111114),
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: _blue.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        '${people.length}',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: _blue,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (people.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: iconColor.withValues(alpha: 0.12),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(icon, size: 20, color: iconColor),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF111114),
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: _blue.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Text(
-                          '${people.length}',
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: _blue,
-                          ),
-                        ),
-                      ),
-                    ],
+                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 34),
+                  child: Text(
+                    emptyText,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF8A8A93)),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    key: const ValueKey('status-people-list'),
+                    shrinkWrap: true,
+                    physics: const BouncingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
+                    itemCount: people.length,
+                    separatorBuilder: (_, __) => const Divider(
+                      height: 1,
+                      indent: 68,
+                      color: Color(0xFFF0F0F3),
+                    ),
+                    itemBuilder: (context, i) {
+                      final person = people[i];
+                      return StatusPersonRow(
+                        person: person,
+                        icon: icon,
+                        iconColor: iconColor,
+                        onTap: onTapPerson == null
+                            ? null
+                            : () => onTapPerson!(person, context),
+                      );
+                    },
                   ),
                 ),
-                if (people.isEmpty)
-                  Expanded(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          emptyText,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Color(0xFF8A8A93)),
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  Expanded(
-                    child: ListView.separated(
-                      key: const ValueKey('status-people-list'),
-                      controller: scrollController,
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
-                      itemCount: people.length,
-                      separatorBuilder: (_, __) => const Divider(
-                        height: 1,
-                        indent: 68,
-                        color: Color(0xFFF0F0F3),
-                      ),
-                      itemBuilder: (context, i) {
-                        final person = people[i];
-                        return StatusPersonRow(
-                          person: person,
-                          icon: icon,
-                          iconColor: iconColor,
-                          onTap: onTapPerson == null
-                              ? null
-                              : () => onTapPerson!(person, sheetContext),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -3213,12 +3208,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => DraggableScrollableSheet(
-        initialChildSize: 0.55,
-        minChildSize: 0.35,
-        maxChildSize: 0.92,
-        expand: false,
-        builder: (context, scrollController) => Container(
+      builder: (sheetContext) => Container(
+        constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.55),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -3228,6 +3220,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
             builder: (context, snapshot) {
               final replies = snapshot.data ?? const [];
               return Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   const SizedBox(height: 10),
                   Container(
@@ -3286,18 +3279,18 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                     ),
                   ),
                   if (replies.isEmpty)
-                    Expanded(
-                      child: Center(
-                        child: Text(
-                          t('noReplies'),
-                          style: const TextStyle(color: Color(0xFF8A8A93)),
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 18, 24, 34),
+                      child: Text(
+                        t('noReplies'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF8A8A93)),
                       ),
                     )
                   else
-                    Expanded(
+                    Flexible(
                       child: ListView.separated(
-                        controller: scrollController,
+                        shrinkWrap: true,
                         physics: const BouncingScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(14, 8, 14, 22),
                         itemCount: replies.length,
@@ -3388,7 +3381,6 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
               );
             },
           ),
-        ),
       ),
     ).whenComplete(() {
       // Tape ki fèmen fèy la pa dwe tonbe sou zòn tape a epi

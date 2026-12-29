@@ -72,8 +72,9 @@ class GameSession {
   bool get isMorpion => game == 'morpion';
   bool get isKatapilt => game == 'katapilt';
   bool get isActionVerite => game == 'action_verite';
+  bool get isQuiz => game == 'ken_quiz';
   String get gameName =>
-      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : (isVrai ? AppSettings.instance.t('gameVrai') : (isLudo ? AppSettings.instance.t('gameLudo') : (isKnife ? AppSettings.instance.t('gameKnife') : (isMorpion ? AppSettings.instance.t('gameMorpion') : (isKatapilt ? AppSettings.instance.t('gameKatapilt') : (isActionVerite ? AppSettings.instance.t('gameActionVerite') : 'Tic-Tac-Toe'))))))));
+      isKat ? AppSettings.instance.t('gameKat') : (isBalon ? AppSettings.instance.t('gameBalon') : (isKesyon ? AppSettings.instance.t('gameKesyon') : (isVrai ? AppSettings.instance.t('gameVrai') : (isLudo ? AppSettings.instance.t('gameLudo') : (isKnife ? AppSettings.instance.t('gameKnife') : (isMorpion ? AppSettings.instance.t('gameMorpion') : (isKatapilt ? AppSettings.instance.t('gameKatapilt') : (isActionVerite ? AppSettings.instance.t('gameActionVerite') : (isQuiz ? AppSettings.instance.t('gameQuiz') : 'Tic-Tac-Toe')))))))));
 
   /// 'invited' | 'active' | 'finished' | 'declined' | 'abandoned'
   final String status;

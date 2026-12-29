@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'admin_questions.dart';
 import 'admin_service.dart';
 import 'admin_widgets.dart';
 import 'app_settings.dart';
@@ -1365,6 +1366,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       (Icons.campaign_rounded, t('announcements')),
       (Icons.wallpaper_rounded, t('adminBackgrounds')),
       (Icons.bar_chart_rounded, t('adminStats')),
+      (Icons.quiz_rounded, t('adminQuestions')),
     ];
     return Scaffold(
       backgroundColor: p.bg,
@@ -1452,7 +1454,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               3 => _salonReportsTab(p, t),
               4 => AnnouncementsPage(dark: widget.dark),
               5 => _backgroundsTab(p, t),
-              _ => _statsTab(p, t),
+              6 => _statsTab(p, t),
+              _ => AdminQuestionsTab(dark: widget.dark),
             },
           ),
         ],
