@@ -185,6 +185,45 @@ void main() {
       expect(done.adminNote, 'trete');
     });
 
+    test('netwayaj: sèlman rapò trete seleksyone yo efase', () {
+      SalonReport salon(String id, String status) => SalonReport(
+            id: id,
+            reporterId: 'u1',
+            reason: 'spam',
+            status: status,
+            createdAt: DateTime(2026, 12, 28),
+          );
+      final salons = [
+        salon('a', 'pending'),
+        salon('b', 'resolved'),
+        salon('c', 'resolved'),
+      ];
+      expect(salonCleanupIds(salons, {'a', 'b'}), ['b']);
+      expect(salonCleanupIds(salons, {'b', 'c'}), ['b', 'c']);
+      expect(salonCleanupIds(salons, <String>{}), isEmpty);
+
+      UserReport user(String id, String status) => UserReport(
+            id: id,
+            reporterId: 'u1',
+            reportedId: 'u2',
+            reason: 'spam',
+            status: status,
+            createdAt: DateTime(2026, 12, 28),
+          );
+      final users = [user('x', 'open'), user('y', 'resolved')];
+      expect(userCleanupIds(users, {'x', 'y'}), ['y']);
+    });
+
+    test('netwayaj Support: kache jous nouvo mesaj', () {
+      final hiddenAt = DateTime(2026, 12, 28, 21, 40);
+      expect(supportCleanupHidden(DateTime(2026, 12, 28, 21, 30), hiddenAt),
+          isTrue);
+      expect(supportCleanupHidden(DateTime(2026, 12, 28, 21, 41), hiddenAt),
+          isFalse);
+      expect(
+          supportCleanupHidden(DateTime(2026, 12, 28, 21, 30), null), isFalse);
+    });
+
     test('AdminStats.fromJson', () {
       final stats = AdminStats.fromJson({
         'users': 12,

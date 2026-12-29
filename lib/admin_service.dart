@@ -260,6 +260,25 @@ class SalonReport {
       );
 }
 
+/// Id rapò salon/kont TRETE yo sèlman ki seleksyone pou netwayaj
+/// panel admin lan: yon rapò poko trete pa janm efase nan netwayaj.
+List<String> salonCleanupIds(List<SalonReport> reports, Set<String> selected) =>
+    [
+      for (final r in reports)
+        if (!r.isPending && selected.contains(r.id)) r.id,
+    ];
+
+/// Menm règ la pou rapò kontak yo (user_reports): trete sèlman.
+List<String> userCleanupIds(List<UserReport> reports, Set<String> selected) => [
+      for (final r in reports)
+        if (!r.isOpen && selected.contains(r.id)) r.id,
+    ];
+
+/// Diskisyon Support netwaye nan panel admin lan: kache jous yon
+/// nouvo mesaj apre lè netwayaj la fè l reparèt.
+bool supportCleanupHidden(DateTime lastMessageAt, DateTime? hiddenAt) =>
+    hiddenAt != null && !lastMessageAt.isAfter(hiddenAt);
+
 class AdminUserRow {
   const AdminUserRow({
     required this.id,
@@ -1297,14 +1316,31 @@ class AdminService {
   /// rapòtè a ak non moun yo te siyale a mansyone.
   Future<void> resolveReport(String id, {String? note}) async {
     final clean = (note ?? '').trim();
-    final result =
-        await _client.rpc('admin_resolve_user_report', params: {
+    final result = await _client.rpc('admin_resolve_user_report', params: {
       'p_report_id': id,
       'p_note': clean.isEmpty ? null : clean,
     }).timeout(const Duration(seconds: 15));
     if (result != true) {
       throw StateError(AppSettings.instance.t('updateRefused'));
     }
+  }
+
+  /// Netwayaj panel admin lan: efase rapò salon/kont TRETE
+  /// seleksyone yo (RPC sèvè a: is_admin obligatwa, sèlman
+  /// status='resolved' efase). Se rapò a ki ale, pa kont moun lan.
+  Future<int> deleteResolvedSalonReports(List<String> ids) async {
+    if (ids.isEmpty) return 0;
+    final result = await _client.rpc('admin_delete_resolved_reports',
+        params: {'p_ids': ids}).timeout(const Duration(seconds: 15));
+    return (result as num?)?.toInt() ?? 0;
+  }
+
+  /// Menm netwayaj la pou rapò kontak yo (user_reports trete).
+  Future<int> deleteResolvedUserReports(List<String> ids) async {
+    if (ids.isEmpty) return 0;
+    final result = await _client.rpc('admin_delete_resolved_user_reports',
+        params: {'p_ids': ids}).timeout(const Duration(seconds: 15));
+    return (result as num?)?.toInt() ?? 0;
   }
 
   // ------------------------------------------------------------------------

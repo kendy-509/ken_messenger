@@ -1338,6 +1338,13 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   late final Stream<AppBackgrounds> _backgroundsStream =
       AdminService.instance.backgroundsStream();
   String? _backgroundBusy;
+  // Netwayaj panel la: seleksyon pa onglet (rapò trete sèlman pou
+  // Siyalman/Rapò; diskisyon Support yo efase pou admin lan sèlman).
+  final Set<String> _selectedSalonReports = {};
+  final Set<String> _selectedUserReports = {};
+  final Set<String> _selectedSupport = {};
+  final Map<String, DateTime> _hiddenSupportAt = {};
+  bool _cleanupBusy = false;
 
   @override
   void initState() {
@@ -1459,7 +1466,16 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     return StreamBuilder<List<ConversationSummary>>(
       stream: _supportStream,
       builder: (context, snapshot) {
-        final list = snapshot.data ?? const <ConversationSummary>[];
+        final all = snapshot.data ?? const <ConversationSummary>[];
+        // Diskisyon netwaye yo kache nan panel la sèlman; yon nouvo
+        // mesaj apre netwayaj la fè yo reparèt.
+        final list = [
+          for (final s in all)
+            if (!s.deleted &&
+                !supportCleanupHidden(
+                    s.lastMessageAt, _hiddenSupportAt[s.conversationId]))
+              s,
+        ];
         if (snapshot.hasData && list.isEmpty) {
           return Center(
             child: Text(
@@ -1468,41 +1484,257 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             ),
           );
         }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+        final selectedIds = [
+          for (final s in list)
+            if (_selectedSupport.contains(s.conversationId)) s.conversationId,
+        ];
+        return Column(
           children: [
-            for (final summary in list)
-              PersonTile(
-                dark: widget.dark,
-                name: summary.otherName,
-                phone: summary.otherPhone,
-                photoUrl: summary.otherPhotoUrl,
-                calleeId: summary.otherId,
-                subtitle: _supportPreview(summary),
-                trailingTime: summary.lastMessage == null
-                    ? null
-                    : formatChatTime(summary.lastMessage!.createdAt),
-                badgeCount: summary.unreadCount,
-                isAdmin: summary.otherIsAdmin,
-                onTileTap: () => safePush(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChatPage(
-                      dark: widget.dark,
-                      otherId: summary.otherId,
-                      name: summary.otherName,
-                      phone: summary.otherPhone,
-                      photoUrl: summary.otherPhotoUrl,
-                      conversationId: summary.conversationId,
-                      support: true,
+            _cleanupBar(
+              p,
+              t,
+              selectedCount: selectedIds.length,
+              onSelectAll: () => setState(() => _selectedSupport
+                ..clear()
+                ..addAll(list.map((s) => s.conversationId))),
+              onDelete: () => _deleteSelectedSupport(p, t, selectedIds),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 40),
+                children: [
+                  for (final summary in list)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16, right: 10),
+                          child: _selectBubble(
+                            p,
+                            _selectedSupport.contains(summary.conversationId),
+                            () => setState(() {
+                              if (!_selectedSupport
+                                  .remove(summary.conversationId)) {
+                                _selectedSupport.add(summary.conversationId);
+                              }
+                            }),
+                          ),
+                        ),
+                        Expanded(
+                          child: PersonTile(
+                            dark: widget.dark,
+                            name: summary.otherName,
+                            phone: summary.otherPhone,
+                            photoUrl: summary.otherPhotoUrl,
+                            calleeId: summary.otherId,
+                            subtitle: _supportPreview(summary),
+                            trailingTime: summary.lastMessage == null
+                                ? null
+                                : formatChatTime(
+                                    summary.lastMessage!.createdAt),
+                            badgeCount: summary.unreadCount,
+                            isAdmin: summary.otherIsAdmin,
+                            onTileTap: () => safePush(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => ChatPage(
+                                  dark: widget.dark,
+                                  otherId: summary.otherId,
+                                  name: summary.otherName,
+                                  phone: summary.otherPhone,
+                                  photoUrl: summary.otherPhotoUrl,
+                                  conversationId: summary.conversationId,
+                                  support: true,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
+                ],
               ),
+            ),
           ],
         );
       },
     );
+  }
+
+  /// Ti bul seleksyon netwayaj la bò chak kat trete / diskisyon.
+  Widget _selectBubble(_Palette p, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected ? _blue : Colors.transparent,
+          border: Border.all(
+            color: selected ? _blue : p.sub.withValues(alpha: 0.55),
+            width: 1.6,
+          ),
+        ),
+        child: selected
+            ? const Icon(Icons.check_rounded, size: 16, color: Colors.white)
+            : null,
+      ),
+    );
+  }
+
+  /// Ba netwayaj la anlè lis la: konte seleksyon an, tout
+  /// seleksyone, epi bouton efase a (dezaktive si anyen seleksyone).
+  Widget _cleanupBar(
+    _Palette p,
+    String Function(String) t, {
+    required int selectedCount,
+    required VoidCallback onSelectAll,
+    required VoidCallback onDelete,
+    String? hint,
+  }) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.cleaning_services_rounded, size: 18, color: p.sub),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${t('adminCleanup')} · '
+                  '${t('selectedCount').replaceAll('{n}', '$selectedCount')}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (hint != null) ...[
+            const SizedBox(height: 2),
+            Text(hint, style: TextStyle(fontSize: 12, color: p.sub)),
+          ],
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: _cleanupBusy ? null : onSelectAll,
+                child: Text(t('selectAll')),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed:
+                    (_cleanupBusy || selectedCount == 0) ? null : onDelete,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFE5484D),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                label: Text(t('adminCleanupDelete')),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirmCleanup(
+      _Palette p, String Function(String) t, String message) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: p.card,
+        title: Text(t('adminCleanup'),
+            style: TextStyle(fontWeight: FontWeight.w800, color: p.fg)),
+        content: Text(message, style: TextStyle(color: p.fg, height: 1.35)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFE5484D)),
+            child: Text(t('adminCleanupDelete')),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _deleteSelectedSalonReports(
+      _Palette p, String Function(String) t, List<SalonReport> list) async {
+    final ids = salonCleanupIds(list, _selectedSalonReports);
+    if (ids.isEmpty) return;
+    if (!await _confirmCleanup(p, t, t('adminCleanupConfirmReports'))) return;
+    setState(() => _cleanupBusy = true);
+    try {
+      await AdminService.instance.deleteResolvedSalonReports(ids);
+      if (!mounted) return;
+      setState(() => _selectedSalonReports.removeAll(ids));
+      _snack(t('adminCleanupDone'));
+    } catch (_) {
+      _snack(t('error'));
+    } finally {
+      if (mounted) setState(() => _cleanupBusy = false);
+    }
+  }
+
+  Future<void> _deleteSelectedUserReports(
+      _Palette p, String Function(String) t, List<UserReport> list) async {
+    final ids = userCleanupIds(list, _selectedUserReports);
+    if (ids.isEmpty) return;
+    if (!await _confirmCleanup(p, t, t('adminCleanupConfirmReports'))) return;
+    setState(() => _cleanupBusy = true);
+    try {
+      await AdminService.instance.deleteResolvedUserReports(ids);
+      if (!mounted) return;
+      setState(() => _selectedUserReports.removeAll(ids));
+      _snack(t('adminCleanupDone'));
+    } catch (_) {
+      _snack(t('error'));
+    } finally {
+      if (mounted) setState(() => _cleanupBusy = false);
+    }
+  }
+
+  /// Netwaye diskisyon Support seleksyone yo nan panel admin lan
+  /// sèlman (efase pou mwen): moun lan kenbe diskisyon pa l la,
+  /// yon nouvo mesaj fè l reparèt nan panel la.
+  Future<void> _deleteSelectedSupport(
+      _Palette p, String Function(String) t, List<String> ids) async {
+    if (ids.isEmpty) return;
+    if (!await _confirmCleanup(p, t, t('adminCleanupConfirmSupport'))) return;
+    setState(() => _cleanupBusy = true);
+    try {
+      for (final id in ids) {
+        await ChatService.instance.deleteConversationForMe(id);
+        _hiddenSupportAt[id] = DateTime.now();
+      }
+      if (!mounted) return;
+      setState(() => _selectedSupport.removeAll(ids));
+      _snack(t('adminCleanupDone'));
+    } catch (_) {
+      _snack(t('error'));
+    } finally {
+      if (mounted) setState(() => _cleanupBusy = false);
+    }
   }
 
   Widget _usersTab(_Palette p, String Function(String) t) {
@@ -1682,48 +1914,55 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             ),
           );
         }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
-          itemCount: list.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (context, index) {
-            final report = list[index];
-            return Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: p.card,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      GestureDetector(
-                        onTap: () => safePush(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => PersonProfilePage(
-                              dark: widget.dark,
-                              name: report.reportedName,
-                              phone: report.reportedPhone,
-                              photoUrl: report.reportedPhotoUrl,
-                              calleeId: report.reportedId,
-                            ),
-                          ),
-                        ),
-                        child: PersonAvatar(
-                          name: report.reportedName,
-                          radius: 24,
-                          photoUrl: report.reportedPhotoUrl,
-                          openOnTap: true,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+        return Column(
+          children: [
+            _cleanupBar(
+              p,
+              t,
+              selectedCount: userCleanupIds(list, _selectedUserReports).length,
+              hint: t('adminCleanupTreatedOnly'),
+              onSelectAll: () => setState(() => _selectedUserReports
+                ..clear()
+                ..addAll([
+                  for (final r in list)
+                    if (!r.isOpen) r.id,
+                ])),
+              onDelete: () => _deleteSelectedUserReports(p, t, list),
+            ),
+            Expanded(
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 40),
+                itemCount: list.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final report = list[index];
+                  final selected = _selectedUserReports.contains(report.id);
+                  return Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(22),
+                      border: selected && !report.isOpen
+                          ? Border.all(color: _blue, width: 1.6)
+                          : null,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
+                            if (!report.isOpen) ...[
+                              _selectBubble(
+                                  p,
+                                  selected,
+                                  () => setState(() {
+                                        if (!_selectedUserReports
+                                            .remove(report.id)) {
+                                          _selectedUserReports.add(report.id);
+                                        }
+                                      })),
+                              const SizedBox(width: 10),
+                            ],
                             GestureDetector(
                               onTap: () => safePush(
                                 context,
@@ -1737,82 +1976,115 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                                   ),
                                 ),
                               ),
+                              child: PersonAvatar(
+                                name: report.reportedName,
+                                radius: 24,
+                                photoUrl: report.reportedPhotoUrl,
+                                openOnTap: true,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => safePush(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => PersonProfilePage(
+                                          dark: widget.dark,
+                                          name: report.reportedName,
+                                          phone: report.reportedPhone,
+                                          photoUrl: report.reportedPhotoUrl,
+                                          calleeId: report.reportedId,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      report.reportedName.isEmpty
+                                          ? report.reportedPhone
+                                          : report.reportedName,
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: p.fg,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${t('reportedBy')} ${report.reporterName.isEmpty ? report.reporterPhone : report.reporterName} · ${_dateLabel(report.createdAt)}',
+                                    style:
+                                        TextStyle(fontSize: 12.5, color: p.sub),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (report.isOpen
+                                        ? const Color(0xFFE5484D)
+                                        : const Color(0xFF22C55E))
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
                               child: Text(
-                                report.reportedName.isEmpty
-                                    ? report.reportedPhone
-                                    : report.reportedName,
+                                report.isOpen
+                                    ? t('reportOpen')
+                                    : t('reportResolved'),
                                 style: TextStyle(
-                                  fontSize: 15.5,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w800,
-                                  color: p.fg,
+                                  color: report.isOpen
+                                      ? const Color(0xFFE5484D)
+                                      : const Color(0xFF22C55E),
                                 ),
                               ),
                             ),
-                            Text(
-                              '${t('reportedBy')} ${report.reporterName.isEmpty ? report.reporterPhone : report.reporterName} · ${_dateLabel(report.createdAt)}',
-                              style: TextStyle(fontSize: 12.5, color: p.sub),
-                            ),
                           ],
                         ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: (report.isOpen
-                                  ? const Color(0xFFE5484D)
-                                  : const Color(0xFF22C55E))
-                              .withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          report.isOpen ? t('reportOpen') : t('reportResolved'),
+                        const SizedBox(height: 10),
+                        Text(
+                          report.reason,
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: report.isOpen
-                                ? const Color(0xFFE5484D)
-                                : const Color(0xFF22C55E),
-                          ),
+                              fontSize: 14.5, color: p.fg, height: 1.35),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    report.reason,
-                    style: TextStyle(fontSize: 14.5, color: p.fg, height: 1.35),
-                  ),
-                  if (report.isOpen) ...[
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: FilledButton.icon(
-                        onPressed: () async {
-                          try {
-                            await AdminService.instance.resolveReport(
-                              report.id,
-                            );
-                          } catch (_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(t('error'))),
-                              );
-                            }
-                          }
-                        },
-                        style: FilledButton.styleFrom(backgroundColor: _blue),
-                        icon: const Icon(Icons.check_rounded, size: 18),
-                        label: Text(t('resolveReport')),
-                      ),
+                        if (report.isOpen) ...[
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.icon(
+                              onPressed: () async {
+                                try {
+                                  await AdminService.instance.resolveReport(
+                                    report.id,
+                                  );
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(t('error'))),
+                                    );
+                                  }
+                                }
+                              },
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: _blue),
+                              icon: const Icon(Icons.check_rounded, size: 18),
+                              label: Text(t('resolveReport')),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
-                ],
+                  );
+                },
               ),
-            );
-          },
+            ),
+          ],
         );
       },
     );
@@ -1846,11 +2118,32 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             ),
           );
         }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
-          itemCount: list.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (context, index) => _salonReportCard(p, t, list[index]),
+        return Column(
+          children: [
+            _cleanupBar(
+              p,
+              t,
+              selectedCount:
+                  salonCleanupIds(list, _selectedSalonReports).length,
+              hint: t('adminCleanupTreatedOnly'),
+              onSelectAll: () => setState(() => _selectedSalonReports
+                ..clear()
+                ..addAll([
+                  for (final r in list)
+                    if (!r.isPending) r.id,
+                ])),
+              onDelete: () => _deleteSelectedSalonReports(p, t, list),
+            ),
+            Expanded(
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 40),
+                itemCount: list.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) =>
+                    _salonReportCard(p, t, list[index]),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -1878,6 +2171,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     final reporter = report.reporterName.isNotEmpty
         ? report.reporterName
         : report.reporterPhone;
+    final selected = _selectedSalonReports.contains(report.id);
     return GestureDetector(
       onTap: () => _showSalonReportDetail(p, t, report),
       child: Container(
@@ -1885,12 +2179,26 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         decoration: BoxDecoration(
           color: p.card,
           borderRadius: BorderRadius.circular(22),
+          border: selected && !report.isPending
+              ? Border.all(color: _blue, width: 1.6)
+              : null,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
+                if (!report.isPending) ...[
+                  _selectBubble(
+                      p,
+                      selected,
+                      () => setState(() {
+                            if (!_selectedSalonReports.remove(report.id)) {
+                              _selectedSalonReports.add(report.id);
+                            }
+                          })),
+                  const SizedBox(width: 10),
+                ],
                 PersonAvatar(
                   name: reporter,
                   radius: 24,

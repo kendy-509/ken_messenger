@@ -603,6 +603,15 @@ class AppSettings {
       'reportAdminNoteLabel': 'Note admin',
       'reportAdminNoteHint': 'Note admin (optionnel)',
       'reportResolveDone': 'Signalement marqué comme traité.',
+      'adminCleanup': 'Nettoyage',
+      'adminCleanupDelete': 'Supprimer la sélection',
+      'adminCleanupConfirmReports':
+          'Supprimer définitivement les signalements traités sélectionnés ? Cela nettoie seulement le panel admin, aucun compte n\'est supprimé.',
+      'adminCleanupConfirmSupport':
+          'Retirer les discussions Support sélectionnées de votre panel ? La personne garde sa discussion, et un nouveau message la fera réapparaître.',
+      'adminCleanupDone': 'Nettoyage terminé.',
+      'adminCleanupTreatedOnly':
+          'Seuls les signalements traités peuvent être nettoyés.',
       'adminStats': 'Statistiques',
       'adminDiscussions': 'Discussions',
       'banUser': 'Bloquer le compte',
@@ -1717,6 +1726,15 @@ class AppSettings {
       'reportAdminNoteLabel': 'Nòt admin',
       'reportAdminNoteHint': 'Nòt admin (opsyonèl)',
       'reportResolveDone': 'Siyalman an make kòm trete.',
+      'adminCleanup': 'Netwayaj',
+      'adminCleanupDelete': 'Efase seleksyon an',
+      'adminCleanupConfirmReports':
+          'Efase siyalman trete seleksyone yo nèt ? Sa netwaye panel admin lan sèlman, okenn kont pa efase.',
+      'adminCleanupConfirmSupport':
+          'Retire diskisyon Support seleksyone yo nan panel ou a ? Moun lan kenbe diskisyon pa l la, epi yon nouvo mesaj ap fè l reparèt.',
+      'adminCleanupDone': 'Netwayaj la fini.',
+      'adminCleanupTreatedOnly':
+          'Sèlman siyalman trete yo ka netwaye.',
       'adminStats': 'Estatistik',
       'adminDiscussions': 'Diskisyon',
       'banUser': 'Bloke kont lan',
@@ -2789,6 +2807,15 @@ class AppSettings {
       'reportAdminNoteLabel': 'Admin note',
       'reportAdminNoteHint': 'Admin note (optional)',
       'reportResolveDone': 'Report marked as handled.',
+      'adminCleanup': 'Cleanup',
+      'adminCleanupDelete': 'Delete selection',
+      'adminCleanupConfirmReports':
+          'Permanently delete the selected handled reports? This only cleans the admin panel, no account is deleted.',
+      'adminCleanupConfirmSupport':
+          'Remove the selected Support discussions from your panel? The person keeps their discussion, and a new message will make it reappear.',
+      'adminCleanupDone': 'Cleanup done.',
+      'adminCleanupTreatedOnly':
+          'Only handled reports can be cleaned up.',
       'adminStats': 'Statistics',
       'adminDiscussions': 'Discussions',
       'banUser': 'Block account',
@@ -3869,6 +3896,15 @@ class AppSettings {
       'reportAdminNoteLabel': 'Nota del admin',
       'reportAdminNoteHint': 'Nota del admin (opcional)',
       'reportResolveDone': 'Reporte marcado como tratado.',
+      'adminCleanup': 'Limpieza',
+      'adminCleanupDelete': 'Eliminar la selección',
+      'adminCleanupConfirmReports':
+          '¿Eliminar definitivamente los reportes tratados seleccionados? Esto solo limpia el panel admin, ninguna cuenta se elimina.',
+      'adminCleanupConfirmSupport':
+          '¿Retirar las discusiones de Support seleccionadas de tu panel? La persona conserva su discusión, y un nuevo mensaje la hará reaparecer.',
+      'adminCleanupDone': 'Limpieza terminada.',
+      'adminCleanupTreatedOnly':
+          'Solo se pueden limpiar los reportes tratados.',
       'adminStats': 'Estadísticas',
       'adminDiscussions': 'Discusiones',
       'banUser': 'Bloquear cuenta',
