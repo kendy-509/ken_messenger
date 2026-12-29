@@ -55,7 +55,7 @@ jobs:
         fi
         echo "OK: split APKs clean (arm64 only + arm32 only, no x86)"
     - name: Build AAB (arm64 only)
-      run: flutter build appbundle --release --target-platform android-arm64
+      run: flutter build appbundle --release --target-platform android-arm,android-arm64
     - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
