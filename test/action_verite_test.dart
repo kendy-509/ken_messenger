@@ -182,6 +182,7 @@ void main() {
         'avPass',
         'avOneView',
         'avVideoTooLong',
+        'avVideoTooLarge',
         'avWriteQuestion',
         'avWriteChallenge',
         'avIdea',
@@ -200,9 +201,16 @@ void main() {
     test('wou: TOURNER/VIRE anndan won blan an, flèch la, SnackBar flotant',
         () {
       final src = File('lib/action_verite_page.dart').readAsStringSync();
-      // Bwat tèks la pi piti pase dyamèt sèk blan an (0.34).
-      expect(src.contains('width: size * 0.26'), isTrue);
-      expect(src.contains('padding: const EdgeInsets.all(6)'), isTrue);
+      // Won blan an 0.32, bwat tèks la 0.24: maj chak bò.
+      expect(ActionVeriteLogic.hubDiameterFactor, 0.32);
+      expect(ActionVeriteLogic.spinLabelMaxWidthFactor, 0.24);
+      expect(
+          ActionVeriteLogic.spinLabelMaxWidthFactor <
+              ActionVeriteLogic.hubDiameterFactor - 0.06,
+          isTrue);
+      expect(src.contains('spinLabelMaxWidthFactor'), isTrue);
+      expect(src.contains('hubDiameterFactor'), isTrue);
+      expect(src.contains('TextScaler.noScaling'), isTrue);
       expect(src.contains('FittedBox('), isTrue);
       expect(src.contains('fit: BoxFit.scaleDown'), isTrue);
       // Flèch jòn ak rebò blan + lonbraj.
@@ -219,6 +227,12 @@ void main() {
       expect(src.contains('avActionAnswerHint'), isTrue);
       expect(src.contains('_passedCard'), isTrue);
       expect(src.contains('TextDecoration.lineThrough'), isTrue);
+      // Videyo a konprese anvan upload la, limit 25 MB klè.
+      expect(src.contains('KenVideoCompressor.compressTrim'), isTrue);
+      expect(src.contains('action_verite_video_too_large'), isTrue);
+      expect(ActionVeriteLogic.maxVideoBytes, 25 * 1024 * 1024);
+      expect(ActionVeriteLogic.videoBytesAllowed(32137296), isFalse);
+      expect(ActionVeriteLogic.videoBytesAllowed(1024 * 1024), isTrue);
       final svc = File('lib/action_verite_service.dart').readAsStringSync();
       expect(svc.contains('ActionVeriteUploadException'), isTrue);
       expect(svc.contains('FunctionException'), isTrue);

@@ -1291,14 +1291,18 @@ class AdminService {
     }
   }
 
-  Future<void> resolveReport(String id) async {
-    final rows = await _client
-        .from('user_reports')
-        .update({'status': 'resolved'})
-        .eq('id', id)
-        .select()
-        .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) {
+  /// Make yon rapò kontak/Akèy (user_reports) trete: menm
+  /// règ ak rapò salon yo — RPC sèvè a verifye is_admin,
+  /// idempotent, epi voye mesaj otomatik nan Support bay
+  /// rapòtè a ak non moun yo te siyale a mansyone.
+  Future<void> resolveReport(String id, {String? note}) async {
+    final clean = (note ?? '').trim();
+    final result =
+        await _client.rpc('admin_resolve_user_report', params: {
+      'p_report_id': id,
+      'p_note': clean.isEmpty ? null : clean,
+    }).timeout(const Duration(seconds: 15));
+    if (result != true) {
       throw StateError(AppSettings.instance.t('updateRefused'));
     }
   }

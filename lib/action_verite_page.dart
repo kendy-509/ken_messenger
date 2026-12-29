@@ -18,6 +18,7 @@ import 'game_service.dart';
 import 'ken_avatar.dart';
 import 'ken_log.dart';
 import 'nav.dart';
+import 'video_compress_service.dart';
 
 /// Action ou Vérité: wou 8 segman (5 Vérité / 3 Action gaye), tiraj
 /// sou sèvè a, animasyon 3 segonn dous, altènans strik, bouton
@@ -195,6 +196,9 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
     if (e is StateError && e.message == 'action_verite_video_too_long') {
       return t('avVideoTooLong');
     }
+    if (e is StateError && e.message == 'action_verite_video_too_large') {
+      return t('avVideoTooLarge');
+    }
     logError('action-verite', e, detail: '$e');
     return '${t('error')} [$e]';
   }
@@ -312,13 +316,33 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
         _ => video ? 'mp4' : 'jpg',
       };
     }
-    // Voye a ale dirèkteman, san gwo aperçu.
+    // Voye a ale dirèkteman, san gwo aperçu. Videyo a konprese
+    // anvan upload la (720p, 1,4 Mbps: ~1 MB pou 5 s): yon
+    // videyo kamera 5 s san konpresyon ka peze ~32 MB epi
+    // sèvè a refize l (limit 25 MB).
     await _run(() async {
+      var uploadFile = pickedFile;
+      var uploadExt = ext;
+      if (video) {
+        final compressed = await KenVideoCompressor.compressTrim(
+          sourcePath: pickedFile.path,
+          outputPath: '${pickedFile.path}.av-cmp.mp4',
+          startMs: 0,
+          segmentMs: durationMs,
+          sourceDurationMs: durationMs,
+        );
+        uploadFile = File(compressed.path);
+        if (compressed.compressed) uploadExt = 'mp4';
+        if (!ActionVeriteLogic.videoBytesAllowed(
+            await uploadFile.length())) {
+          throw StateError('action_verite_video_too_large');
+        }
+      }
       final ref = await ActionVeriteService.instance.uploadActionMedia(
         sessionId: widget.session.id,
         kind: video ? 'video' : 'photo',
-        file: pickedFile,
-        extension: ext,
+        file: uploadFile,
+        extension: uploadExt,
         durationMs: durationMs,
       );
       return ActionVeriteService.instance.submitMedia(
@@ -485,34 +509,34 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
                     veriteLabel: t('avVerite'),
                     actionLabel: t('avAction'),
                     showStar: false,
+                    hubDiameterFactor:
+                        ActionVeriteLogic.hubDiameterFactor,
                   ),
                 ),
               ),
             ),
-            // Sant blan an (reyon size*0.17, dyamèt size*0.34):
-            // bwat tèks la pi piti (size*0.26) pou TOURNER ak
-            // VIRE rete 100% anndan won blan an sou tout telefòn,
-            // san defòme. Padding all 6 + FittedBox scaleDown.
+            // Sant blan an: dyamèt size*0.32 (gade lojik la).
+            // Bwat tèks la size*0.24 sèlman, FittedBox dirèk sou
+            // bwat la + textScaler fèmen: TOURNER ak VIRE rete
+            // 100% anndan won blan an sou tout telefòn, menm si
+            // polis sistèm telefòn lan gwo.
             Positioned(
-              top: 14 + size / 2 - size * 0.13,
-              left: size / 2 - size * 0.13,
-              width: size * 0.26,
-              height: size * 0.26,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      t('avSpin').split(' ').first.toUpperCase(),
-                      maxLines: 1,
-                      style: const TextStyle(
-                        color: _violet,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.4,
-                      ),
-                    ),
+              top: 14 + size / 2 - size * 0.06,
+              left: size / 2 -
+                  size * ActionVeriteLogic.spinLabelMaxWidthFactor / 2,
+              width: size * ActionVeriteLogic.spinLabelMaxWidthFactor,
+              height: size * 0.12,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  t('avSpin').split(' ').first.toUpperCase(),
+                  maxLines: 1,
+                  textScaler: TextScaler.noScaling,
+                  style: const TextStyle(
+                    color: _violet,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0,
                   ),
                 ),
               ),
@@ -1097,11 +1121,15 @@ class _WheelPainter extends CustomPainter {
   const _WheelPainter(
       {required this.veriteLabel,
       required this.actionLabel,
-      this.showStar = true});
+      this.showStar = true,
+      this.hubDiameterFactor = 0.17});
 
   final String veriteLabel;
   final String actionLabel;
   final bool showStar;
+
+  /// Dyamèt won blan an kòm faktè gwosè wou a.
+  final double hubDiameterFactor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1140,7 +1168,7 @@ class _WheelPainter extends CustomPainter {
       canvas.restore();
     }
     final hub = Paint()..color = Colors.white;
-    canvas.drawCircle(center, radius * 0.17, hub);
+    canvas.drawCircle(center, size.width * hubDiameterFactor / 2, hub);
     if (!showStar) return;
     final star = TextPainter(
       text: const TextSpan(
@@ -1156,7 +1184,8 @@ class _WheelPainter extends CustomPainter {
   bool shouldRepaint(_WheelPainter old) =>
       old.veriteLabel != veriteLabel ||
       old.actionLabel != actionLabel ||
-      old.showStar != showStar;
+      old.showStar != showStar ||
+      old.hubDiameterFactor != hubDiameterFactor;
 }
 
 /// Logo Action ou Vérité: ti wou ble/koray.

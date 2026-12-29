@@ -336,8 +336,12 @@ class ActionVeriteService {
           'validate', 'unsupported extension .$ext for $kind');
     }
     final size = await file.length();
-    final maxBytes = kind == 'photo' ? 10 * 1024 * 1024 : 25 * 1024 * 1024;
+    final maxBytes =
+        kind == 'photo' ? 10 * 1024 * 1024 : ActionVeriteLogic.maxVideoBytes;
     if (size <= 0 || size > maxBytes) {
+      if (kind == 'video') {
+        throw StateError('action_verite_video_too_large');
+      }
       throw ActionVeriteUploadException(
           'validate', 'invalid size_bytes $size for $kind');
     }

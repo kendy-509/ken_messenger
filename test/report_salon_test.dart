@@ -167,5 +167,13 @@ void main() {
       expect(service, contains(".from('reports')"));
       expect(service, contains('.insert('));
     });
+
+    test('Trete kontak Akèy voye mesaj Support tankou salon', () {
+      final admin = File('lib/admin_service.dart').readAsStringSync();
+      // Kontak/Akèy (user_reports): RPC, pa senp update status.
+      expect(admin, contains("rpc('admin_resolve_user_report'"));
+      // Salon/gwoup/kont (public.reports): RPC ki egziste a.
+      expect(admin, contains("rpc('admin_resolve_report'"));
+    });
   });
 }

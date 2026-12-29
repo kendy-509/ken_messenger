@@ -82,4 +82,22 @@ class ActionVeriteLogic {
 
   static bool videoDurationAllowed(int durationMs) =>
       durationMs > 0 && durationMs <= maxVideoMs;
+
+  /// Limit gwosè videyo a sou sèvè a (r2-media): 25 MB. Yon
+  /// videyo kamera 5 s ka peze ~32 MB san konpresyon, kidonk
+  /// kliyan an konprese l (720p, 1,4 Mbps, ~1 MB pou 5 s)
+  /// anvan upload la.
+  static const int maxVideoBytes = 25 * 1024 * 1024;
+
+  static bool videoBytesAllowed(int bytes) =>
+      bytes > 0 && bytes <= maxVideoBytes;
+
+  /// Won blan mitan wou a: dyamèt li = faktè sa a × gwosè wou
+  /// a. Anvan li te 0,17 (reyon radius*0.17) alòske bwat tèks
+  /// la te 0,26: TOURNER te soti deyò sou telefòn franse a.
+  static const double hubDiameterFactor = 0.32;
+
+  /// Lajè maks bwat TOURNER/VIRE a (faktè × gwosè wou a):
+  /// toujou pi piti pase won blan an ak maj chak bò.
+  static const double spinLabelMaxWidthFactor = 0.24;
 }
