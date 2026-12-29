@@ -297,10 +297,20 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
       } finally {
         await probe.dispose();
       }
-      if (!ActionVeriteLogic.videoDurationAllowed(durationMs)) {
+      if (durationMs <= 0) {
         _showSnack(t('avVideoTooLong'));
         return;
       }
+    }
+    var trimStartMs = 0;
+    var segmentMs = durationMs;
+    final sourceDurationMs = durationMs;
+    if (video && durationMs > 5000) {
+      final chosen = await _showTrimSheet(durationMs);
+      if (chosen == null || !mounted) return;
+      trimStartMs = chosen;
+      segmentMs = 5000;
+      durationMs = 5000;
     }
     final pickedFile = File(picked.path);
     var ext = picked.path.split('.').last.toLowerCase();
@@ -327,9 +337,9 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
         final compressed = await KenVideoCompressor.compressTrim(
           sourcePath: pickedFile.path,
           outputPath: '${pickedFile.path}.av-cmp.mp4',
-          startMs: 0,
-          segmentMs: durationMs,
-          sourceDurationMs: durationMs,
+          startMs: trimStartMs,
+          segmentMs: segmentMs,
+          sourceDurationMs: sourceDurationMs,
         );
         uploadFile = File(compressed.path);
         if (compressed.compressed) uploadExt = 'mp4';
@@ -352,6 +362,47 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
         durationMs: durationMs,
       );
     });
+  }
+
+
+  /// Fèy koupe 5 segond pou videyo galeri > 5 s: chwazi kòmansman
+  /// an ak slider a, pati a koupe VRÈMAN nan konpresyon an.
+  Future<int?> _showTrimSheet(int totalMs) {
+    var start = 0.0;
+    final maxStart = (totalMs - 5000).toDouble();
+    return showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(t('trimVideoAv'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                Text(
+                    '${(start / 1000).toStringAsFixed(1)}s - ${((start + 5000) / 1000).toStringAsFixed(1)}s / ${(totalMs / 1000).toStringAsFixed(1)}s'),
+                Slider(
+                  value: start,
+                  min: 0,
+                  max: maxStart,
+                  onChanged: (v) => setSheet(() => start = v),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(start.round()),
+                  child: Text(t('avSend')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openPendingMedia(ActionVeriteMedia media) async {
