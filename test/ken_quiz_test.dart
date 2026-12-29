@@ -6,6 +6,8 @@ import 'package:ken_messenger/game_service.dart';
 import 'package:ken_messenger/quiz_service.dart';
 import 'package:ken_messenger/status_page.dart';
 import 'package:ken_messenger/status_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show PostgrestException;
 
 void main() {
   group('Ken Quiz Duel: eta maske sèvè a', () {
@@ -88,6 +90,45 @@ void main() {
       });
       expect(s.isQuiz, isTrue);
       expect(s.gameName, 'Ken Quiz Duel');
+    });
+  });
+
+  group('Ken Quiz Duel: kous « kesyon apre a » ant 2 jwè yo', () {
+    test('patnè a deja pase kesyon an = pa yon vrè erè', () {
+      // Senaryo foto Kendy a: toude peze « Question suivante »,
+      // dezyèm lan resevwa quiz_not_reveal sou sèvè a.
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'quiz_not_reveal')),
+          isTrue);
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'already_answered')),
+          isTrue);
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'quiz_time_up')),
+          isTrue);
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'quiz_not_question')),
+          isTrue);
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'joker_already_used')),
+          isTrue);
+    });
+
+    test('vrè erè yo rete vrè erè', () {
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'not_authenticated')),
+          isFalse);
+      expect(
+          isBenignQuizRace(
+              const PostgrestException(message: 'quiz_not_started')),
+          isFalse);
+      expect(isBenignQuizRace(Exception('rezo koupe')), isFalse);
     });
   });
 

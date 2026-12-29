@@ -116,11 +116,13 @@ class _QuizTableState extends State<QuizTable> {
         setState(() {});
       }
     });
-    // Sekirite rezo: ti relve chak 3 segond pandan kesyon an
-    // (repons patnè a parèt menm si realtime la pèdi).
+    // Sekirite rezo: ti relve chak 3 segond pandan match la
+    // (repons patnè a ak « kesyon apre a » patnè a parèt menm
+    // si realtime la pèdi; quiz_next pa touche game_sessions,
+    // kidonk san relve sa a faz reveal la rete jele).
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       final st = _state;
-      if (st != null && st.phase == 'question') _refresh();
+      if (st != null && st.phase != 'done') _refresh();
     });
   }
 
@@ -168,16 +170,24 @@ class _QuizTableState extends State<QuizTable> {
   Future<void> _run(Future<QuizState> Function() action) async {
     if (_busy) return;
     GameFx.play();
+    final before = _state;
     setState(() => _busy = true);
     try {
       final st = await action();
       if (mounted) _applyState(st);
-    } catch (_) {
-      if (mounted) {
+    } catch (e) {
+      // Kous nòmal: patnè a deja pase kesyon an anvan nou
+      // (quiz_not_reveal) oswa eta a deja avanse. Nou rafrechi
+      // an silans; mesaj erè a parèt sèlman pou vrè erè.
+      await _refresh();
+      final after = _state;
+      final advanced = before != null &&
+          after != null &&
+          (after.index != before.index || after.phase != before.phase);
+      if (!advanced && !isBenignQuizRace(e) && mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(t('error'))));
       }
-      _refresh();
     } finally {
       if (mounted) setState(() => _busy = false);
     }

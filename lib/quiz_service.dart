@@ -99,6 +99,22 @@ class QuizState {
       );
 }
 
+/// Erè kous nòmal ant 2 jwè yo: patnè a deja pase kesyon an
+/// (quiz_not_reveal), deja reponn, tan an fini, oswa joker a
+/// deja itilize. Se pa vrè erè: kliyan an jis rafrechi vi a
+/// an silans, san mesaj « Une erreur est survenue » a.
+bool isBenignQuizRace(Object e) {
+  final message = e is PostgrestException ? e.message : e.toString();
+  const codes = [
+    'quiz_not_reveal',
+    'quiz_not_question',
+    'already_answered',
+    'quiz_time_up',
+    'joker_already_used',
+  ];
+  return codes.any(message.contains);
+}
+
 class QuizService {
   QuizService._();
   static final QuizService instance = QuizService._();

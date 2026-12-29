@@ -127,6 +127,12 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
   bool _failed = false;
   final _search = TextEditingController();
   Timer? _debounce;
+  String? _categoryFilter;
+  // Kesyon modifye/ajoute nan sesyon sa a: badge + an premye.
+  final Set<String> _recentTexts = {};
+  String? _highlightText;
+  bool _recentsOnly = false;
+  final _listScroll = ScrollController();
 
   String Function(String) get t => AppSettings.instance.t;
   Color get _fg => widget.dark ? Colors.white : const Color(0xFF111114);
@@ -137,6 +143,41 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
       widget.dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4);
   String get _game => _games[_gameIndex];
 
+  List<String> get _filterCategories => switch (_game) {
+        'ken_quiz' => quizCategoryKeys.keys.toList(),
+        'kesyon_ke' => const ['dous', 'konplis', 'pikan'],
+        _ => const [],
+      };
+
+  List<AdminQuestion> get _visible {
+    var list = _categoryFilter == null
+        ? List<AdminQuestion>.of(_items)
+        : _items.where((q) => q.category == _categoryFilter).toList();
+    if (_recentsOnly) {
+      list = list.where((q) => _recentTexts.contains(q.questionFr)).toList();
+    }
+    // Resan yo an premye, apre lòd sèvè a rete.
+    list.sort((a, b) {
+      final ra = _recentTexts.contains(a.questionFr) ? 0 : 1;
+      final rb = _recentTexts.contains(b.questionFr) ? 0 : 1;
+      return ra.compareTo(rb);
+    });
+    return list;
+  }
+
+  String _filterLabel(String c) {
+    if (_game == 'ken_quiz') {
+      final key = quizCategoryKeys[c];
+      return key == null ? c : t(key);
+    }
+    return switch (c) {
+      'dous' => t('quizLevelDous'),
+      'konplis' => t('quizLevelKonplis'),
+      'pikan' => t('quizLevelPikan'),
+      _ => c,
+    };
+  }
+
   @override
   void initState() {
     super.initState();
@@ -146,6 +187,7 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
   @override
   void dispose() {
     _search.dispose();
+    _listScroll.dispose();
     _debounce?.cancel();
     super.dispose();
   }
@@ -196,7 +238,7 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
   }
 
   Future<void> _edit(AdminQuestion? existing) async {
-    final saved = await showModalBottomSheet<bool>(
+    final saved = await showModalBottomSheet<AdminQuestion>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -206,7 +248,65 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
         existing: existing,
       ),
     );
-    if (saved == true) _load();
+    if (saved != null) {
+      // Laboratwa: kesyon nouvo/modifye a parèt an premye pou
+      // konfime touswit, apre aperçu jan jwè a ap wè l.
+      _categoryFilter = null;
+      _recentsOnly = false;
+      _search.clear();
+      _recentTexts.add(saved.questionFr);
+      _highlightText = saved.questionFr;
+      await _load();
+      if (mounted) {
+        // Lis la defile sou kesyon modifye a (li an premye).
+        if (_listScroll.hasClients) {
+          _listScroll.animateTo(0,
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOut);
+        }
+        _preview(saved, savedNote: true);
+      }
+    }
+  }
+
+  void _preview(AdminQuestion q, {bool savedNote = false}) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _QuestionPreviewSheet(
+        dark: widget.dark,
+        question: q,
+        categoryLabel: _categoryLabel(q),
+        savedNote: savedNote,
+      ),
+    );
+  }
+
+  Future<void> _duplicate(AdminQuestion q) async {
+    try {
+      await AdminQuestionsService.instance.save(
+        game: q.game,
+        category: q.category,
+        questionFr: q.questionFr,
+        questionHt: q.questionHt,
+        answersFr: q.answersFr,
+        answersHt: q.answersHt,
+        correctIndex: q.correctIndex,
+      );
+      _recentTexts.add(q.questionFr);
+      _highlightText = q.questionFr;
+      await _load();
+      if (_listScroll.hasClients) {
+        _listScroll.animateTo(0,
+            duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(t('error'))));
+      }
+    }
   }
 
   Future<void> _confirmDelete(AdminQuestion q) async {
@@ -251,7 +351,10 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
                 Expanded(
                   child: GestureDetector(
                     onTap: () {
-                      setState(() => _gameIndex = i);
+                      setState(() {
+                        _gameIndex = i;
+                        _categoryFilter = null;
+                      });
                       _load();
                     },
                     child: Container(
@@ -323,12 +426,70 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
             ],
           ),
         ),
+        if (_filterCategories.isNotEmpty || _recentTexts.isNotEmpty)
+          SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+              children: [
+                if (_recentTexts.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: GestureDetector(
+                      onTap: () => setState(() => _recentsOnly = !_recentsOnly),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 13, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: _recentsOnly ? _green : _card,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '★ ${t('adminQuestionRecents')}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: _recentsOnly ? Colors.white : _fg,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                for (final c in <String?>[null, ..._filterCategories])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: GestureDetector(
+                      onTap: () => setState(() => _categoryFilter = c),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 13, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: _categoryFilter == c ? _blue : _card,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          c == null
+                              ? t('adminQuestionAllCategories')
+                              : _filterLabel(c),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: _categoryFilter == c ? Colors.white : _fg,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              '${_items.length} ${t('adminQuestionsCount')} · '
+              '${_visible.length} ${t('adminQuestionsCount')} · '
               '${t('adminQuestionsInstant')}',
               style: TextStyle(fontSize: 12.5, color: _sub),
             ),
@@ -356,22 +517,27 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
                         ),
                       ),
                     )
-                  : _items.isEmpty
+                  : _visible.isEmpty
                       ? Center(
                           child: Text(t('adminQuestionsEmpty'),
                               style: TextStyle(color: _sub)))
                       : ListView.separated(
+                          controller: _listScroll,
                           padding: const EdgeInsets.fromLTRB(22, 2, 22, 24),
-                          itemCount: _items.length,
+                          itemCount: _visible.length,
                           separatorBuilder: (_, __) =>
                               const SizedBox(height: 10),
                           itemBuilder: (context, i) {
-                            final q = _items[i];
+                            final q = _visible[i];
+                            final highlighted = q.questionFr == _highlightText;
                             return Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
                                 color: _card,
                                 borderRadius: BorderRadius.circular(18),
+                                border: highlighted
+                                    ? Border.all(color: _green, width: 2)
+                                    : null,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -394,6 +560,25 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
                                                   fontWeight: FontWeight.w800,
                                                   color: _blue)),
                                         ),
+                                      if (_recentTexts
+                                          .contains(q.questionFr)) ...[
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: _green,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                              '★ ${t('adminQuestionModified')}',
+                                              style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: Colors.white)),
+                                        ),
+                                      ],
                                       const Spacer(),
                                       Text(
                                         q.active
@@ -460,6 +645,22 @@ class _AdminQuestionsTabState extends State<AdminQuestionsTab> {
                                         label: t('delete'),
                                         color: _red,
                                         onTap: () => _confirmDelete(q),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      _actionButton(
+                                        label: t('adminQuestionTest'),
+                                        color: _green,
+                                        onTap: () => _preview(q),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      _actionButton(
+                                        label: t('adminQuestionDuplicate'),
+                                        color: _blue,
+                                        onTap: () => _duplicate(q),
                                       ),
                                     ],
                                   ),
@@ -609,7 +810,24 @@ class _QuestionEditSheetState extends State<_QuestionEditSheet> {
         answersHt: _answersHt.map((c) => c.text.trim()).toList(),
         correctIndex: widget.game == 'ken_quiz' ? _correct : null,
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        Navigator.pop(
+          context,
+          AdminQuestion(
+            id: widget.existing?.id ?? 0,
+            game: widget.game,
+            category: _category,
+            questionFr: qFr,
+            questionHt: _questionHt.text.trim().isEmpty
+                ? null
+                : _questionHt.text.trim(),
+            answersFr: aFr,
+            answersHt: _answersHt.map((c) => c.text.trim()).toList(),
+            correctIndex: widget.game == 'ken_quiz' ? _correct : null,
+            active: widget.existing?.active ?? true,
+          ),
+        );
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -760,6 +978,41 @@ class _QuestionEditSheetState extends State<_QuestionEditSheet> {
                       style: TextStyle(fontSize: 12.5, color: _sub)),
                 ),
               SizedBox(
+                height: 48,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final draft = AdminQuestion(
+                      id: widget.existing?.id ?? 0,
+                      game: widget.game,
+                      category: _category,
+                      questionFr: _questionFr.text.trim(),
+                      questionHt: _questionHt.text.trim().isEmpty
+                          ? null
+                          : _questionHt.text.trim(),
+                      answersFr: _answersFr.map((c) => c.text.trim()).toList(),
+                      answersHt: _answersHt.map((c) => c.text.trim()).toList(),
+                      correctIndex: widget.game == 'ken_quiz' ? _correct : null,
+                      active: true,
+                    );
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => _QuestionPreviewSheet(
+                        dark: widget.dark,
+                        question: draft,
+                        categoryLabel:
+                            _category == null ? '' : _categoryLabel(_category!),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text(t('adminQuestionTest'),
+                      style: const TextStyle(fontWeight: FontWeight.w900)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
                 height: 52,
                 child: ElevatedButton(
                   onPressed: _busy ? null : _save,
@@ -776,6 +1029,165 @@ class _QuestionEditSheetState extends State<_QuestionEditSheet> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Laboratwa admin: aperçu kesyon an jan jwè a wè l, touswit,
+/// san match. Touche yon repons: bon an vin vèt, move a wouj.
+class _QuestionPreviewSheet extends StatefulWidget {
+  const _QuestionPreviewSheet({
+    required this.dark,
+    required this.question,
+    required this.categoryLabel,
+    this.savedNote = false,
+  });
+
+  final bool dark;
+  final AdminQuestion question;
+  final String categoryLabel;
+  final bool savedNote;
+
+  @override
+  State<_QuestionPreviewSheet> createState() => _QuestionPreviewSheetState();
+}
+
+class _QuestionPreviewSheetState extends State<_QuestionPreviewSheet> {
+  int? _picked;
+
+  String Function(String) get t => AppSettings.instance.t;
+  Color get _fg => widget.dark ? Colors.white : const Color(0xFF111114);
+  Color get _sub =>
+      widget.dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
+  Color get _card => widget.dark ? const Color(0xFF17171B) : Colors.white;
+  Color get _field =>
+      widget.dark ? const Color(0xFF1C1C20) : const Color(0xFFF1F1F4);
+
+  @override
+  Widget build(BuildContext context) {
+    final q = widget.question;
+    return Container(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.92),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 26),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4.5,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD8D8DE),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              widget.savedNote
+                  ? t('adminQuestionSavedPreview')
+                  : t('adminQuestionPreviewHint'),
+              style: TextStyle(fontSize: 12.5, color: _sub),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF2F7CF6), Color(0xFF7C4DFF)],
+                ),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.categoryLabel.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE91E63),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(widget.categoryLabel,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white)),
+                    ),
+                  const SizedBox(height: 12),
+                  Text(q.questionFr,
+                      style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            for (var i = 0; i < q.answersFr.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: GestureDetector(
+                  onTap: () => setState(() => _picked = i),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: _picked == null
+                          ? _field
+                          : q.correctIndex == i
+                              ? _green.withValues(alpha: 0.18)
+                              : _picked == i
+                                  ? _red.withValues(alpha: 0.15)
+                                  : _field,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: _picked != null && q.correctIndex == i
+                            ? _green
+                            : _picked == i
+                                ? _red
+                                : Colors.transparent,
+                        width: 1.6,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 15,
+                          backgroundColor: _blue.withValues(alpha: 0.14),
+                          child: Text(
+                            i < 5 ? 'ABCDE'[i] : '${i + 1}',
+                            style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                                color: _blue),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(q.answersFr[i],
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: _fg)),
+                        ),
+                        if (_picked != null && q.correctIndex == i)
+                          const Icon(Icons.check_circle_rounded, color: _green),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
