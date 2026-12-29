@@ -173,10 +173,11 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 !session.isStaleActive
             ? session
             : null;
-        // Advèsè a kite Katapilt: lòt la soti tou
-        // otomatikman, mesaj klè, pa rete bloke nan batay la.
+        // Advèsè a kite Katapilt/Ken Quiz: lòt la soti tou
+        // otomatikman, mesaj klè, pa rete bloke nan pati a
+        // (Kendy 2026-12-29).
         if (session != null &&
-            session.isKatapilt &&
+            (session.isKatapilt || session.isQuiz) &&
             session.status == 'abandoned' &&
             _liveSessionId == session.id &&
             _selfLeftId != session.id &&
@@ -276,8 +277,19 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                   child: TextButton.icon(
                     onPressed: _busy
                         ? null
-                        : () => _run(
-                            () => GameService.instance.leave(liveSession.id)),
+                        : () => _run(() async {
+                            // Ken Quiz: moun ki kite a soti tou,
+                            // menm modèl Katapilt (Kendy 2026-12-29).
+                            if (liveSession.isQuiz) {
+                              _selfLeftId = liveSession.id;
+                            }
+                            final left = await GameService.instance
+                                .leave(liveSession.id);
+                            if (liveSession.isQuiz && mounted) {
+                              setState(() => _forceHub = true);
+                            }
+                            return left;
+                          }),
                     icon: const Icon(Icons.flag_rounded, size: 18),
                     label: Text(t('gameLeave'),
                         style: const TextStyle(
@@ -826,6 +838,41 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
                 otherName: widget.otherName,
                 myPhotoUrl: widget.myPhotoUrl,
                 otherPhotoUrl: widget.otherPhotoUrl,
+              ),
+            ),
+            if (s.status == 'abandoned') ...[
+              const SizedBox(height: 12),
+              _messageCard(Icons.flag_rounded, t('gameAbandoned')),
+            ],
+            const SizedBox(height: 12),
+            ..._actions(s),
+          ],
+        ),
+      );
+    }
+    // Ken Quiz: kat la santre sou tout fon an, aksyon yo
+    // anba, epi plas anba a rezève pou tab bar flotant la
+    // pa bare Nouveau / Plus de jeux (Kendy 2026-12-29).
+    if (s.isQuiz &&
+        (s.isActive || s.isFinished || s.status == 'abandoned')) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+            20, 2, 20, 110 + MediaQuery.paddingOf(context).bottom),
+        child: Column(
+          children: [
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: QuizTable(
+                    key: ValueKey('ken-quiz-${s.id}'),
+                    dark: widget.dark,
+                    session: s,
+                    myName: widget.myName,
+                    otherName: widget.otherName,
+                    myPhotoUrl: widget.myPhotoUrl,
+                    otherPhotoUrl: widget.otherPhotoUrl,
+                  ),
+                ),
               ),
             ),
             if (s.status == 'abandoned') ...[
