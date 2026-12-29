@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,47 +8,68 @@ import 'package:ken_messenger/app_settings.dart';
 import 'package:ken_messenger/game_service.dart';
 
 void main() {
-  group('Wou Action ou Vérité: repatisyon 3:1', () {
-    test('8 segman egal, lòd V V V A V V V A', () {
+  group('Wou Action ou Vérité: 5 Vérité / 3 Action gaye', () {
+    test('8 segman egal, Action=[1,4,6] Vérité=[0,2,3,5,7]', () {
       expect(ActionVeriteLogic.segmentCount, 8);
       expect(ActionVeriteLogic.segments,
-          [false, false, false, true, false, false, false, true]);
-      expect(ActionVeriteLogic.veriteCount, 6);
-      expect(ActionVeriteLogic.actionCount, 2);
-      // 3 Vérité pou 1 Action.
-      expect(ActionVeriteLogic.veriteCount, ActionVeriteLogic.actionCount * 3);
-      expect(ActionVeriteLogic.isActionSegment(3), isTrue);
-      expect(ActionVeriteLogic.isActionSegment(7), isTrue);
+          [false, true, false, false, true, false, true, false]);
+      expect(ActionVeriteLogic.actionSegments, [1, 4, 6]);
+      expect(ActionVeriteLogic.veriteSegments, [0, 2, 3, 5, 7]);
+      expect(ActionVeriteLogic.veriteCount, 5);
+      expect(ActionVeriteLogic.actionCount, 3);
+      // Pa janm 2 Action kole alantou sèk la (7 -> 0 tou).
+      for (var i = 0; i < 8; i++) {
+        expect(
+            ActionVeriteLogic.isActionSegment(i) &&
+                ActionVeriteLogic.isActionSegment((i + 1) % 8),
+            isFalse);
+      }
+      expect(ActionVeriteLogic.isActionSegment(1), isTrue);
+      expect(ActionVeriteLogic.isActionSegment(4), isTrue);
+      expect(ActionVeriteLogic.isActionSegment(6), isTrue);
+      expect(ActionVeriteLogic.isActionSegment(3), isFalse);
+      expect(ActionVeriteLogic.isActionSegment(7), isFalse);
       expect(ActionVeriteLogic.isActionSegment(0), isFalse);
       expect(ActionVeriteLogic.isActionSegment(8), isFalse);
       expect(ActionVeriteLogic.isActionSegment(-1), isFalse);
     });
 
-    test('pa 2 Action kole: apre Action, segman Action yo retire', () {
-      final allowed = ActionVeriteLogic.allowedSegments(lastWasAction: true);
-      expect(allowed, [0, 1, 2, 4, 5, 6]);
-      expect(allowed.any(ActionVeriteLogic.isActionSegment), isFalse);
-      final all = ActionVeriteLogic.allowedSegments(lastWasAction: false);
-      expect(all, [0, 1, 2, 3, 4, 5, 6, 7]);
+    test('balans: apre Action Vérité sèlman, apre 3 Vérité Action sèlman',
+        () {
+      expect(ActionVeriteLogic.allowedSegments(lastWasAction: true),
+          [0, 2, 3, 5, 7]);
+      expect(
+          ActionVeriteLogic.allowedSegments(
+              lastWasAction: false, veriteStreak: 3),
+          [1, 4, 6]);
+      expect(
+          ActionVeriteLogic.allowedSegments(
+              lastWasAction: false, veriteStreak: 2),
+          [0, 1, 2, 3, 4, 5, 6, 7]);
     });
 
     test('simulation tiraj: Action pa janm tonbe 2 fwa kole', () {
       final rand = math.Random(42);
       var lastWasAction = false;
+      var veriteStreak = 0;
       var actions = 0;
       for (var i = 0; i < 2000; i++) {
-        final allowed =
-            ActionVeriteLogic.allowedSegments(lastWasAction: lastWasAction);
+        final allowed = ActionVeriteLogic.allowedSegments(
+            lastWasAction: lastWasAction, veriteStreak: veriteStreak);
         final seg = allowed[rand.nextInt(allowed.length)];
         final isAction = ActionVeriteLogic.isActionSegment(seg);
         expect(isAction && lastWasAction, isFalse,
             reason: '2 Action kole nan tiraj $i');
-        if (isAction) actions++;
+        expect(veriteStreak, lessThanOrEqualTo(3));
+        if (isAction) {
+          actions++;
+          veriteStreak = 0;
+        } else {
+          veriteStreak++;
+        }
         lastWasAction = isAction;
       }
-      // Action rete posib, men pi ra pase 1/4 (règ anti-kole a).
       expect(actions, greaterThan(0));
-      expect(actions / 2000, lessThan(0.25));
     });
   });
 
@@ -91,7 +113,7 @@ void main() {
       final st = ActionVeriteState.fromJson({
         'phase': 'await_view',
         'my_turn': false,
-        'segment': 3,
+        'segment': 1,
         'spin_seq': 5,
         'prompt_text': 'Defi mwen an',
         'last_was_action': true,
@@ -163,6 +185,8 @@ void main() {
         'avWriteQuestion',
         'avWriteChallenge',
         'avIdea',
+        'avPassedQuestion',
+        'avActionAnswerHint',
       ];
       for (final lang in ['fr', 'ht', 'en', 'es']) {
         AppSettings.instance.language.value = lang;
@@ -171,6 +195,33 @@ void main() {
         }
       }
       AppSettings.instance.language.value = 'fr';
+    });
+
+    test('wou: TOURNER/VIRE anndan won blan an, flèch la, SnackBar flotant',
+        () {
+      final src = File('lib/action_verite_page.dart').readAsStringSync();
+      // Bwat tèks la pi piti pase dyamèt sèk blan an (0.34).
+      expect(src.contains('width: size * 0.26'), isTrue);
+      expect(src.contains('padding: const EdgeInsets.all(6)'), isTrue);
+      expect(src.contains('FittedBox('), isTrue);
+      expect(src.contains('fit: BoxFit.scaleDown'), isTrue);
+      // Flèch jòn ak rebò blan + lonbraj.
+      expect(src.contains('Icons.arrow_drop_down_rounded'), isTrue);
+      expect(src.contains('color: Colors.white'), isTrue);
+      // SnackBar flotant ak maj viewPadding, erè a pa kache.
+      expect(src.contains('SnackBarBehavior.floating'), isTrue);
+      expect(src.contains('MediaQuery.viewPaddingOf(context).bottom'), isTrue);
+      expect(src.contains('PostgrestException'), isTrue);
+      expect(src.contains("logError('action-verite-rpc'"), isTrue);
+      expect(src.contains('showSnackBar(SnackBar('), isFalse);
+      // Konsiy Aksyon an retire, repons tèks + endikatè Pase la.
+      expect(src.contains('avActionHint'), isFalse);
+      expect(src.contains('avActionAnswerHint'), isTrue);
+      expect(src.contains('_passedCard'), isTrue);
+      expect(src.contains('TextDecoration.lineThrough'), isTrue);
+      final svc = File('lib/action_verite_service.dart').readAsStringSync();
+      expect(svc.contains('ActionVeriteUploadException'), isTrue);
+      expect(svc.contains('FunctionException'), isTrue);
     });
   });
 }

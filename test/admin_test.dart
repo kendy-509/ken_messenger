@@ -158,6 +158,33 @@ void main() {
       expect(a.body, 'Mesaj');
     });
 
+    test('SalonReport.fromRow: pending defò, rezon tradui', () {
+      final r = SalonReport.fromRow({
+        'id': 'r1',
+        'reporter_id': 'u1',
+        'reported_user_id': 'u2',
+        'salon_id': 's1',
+        'message_id': 'm1',
+        'reason': 'harassment',
+        'details': 'detay',
+        'created_at': '2026-12-28T22:00:00Z',
+      });
+      expect(r.isPending, isTrue);
+      expect(r.reasonLabelKey, 'reportReasonHarassment');
+      expect(r.details, 'detay');
+      final done = SalonReport.fromRow({
+        'id': 'r2',
+        'reporter_id': 'u1',
+        'salon_id': 's1',
+        'reason': 'spam',
+        'status': 'resolved',
+        'admin_note': 'trete',
+        'created_at': '2026-12-28T22:00:00Z',
+      });
+      expect(done.isPending, isFalse);
+      expect(done.adminNote, 'trete');
+    });
+
     test('AdminStats.fromJson', () {
       final stats = AdminStats.fromJson({
         'users': 12,

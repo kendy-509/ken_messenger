@@ -1321,12 +1321,14 @@ class AdminPanelPage extends StatefulWidget {
 }
 
 class _AdminPanelPageState extends State<AdminPanelPage> {
-  int _tab =
-      0; // 0 diskisyon, 1 itilizatè, 2 rapò, 3 anons, 4 fond, 5 estatistik
+  int _tab = 0; // 0 diskisyon, 1 itilizatè, 2 rapò kont,
+  // 3 siyalman salon/kont, 4 anons, 5 fond, 6 estatistik
   late final Stream<List<ConversationSummary>> _supportStream =
       ChatService.instance.supportSummariesStream();
   late final Stream<List<UserReport>> _reportsStream =
       AdminService.instance.reportsStream();
+  late final Stream<List<SalonReport>> _salonReportsStream =
+      AdminService.instance.salonReportsStream();
   // Itilizatè an tan reyèl: okenn rafrechi manyèl. Pa final:
   // bouton re-esè a kreye yon nouvo kouran si chajman an echwe.
   Stream<List<AdminUserRow>> _usersStream = AdminService.instance.usersStream();
@@ -1352,6 +1354,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       (Icons.mail_rounded, t('adminDiscussions')),
       (Icons.people_alt_rounded, t('adminUsers')),
       (Icons.flag_rounded, t('adminReports')),
+      (Icons.report_rounded, t('adminSalonReports')),
       (Icons.campaign_rounded, t('announcements')),
       (Icons.wallpaper_rounded, t('adminBackgrounds')),
       (Icons.bar_chart_rounded, t('adminStats')),
@@ -1439,8 +1442,9 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               0 => _supportTab(p, t),
               1 => _usersTab(p, t),
               2 => _reportsTab(p, t),
-              3 => AnnouncementsPage(dark: widget.dark),
-              4 => _backgroundsTab(p, t),
+              3 => _salonReportsTab(p, t),
+              4 => AnnouncementsPage(dark: widget.dark),
+              5 => _backgroundsTab(p, t),
               _ => _statsTab(p, t),
             },
           ),
@@ -1816,9 +1820,280 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(16, 0, 16, bottom + 16),
+      ),
+    );
+  }
+
+  /// Onglet Signalements (Salons & Comptes): rapò public.reports
+  /// yo an tan reyèl, detay konplè, klike kat la montre tout
+  /// detay yo, bouton trete a voye mesaj otomatik bay rapòtè a.
+  Widget _salonReportsTab(_Palette p, String Function(String) t) {
+    return StreamBuilder<List<SalonReport>>(
+      stream: _salonReportsStream,
+      builder: (context, snapshot) {
+        final list = snapshot.data ?? const <SalonReport>[];
+        if (snapshot.hasData && list.isEmpty) {
+          return Center(
+            child: Text(
+              t('noReports'),
+              style: TextStyle(fontSize: 15, color: p.sub),
+            ),
+          );
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 40),
+          itemCount: list.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (context, index) => _salonReportCard(p, t, list[index]),
+        );
+      },
+    );
+  }
+
+  String _salonReportTarget(SalonReport r, String Function(String) t) {
+    final parts = <String>[];
+    if (r.reportedUserId != null) {
+      final who = r.reportedName.isNotEmpty
+          ? r.reportedName
+          : (r.reportedPhone.isNotEmpty ? r.reportedPhone : r.reportedUserId!);
+      parts.add('${t('reportTargetAccount')}: $who');
+    }
+    if (r.salonId != null) {
+      final label = r.salonKind == 'voice'
+          ? t('reportTargetSalonVoice')
+          : t('reportTargetSalonText');
+      parts.add('$label: ${r.salonName.isNotEmpty ? r.salonName : r.salonId}');
+    }
+    return parts.join(' · ');
+  }
+
+  Widget _salonReportCard(
+      _Palette p, String Function(String) t, SalonReport report) {
+    final reporter = report.reporterName.isNotEmpty
+        ? report.reporterName
+        : report.reporterPhone;
+    return GestureDetector(
+      onTap: () => _showSalonReportDetail(p, t, report),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                PersonAvatar(
+                  name: reporter,
+                  radius: 24,
+                  photoUrl: report.reporterPhotoUrl,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _salonReportTarget(report, t),
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                      Text(
+                        '${t('reportedBy')} $reporter · ${_dateLabel(report.createdAt)}',
+                        style: TextStyle(fontSize: 12.5, color: p.sub),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (report.isPending
+                            ? const Color(0xFFE5484D)
+                            : const Color(0xFF22C55E))
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    report.isPending ? t('reportOpen') : t('reportResolved'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: report.isPending
+                          ? const Color(0xFFE5484D)
+                          : const Color(0xFF22C55E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              t(report.reasonLabelKey),
+              style: TextStyle(
+                  fontSize: 14.5, fontWeight: FontWeight.w700, color: p.fg),
+            ),
+            if ((report.details ?? '').isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '${t('reportDetailsLabel')}: ${report.details}',
+                style: TextStyle(fontSize: 14, color: p.fg, height: 1.35),
+              ),
+            ],
+            if (report.messageId != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                '${t('reportTargetMessage')}: '
+                '${report.messageBody.isNotEmpty ? report.messageBody : report.messageKind}',
+                style: TextStyle(fontSize: 14, color: p.sub, height: 1.35),
+              ),
+            ],
+            if (!report.isPending && (report.adminNote ?? '').isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '${t('reportAdminNoteLabel')}: ${report.adminNote}',
+                style: TextStyle(fontSize: 14, color: p.sub, height: 1.35),
+              ),
+            ],
+            if (report.isPending) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: () => _resolveSalonReport(p, t, report),
+                  style: FilledButton.styleFrom(backgroundColor: _blue),
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: Text(t('resolveReport')),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSalonReportDetail(
+      _Palette p, String Function(String) t, SalonReport report) {
+    final reporter = report.reporterName.isNotEmpty
+        ? report.reporterName
+        : report.reporterPhone;
+    Widget line(String label, String value) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text('$label: $value',
+              style: TextStyle(fontSize: 14.5, color: p.fg, height: 1.35)),
+        );
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 26),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                t('adminSalonReports'),
+                style: TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.w800, color: p.fg),
+              ),
+              const SizedBox(height: 14),
+              line(t('reportedBy'),
+                  '$reporter${report.reporterPhone.isNotEmpty ? ' · ${report.reporterPhone}' : ''}'),
+              line(_salonReportTarget(report, t).split(':').first,
+                  _salonReportTarget(report, t)),
+              line(t('reportReason'), t(report.reasonLabelKey)),
+              if ((report.details ?? '').isNotEmpty)
+                line(t('reportDetailsLabel'), report.details!),
+              if (report.messageId != null)
+                line(
+                    t('reportTargetMessage'),
+                    report.messageBody.isNotEmpty
+                        ? report.messageBody
+                        : report.messageKind),
+              line(t('reportOpen'),
+                  report.isPending ? t('reportOpen') : t('reportResolved')),
+              if ((report.adminNote ?? '').isNotEmpty)
+                line(t('reportAdminNoteLabel'), report.adminNote!),
+              line('Date', _dateLabel(report.createdAt)),
+              if (report.isPending) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.of(sheetContext).pop();
+                      _resolveSalonReport(p, t, report);
+                    },
+                    style: FilledButton.styleFrom(backgroundColor: _blue),
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: Text(t('resolveReport')),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _resolveSalonReport(
+      _Palette p, String Function(String) t, SalonReport report) async {
+    final controller = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: p.card,
+        title: Text(t('resolveReport'),
+            style: TextStyle(fontWeight: FontWeight.w800, color: p.fg)),
+        content: TextField(
+          controller: controller,
+          maxLines: 3,
+          maxLength: 1000,
+          style: TextStyle(color: p.fg),
+          decoration: InputDecoration(
+            hintText: t('reportAdminNoteHint'),
+            hintStyle: TextStyle(color: p.sub),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: _blue),
+            child: Text(t('resolveReport')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await AdminService.instance
+          .resolveSalonReport(report.id, note: controller.text);
+      _snack(t('reportResolveDone'));
+    } catch (_) {
+      _snack(t('error'));
+    }
   }
 
   /// Fond Akèy / Pwofil: admin chwazi foto a nan galri a, li monte

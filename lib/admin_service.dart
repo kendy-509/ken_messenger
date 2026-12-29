@@ -144,6 +144,122 @@ class UserReport {
   bool get isOpen => status == 'open';
 }
 
+/// Rapò salon/kont (public.reports): siyale yon kont, yon salon
+/// tèks/vokal oswa yon mesaj salon. Panel admin lan li l an tan
+/// reyèl, apa de user_reports (ansyen rapò kont yo rete jan yo ye).
+class SalonReport {
+  const SalonReport({
+    required this.id,
+    required this.reporterId,
+    required this.reason,
+    required this.status,
+    required this.createdAt,
+    this.reportedUserId,
+    this.salonId,
+    this.messageId,
+    this.details,
+    this.adminNote,
+    this.reporterName = '',
+    this.reporterPhone = '',
+    this.reporterPhotoUrl,
+    this.reportedName = '',
+    this.reportedPhone = '',
+    this.reportedPhotoUrl,
+    this.salonName = '',
+    this.salonKind = '',
+    this.messageBody = '',
+    this.messageKind = '',
+  });
+
+  final String id;
+  final String reporterId;
+  final String? reportedUserId;
+  final String? salonId;
+  final String? messageId;
+
+  /// 'spam' | 'harassment' | 'impersonation' | 'other'
+  final String reason;
+  final String? details;
+
+  /// 'pending' | 'resolved' (ansyen rapò san kolòn = pending)
+  final String status;
+  final String? adminNote;
+  final DateTime createdAt;
+  final String reporterName;
+  final String reporterPhone;
+  final String? reporterPhotoUrl;
+  final String reportedName;
+  final String reportedPhone;
+  final String? reportedPhotoUrl;
+
+  /// Non salon an + 'text' | 'voice' (vid si salon an pa jwenn).
+  final String salonName;
+  final String salonKind;
+
+  /// Kontni mesaj yo siyale a (si message_id la la epi lizib).
+  final String messageBody;
+  final String messageKind;
+
+  bool get isPending => status != 'resolved';
+
+  /// Kle tradiksyon rezon an nan app_settings.
+  String get reasonLabelKey => switch (reason) {
+        'spam' => 'reportReasonSpam',
+        'harassment' => 'reportReasonHarassment',
+        'impersonation' => 'reportReasonImpersonation',
+        _ => 'reportReasonOther',
+      };
+
+  factory SalonReport.fromRow(Map<String, dynamic> r) => SalonReport(
+        id: r['id'].toString(),
+        reporterId: (r['reporter_id'] ?? '').toString(),
+        reportedUserId: r['reported_user_id']?.toString(),
+        salonId: r['salon_id']?.toString(),
+        messageId: r['message_id']?.toString(),
+        reason: (r['reason'] ?? 'other').toString(),
+        details: r['details']?.toString(),
+        status: (r['status'] ?? 'pending').toString(),
+        adminNote: r['admin_note']?.toString(),
+        createdAt: DateTime.tryParse('${r['created_at']}')?.toLocal() ??
+            DateTime.now(),
+      );
+
+  SalonReport enriched({
+    String reporterName = '',
+    String reporterPhone = '',
+    String? reporterPhotoUrl,
+    String reportedName = '',
+    String reportedPhone = '',
+    String? reportedPhotoUrl,
+    String salonName = '',
+    String salonKind = '',
+    String messageBody = '',
+    String messageKind = '',
+  }) =>
+      SalonReport(
+        id: id,
+        reporterId: reporterId,
+        reportedUserId: reportedUserId,
+        salonId: salonId,
+        messageId: messageId,
+        reason: reason,
+        details: details,
+        status: status,
+        adminNote: adminNote,
+        createdAt: createdAt,
+        reporterName: reporterName,
+        reporterPhone: reporterPhone,
+        reporterPhotoUrl: reporterPhotoUrl,
+        reportedName: reportedName,
+        reportedPhone: reportedPhone,
+        reportedPhotoUrl: reportedPhotoUrl,
+        salonName: salonName,
+        salonKind: salonKind,
+        messageBody: messageBody,
+        messageKind: messageKind,
+      );
+}
+
 class AdminUserRow {
   const AdminUserRow({
     required this.id,
@@ -875,8 +991,7 @@ class AdminService {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     final photos = images.where((b) => b.isNotEmpty).take(10).toList();
-    if (title.trim().isEmpty ||
-        (body.trim().isEmpty && photos.isEmpty)) {
+    if (title.trim().isEmpty || (body.trim().isEmpty && photos.isEmpty)) {
       throw AuthException(AppSettings.instance.t('titleTextRequired'));
     }
     if (_publishing) return;
@@ -888,8 +1003,7 @@ class AdminService {
         if (bytes.length > maxBackgroundBytes) {
           throw const FormatException('announcementPhotoTooLarge');
         }
-        final path =
-            '$uid/${DateTime.now().millisecondsSinceEpoch}-$i.jpg';
+        final path = '$uid/${DateTime.now().millisecondsSinceEpoch}-$i.jpg';
         urls.add(await R2MediaService.instance.uploadBytes(
           kind: 'announcement',
           key: 'announcement/$path',
@@ -1054,6 +1168,127 @@ class AdminService {
               ),
           ];
         });
+  }
+
+  /// Rapò salon/kont yo (public.reports) an tan reyèl pou panel
+  /// admin lan: rapòtè, kont/salon/mesaj yo siyale a, rezon,
+  /// detay, dat, eta. Anrichisman an pa janm kraze lis la: si
+  /// yon tab pa lizib (RLS manm sèlman), id a rete afiche.
+  Stream<List<SalonReport>> salonReportsStream() {
+    if (myId == null) return Stream.value(const []);
+    return _client
+        .from('reports')
+        .stream(primaryKey: ['id'])
+        .order('created_at', ascending: false)
+        .limit(200)
+        .asyncMap((rows) async {
+          final reports = [
+            for (final r in rows)
+              SalonReport.fromRow(Map<String, dynamic>.from(r)),
+          ];
+          if (reports.isEmpty) return const <SalonReport>[];
+          final profileIds = <String>{
+            for (final r in reports) r.reporterId,
+            for (final r in reports)
+              if (r.reportedUserId != null) r.reportedUserId!,
+          }.toList();
+          final salonIds = <String>{
+            for (final r in reports)
+              if (r.salonId != null) r.salonId!,
+          }.toList();
+          final messageIds = <String>{
+            for (final r in reports)
+              if (r.messageId != null) r.messageId!,
+          }.toList();
+          var profilesById = const <String, Map<String, dynamic>>{};
+          var salonNames = const <String, (String, String)>{};
+          var messagesById = const <String, Map<String, dynamic>>{};
+          try {
+            final profiles = await _client
+                .from('profiles')
+                .select('id, display_name, phone, photo_url')
+                .inFilter('id', profileIds)
+                .timeout(const Duration(seconds: 15));
+            profilesById = {
+              for (final p in profiles)
+                p['id'].toString(): Map<String, dynamic>.from(p),
+            };
+          } catch (_) {}
+          if (salonIds.isNotEmpty) {
+            final names = <String, (String, String)>{};
+            try {
+              final salons = await _client
+                  .from('salons')
+                  .select('id, name')
+                  .inFilter('id', salonIds)
+                  .timeout(const Duration(seconds: 15));
+              for (final s in salons) {
+                names[s['id'].toString()] =
+                    ((s['name'] ?? '').toString(), 'text');
+              }
+            } catch (_) {}
+            try {
+              final rooms = await _client
+                  .from('voice_rooms')
+                  .select('id, name')
+                  .inFilter('id', salonIds)
+                  .timeout(const Duration(seconds: 15));
+              for (final s in rooms) {
+                names.putIfAbsent(s['id'].toString(),
+                    () => ((s['name'] ?? '').toString(), 'voice'));
+              }
+            } catch (_) {}
+            salonNames = names;
+          }
+          if (messageIds.isNotEmpty) {
+            try {
+              final messages = await _client
+                  .from('salon_messages')
+                  .select('id, body, kind')
+                  .inFilter('id', messageIds)
+                  .timeout(const Duration(seconds: 15));
+              messagesById = {
+                for (final m in messages)
+                  m['id'].toString(): Map<String, dynamic>.from(m),
+              };
+            } catch (_) {}
+          }
+          String profileField(String? id, String field) =>
+              (profilesById[id]?[field] ?? '').toString();
+          return [
+            for (final r in reports)
+              r.enriched(
+                reporterName: profileField(r.reporterId, 'display_name'),
+                reporterPhone: profileField(r.reporterId, 'phone'),
+                reporterPhotoUrl:
+                    profilesById[r.reporterId]?['photo_url']?.toString(),
+                reportedName: profileField(r.reportedUserId, 'display_name'),
+                reportedPhone: profileField(r.reportedUserId, 'phone'),
+                reportedPhotoUrl:
+                    profilesById[r.reportedUserId]?['photo_url']?.toString(),
+                salonName: salonNames[r.salonId]?.$1 ?? '',
+                salonKind: salonNames[r.salonId]?.$2 ?? '',
+                messageBody:
+                    (messagesById[r.messageId]?['body'] ?? '').toString(),
+                messageKind:
+                    (messagesById[r.messageId]?['kind'] ?? '').toString(),
+              ),
+          ];
+        });
+  }
+
+  /// Make yon rapò salon/kont trete (RPC sèvè a: is_admin
+  /// obligatwa, idempotent, mesaj otomatik bay rapòtè a nan
+  /// chanèl support/admin lan).
+  Future<void> resolveSalonReport(String id, {String? note}) async {
+    final clean = (note ?? '').trim();
+    final result = await _client.rpc('admin_resolve_report', params: {
+      'p_report_id': id,
+      'p_note': clean.isEmpty ? null : clean,
+    }).timeout(const Duration(seconds: 15));
+    if (result != true) {
+      throw StateError(AppSettings.instance.t('updateRefused'));
+    }
   }
 
   Future<void> resolveReport(String id) async {

@@ -54,6 +54,8 @@ class ActionVeriteState {
     required this.lastAnswer,
     required this.lastAnswerByMe,
     required this.lastPassedByMe,
+    required this.lastPassedPrompt,
+    required this.veriteStreak,
     required this.pendingMedia,
   });
 
@@ -76,12 +78,13 @@ class ActionVeriteState {
   final bool lastWasAction;
   final int round;
 
-  /// Dènye rezilta Vérité a (kat rezilta nan jwèt la; repons lan
-  /// parèt nan diskisyon an tou, mesaj sèvè a mete a).
+  /// Dènye rezilta a, anndan ekran jwèt la sèlman (pa nan chat).
   final String? lastPromptText;
   final String? lastAnswer;
   final bool lastAnswerByMe;
   final bool lastPassedByMe;
+  final String? lastPassedPrompt;
+  final int veriteStreak;
   final ActionVeriteMedia? pendingMedia;
 
   bool get isAction =>
@@ -101,6 +104,8 @@ class ActionVeriteState {
       lastAnswer: j['last_answer']?.toString(),
       lastAnswerByMe: j['last_answer_by_me'] == true,
       lastPassedByMe: j['last_passed_by_me'] == true,
+      lastPassedPrompt: j['last_passed_prompt']?.toString(),
+      veriteStreak: (j['verite_streak'] as num?)?.toInt() ?? 0,
       pendingMedia: media is Map
           ? ActionVeriteMedia.fromJson(Map<String, dynamic>.from(media))
           : null,
@@ -181,6 +186,18 @@ class ActionVeriteIdeas {
     'Montre m an foto sa w ap manje oswa bwè kounya a.',
     'Fè yon kè ak men w an foto.',
   ];
+}
+
+/// Erè upload detaye pou tès: etap la + HTTP status + mesaj
+/// sèvè a, san done sansib. UI a montre l nan SnackBar flotant.
+class ActionVeriteUploadException implements Exception {
+  const ActionVeriteUploadException(this.stage, this.message, {this.status});
+  final String stage;
+  final String message;
+  final int? status;
+  @override
+  String toString() =>
+      'r2-media $stage${status == null ? '' : ' HTTP $status'}: $message';
 }
 
 class ActionVeriteService {
@@ -293,32 +310,60 @@ class ActionVeriteService {
         !ActionVeriteLogic.videoDurationAllowed(durationMs)) {
       throw StateError('action_verite_video_too_long');
     }
-    final ext = extension.toLowerCase().replaceAll('.', '');
+    if (kind == 'photo' && durationMs != 0) {
+      throw const ActionVeriteUploadException(
+          'validate', 'photo duration_ms must be 0');
+    }
+    var ext = extension.toLowerCase().replaceAll('.', '');
+    // Galeri ka bay .jpeg/.heic/.mov: nòmalize, pa janm devine
+    // yon lòt tip (Content-Type siyen an dwe matche PUT la).
+    if (ext == 'jpeg') ext = 'jpg';
     final contentType = switch (ext) {
-      'jpg' || 'jpeg' => 'image/jpeg',
+      'jpg' => 'image/jpeg',
       'png' => 'image/png',
       'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      'heic' => 'image/heic',
       'mp4' => 'video/mp4',
       'mov' => 'video/quicktime',
       'webm' => 'video/webm',
-      _ => kind == 'video' ? 'video/mp4' : 'image/jpeg',
+      _ => null,
     };
+    if (contentType == null ||
+        (kind == 'photo' && !contentType.startsWith('image/')) ||
+        (kind == 'video' && !contentType.startsWith('video/'))) {
+      throw ActionVeriteUploadException(
+          'validate', 'unsupported extension .$ext for $kind');
+    }
     final size = await file.length();
-    final key = _newKey(ext.isEmpty ? (kind == 'video' ? 'mp4' : 'jpg') : ext);
-    final res = await _client.functions.invoke('r2-media', body: {
-      'action': 'sign-put',
-      'kind': 'action_verite',
-      'key': key,
-      'content_type': contentType,
-      'size_bytes': size,
-      'session_id': sessionId,
-      'media_kind': kind,
-      'duration_ms': durationMs,
-    }).timeout(const Duration(seconds: 20));
-    final data = res.data;
-    if (res.status != 200 || data is! Map || data['url'] is! String) {
-      final msg = data is Map ? (data['error'] ?? res.status) : res.status;
-      throw StateError('r2 action_verite sign-put failed: $msg');
+    final maxBytes = kind == 'photo' ? 10 * 1024 * 1024 : 25 * 1024 * 1024;
+    if (size <= 0 || size > maxBytes) {
+      throw ActionVeriteUploadException(
+          'validate', 'invalid size_bytes $size for $kind');
+    }
+    final key = _newKey(ext);
+    final dynamic data;
+    final int status;
+    try {
+      final res = await _client.functions.invoke('r2-media', body: {
+        'action': 'sign-put',
+        'kind': 'action_verite',
+        'key': key,
+        'content_type': contentType,
+        'size_bytes': size,
+        'session_id': sessionId,
+        'media_kind': kind,
+        'duration_ms': durationMs,
+      }).timeout(const Duration(seconds: 20));
+      data = res.data;
+      status = res.status;
+    } on FunctionException catch (e) {
+      throw ActionVeriteUploadException('sign-put', '${e.details ?? e}',
+          status: e.status);
+    }
+    if (status != 200 || data is! Map || data['url'] is! String) {
+      final msg = data is Map ? (data['error'] ?? status) : status;
+      throw ActionVeriteUploadException('sign-put', '$msg', status: status);
     }
     final http = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
@@ -328,10 +373,16 @@ class ActionVeriteService {
       req.headers.set('content-length', size.toString());
       await req.addStream(file.openRead());
       final resp = await req.close().timeout(const Duration(seconds: 120));
-      await resp.drain<void>();
+      final body = await resp.transform(const SystemEncoding().decoder).join();
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw HttpException('R2 PUT failed (${resp.statusCode})');
+        throw ActionVeriteUploadException(
+            'PUT', body.isEmpty ? 'R2 PUT failed' : body,
+            status: resp.statusCode);
       }
+    } on ActionVeriteUploadException {
+      rethrow;
+    } catch (e) {
+      throw ActionVeriteUploadException('PUT', '$e');
     } finally {
       http.close(force: true);
     }
@@ -352,7 +403,11 @@ class ActionVeriteService {
         final url = (data['url'] as String).trim();
         if (url.isNotEmpty) return url;
       }
-    } catch (_) {}
+    } catch (e) {
+      // Detay la nan log tès la; UI a make viewed kanmenm.
+      // ignore: avoid_print
+      print('action-verite sign-get failed: $e');
+    }
     return null;
   }
 

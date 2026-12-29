@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:video_player/video_player.dart';
 
 import 'action_verite_logic.dart';
@@ -15,12 +16,13 @@ import 'camera_capture.dart';
 import 'game_fx.dart';
 import 'game_service.dart';
 import 'ken_avatar.dart';
+import 'ken_log.dart';
 import 'nav.dart';
 
-/// Action ou Vérité: wou 8 segman (3 Vérité : 1 Action), tiraj
+/// Action ou Vérité: wou 8 segman (5 Vérité / 3 Action gaye), tiraj
 /// sou sèvè a, animasyon 3 segonn dous, altènans strik, bouton
-/// Passe toujou la. Vérité = repons tèks (parèt nan diskisyon
-/// an + kat rezilta isit la). Action = foto/videyo 1-vue,
+/// Passe toujou la. Vérité/Action tèks = kat rezilta isit la
+/// sèlman (pa nan chat). Action = tèks oswa foto/videyo 1-vue,
 /// fullscreen FLAG_SECURE, efase apre gade a.
 const _blue = Color(0xFF2F7CF6);
 const _coral = Color(0xFFFF5A5F);
@@ -136,7 +138,7 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
 
   void _applyState(ActionVeriteState st) {
     final sig =
-        '${st.phase}|${st.myTurn}|${st.segment}|${st.spinSeq}|${st.promptText}|${st.lastAnswer}|${st.lastPassedByMe}|${st.pendingMedia?.id}|${st.pendingMedia?.opened}|${st.pendingMedia?.viewed}';
+        '${st.phase}|${st.myTurn}|${st.segment}|${st.spinSeq}|${st.promptText}|${st.lastAnswer}|${st.lastPassedByMe}|${st.lastPassedPrompt}|${st.pendingMedia?.id}|${st.pendingMedia?.opened}|${st.pendingMedia?.viewed}';
     if (sig == _stateSig) return;
     _stateSig = sig;
     // Nouvo tiraj sèvè a: wou a vire 3 segonn jous segman an,
@@ -163,6 +165,40 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
     setState(() => _state = st);
   }
 
+  /// SnackBar flotant: li pa janm koupe anba 3 bouton Android
+  /// yo, maj anba a respekte SafeArea/viewPadding telefòn lan.
+  void _showSnack(String message) {
+    if (!mounted) return;
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(16, 0, 16, bottom + 16),
+      ),
+    );
+  }
+
+  /// Vrè erè a pa kache pandan tès: kòd + mesaj RPC a log epi
+  /// parèt klè (mesaj sèvè nou yo se kle san done sansib).
+  String _errorText(Object e) {
+    if (e is PostgrestException) {
+      final detail =
+          [e.code ?? '', e.message].where((s) => s.isNotEmpty).join(' ');
+      logError('action-verite-rpc', e, detail: detail);
+      return detail.isEmpty ? t('error') : '${t('error')} [$detail]';
+    }
+    if (e is ActionVeriteUploadException) {
+      logError('action-verite-upload', e, detail: e.toString());
+      return '${t('error')} [${e.toString()}]';
+    }
+    if (e is StateError && e.message == 'action_verite_video_too_long') {
+      return t('avVideoTooLong');
+    }
+    logError('action-verite', e, detail: '$e');
+    return '${t('error')} [$e]';
+  }
+
   Future<void> _refresh() async {
     if (_refreshing) {
       _refreshQueued = true;
@@ -172,7 +208,9 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
     try {
       final st = await ActionVeriteService.instance.view(widget.session.id);
       if (mounted) _applyState(st);
-    } catch (_) {
+    } catch (e) {
+      logError('action-verite-view', e,
+          detail: e is PostgrestException ? '${e.code} ${e.message}' : null);
     } finally {
       _refreshing = false;
       if (_refreshQueued && mounted) {
@@ -192,11 +230,8 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
         _controller.clear();
         _applyState(st);
       }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(t('error'))));
-      }
+    } catch (e) {
+      _showSnack(_errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -259,15 +294,24 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
         await probe.dispose();
       }
       if (!ActionVeriteLogic.videoDurationAllowed(durationMs)) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(t('avVideoTooLong'))));
-        }
+        _showSnack(t('avVideoTooLong'));
         return;
       }
     }
     final pickedFile = File(picked.path);
-    final ext = picked.path.split('.').last.toLowerCase();
+    var ext = picked.path.split('.').last.toLowerCase();
+    final mime = (picked.mimeType ?? '').toLowerCase();
+    if (!ext.contains(RegExp(r'^[a-z0-9]+$')) || ext.length > 5) {
+      ext = switch (mime) {
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'image/heic' => 'heic',
+        'video/quicktime' => 'mov',
+        'video/webm' => 'webm',
+        'video/mp4' => 'mp4',
+        _ => video ? 'mp4' : 'jpg',
+      };
+    }
     // Voye a ale dirèkteman, san gwo aperçu.
     await _run(() async {
       final ref = await ActionVeriteService.instance.uploadActionMedia(
@@ -293,8 +337,7 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
       final ref = await ActionVeriteService.instance.openMedia(media.id);
       if (!mounted) return;
       if (ref == null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(t('avViewed'))));
+        _showSnack(t('avViewed'));
         await _refresh();
         return;
       }
@@ -333,11 +376,8 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
         await _AvSecureScreen.set(false);
       }
       await _refresh();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(t('error'))));
-      }
+    } catch (e) {
+      _showSnack(_errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -389,6 +429,11 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
           if (st == null)
             const SizedBox(height: 150)
           else ...[
+            if (st.lastPassedPrompt != null &&
+                st.lastPassedPrompt!.isNotEmpty) ...[
+              _passedCard(st),
+              const SizedBox(height: 10),
+            ],
             _phaseCard(st),
             if (st.lastAnswer != null && st.phase == 'spin') ...[
               const SizedBox(height: 10),
@@ -444,16 +489,18 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
                 ),
               ),
             ),
-            // Sant blan an: TOURNER rete byen anndan sèk la
-            // (FittedBox + ti polis, li pa janm debòde).
+            // Sant blan an (reyon size*0.17, dyamèt size*0.34):
+            // bwat tèks la pi piti (size*0.26) pou TOURNER ak
+            // VIRE rete 100% anndan won blan an sou tout telefòn,
+            // san defòme. Padding all 6 + FittedBox scaleDown.
             Positioned(
-              top: 14 + size / 2 - size * 0.17,
-              left: size / 2 - size * 0.17,
-              width: size * 0.34,
-              height: size * 0.34,
+              top: 14 + size / 2 - size * 0.13,
+              left: size / 2 - size * 0.13,
+              width: size * 0.26,
+              height: size * 0.26,
               child: Center(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  padding: const EdgeInsets.all(6),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
@@ -471,8 +518,29 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
               ),
             ),
             // Flèch anlè a: li pa vire, wou a vire anba l.
-            const Icon(Icons.arrow_drop_down_rounded,
-                size: 40, color: Color(0xFFFFC94D)),
+            // ~26px vizib, rebò blan + lonbraj, pwòp tankou yon
+            // vrè wou jwèt pwofesyonèl, san defòme sou lòt telefòn.
+            const Stack(
+              alignment: Alignment.topCenter,
+              children: [
+                Icon(Icons.arrow_drop_down_rounded,
+                    size: 44, color: Colors.white),
+                Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Icon(
+                    Icons.arrow_drop_down_rounded,
+                    size: 36,
+                    color: Color(0xFFFFC94D),
+                    shadows: [
+                      Shadow(
+                          color: Color(0x33000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 2)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -813,15 +881,59 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
                     color: _fg)),
             const SizedBox(height: 8),
           ],
-          Text(
-            st.myTurn
-                ? t('avActionHint')
-                : '${widget.otherName} ${t('kesyonThinking')}',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-                fontSize: 15, fontWeight: FontWeight.w700, color: _fg),
-          ),
+          if (!st.myTurn)
+            Text(
+              '${widget.otherName} ${t('kesyonThinking')}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w700, color: _fg),
+            ),
           if (st.myTurn) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              maxLength: 500,
+              maxLines: 2,
+              minLines: 1,
+              style: TextStyle(color: _fg, fontSize: 15),
+              decoration: InputDecoration(
+                hintText: t('avActionAnswerHint'),
+                counterText: '',
+                filled: true,
+                fillColor: _fg.withValues(alpha: 0.06),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: ElevatedButton(
+                onPressed: _busy
+                    ? null
+                    : () {
+                        final text = _controller.text.trim();
+                        if (text.isEmpty) return;
+                        _run(() => ActionVeriteService.instance
+                            .answer(widget.session.id, text));
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _coral,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 22),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text(t('avSend'),
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w800)),
+              ),
+            ),
             const SizedBox(height: 14),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -920,6 +1032,38 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
     );
   }
 
+  Widget _passedCard(ActionVeriteState st) {
+    final name = st.lastPassedByMe ? _myDisplayName : widget.otherName;
+    return _shell(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.close_rounded, color: _coral, size: 22),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('✕ $name ${t('avPassedQuestion')}',
+                    style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: _fg)),
+                const SizedBox(height: 3),
+                Text(st.lastPassedPrompt!,
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: _fg.withValues(alpha: 0.75),
+                        decoration: TextDecoration.lineThrough)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _lastResultCard(ActionVeriteState st) {
     return _shell(
       child: Column(
@@ -951,7 +1095,9 @@ class _ActionVeriteTableState extends State<ActionVeriteTable>
 /// etikèt yo vire ak segman yo, sant blan ak zetwal.
 class _WheelPainter extends CustomPainter {
   const _WheelPainter(
-      {required this.veriteLabel, required this.actionLabel, this.showStar = true});
+      {required this.veriteLabel,
+      required this.actionLabel,
+      this.showStar = true});
 
   final String veriteLabel;
   final String actionLabel;
