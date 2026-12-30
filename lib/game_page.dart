@@ -261,9 +261,12 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
               onPressed: () => safePop(context),
               icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 22),
             ),
+            titleSpacing: 0,
             title: Text(t('games'),
-                style:
-                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                maxLines: 1,
+                style: TextStyle(
+                    fontSize: liveSession?.isQuiz == true ? 18 : 20,
+                    fontWeight: FontWeight.w800)),
             actions: [
               // Mikwo an tan reyèl nan tout jwèt yo: peze pou
               // pale, peze ankò pou fèmen (signe a chanje).
@@ -850,27 +853,42 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
         ),
       );
     }
-    // Ken Quiz: kat la santre sou tout fon an, aksyon yo
-    // anba, epi plas anba a rezève pou tab bar flotant la
-    // pa bare Nouveau / Plus de jeux (Kendy 2026-12-29).
+    // Ken Quiz: ekran fiks, pa defile, pa balansman.
+    // Tablo a chita santre epi li retresi dousman sou ti
+    // telefòn pou tout bagay parèt nèt: kat score anlè,
+    // bouton Question suivante anba, san espas blan vid.
+    // Plas tab bar la rezève sèlman lè pati a fini/kite,
+    // kote bouton Nouveau / Plus de jeux yo ye
+    // (Kendy 2026-12-29).
     if (s.isQuiz &&
         (s.isActive || s.isFinished || s.status == 'abandoned')) {
+      final reserveTabBar = !s.isActive;
       return Padding(
         padding: EdgeInsets.fromLTRB(
-            20, 2, 20, 110 + MediaQuery.paddingOf(context).bottom),
+            20,
+            2,
+            20,
+            (reserveTabBar ? 96 : 14) +
+                MediaQuery.paddingOf(context).bottom),
         child: Column(
           children: [
             Expanded(
-              child: Center(
-                child: SingleChildScrollView(
-                  child: QuizTable(
-                    key: ValueKey('ken-quiz-${s.id}'),
-                    dark: widget.dark,
-                    session: s,
-                    myName: widget.myName,
-                    otherName: widget.otherName,
-                    myPhotoUrl: widget.myPhotoUrl,
-                    otherPhotoUrl: widget.otherPhotoUrl,
+              child: LayoutBuilder(
+                builder: (context, constraints) => FittedBox(
+                  fit: BoxFit.contain,
+                  alignment: Alignment.center,
+                  child: SizedBox(
+                    width: constraints.maxWidth,
+                    height: 650,
+                    child: QuizTable(
+                      key: ValueKey('ken-quiz-${s.id}'),
+                      dark: widget.dark,
+                      session: s,
+                      myName: widget.myName,
+                      otherName: widget.otherName,
+                      myPhotoUrl: widget.myPhotoUrl,
+                      otherPhotoUrl: widget.otherPhotoUrl,
+                    ),
                   ),
                 ),
               ),
