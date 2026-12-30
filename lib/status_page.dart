@@ -187,6 +187,12 @@ class StatusPersonRow extends StatelessWidget {
 /// lis la defile anndan fèy la lè moun yo anpil
 /// (koreksyon Kendy 2026-12-29: pa gwo espas blan vid ankò).
 /// Tape yon moun louvri chat la avè l.
+double peopleMinHeight(double screenHeight) {
+  const wanted = 392.0;
+  final cap = screenHeight * 0.65;
+  return wanted < cap ? wanted : cap;
+}
+
 class StatusPeopleSheet extends StatelessWidget {
   const StatusPeopleSheet({
     super.key,
@@ -208,9 +214,12 @@ class StatusPeopleSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.55;
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final maxHeight = screenHeight * 0.65;
+    // Kendy 2026-12-29: fey la montre 4 non, res yo defile.
     return Container(
-      constraints: BoxConstraints(maxHeight: maxHeight),
+      constraints: BoxConstraints(
+          minHeight: peopleMinHeight(screenHeight), maxHeight: maxHeight),
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),

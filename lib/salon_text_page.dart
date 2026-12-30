@@ -138,153 +138,160 @@ void showSalonMemberSheet(
     guardKey: 'salon-member-profile',
     builder: (sheetContext) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
-          decoration: BoxDecoration(
-            color: _card,
-            borderRadius: BorderRadius.circular(26),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              KenAvatar(radius: 38, photoUrl: photoUrl, dark: true),
-              const SizedBox(height: 12),
-              Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontFamily: KenDesign.sans,
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800)),
-              if (phone.isNotEmpty && phone != label)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Text(phone,
-                      style: const TextStyle(color: Colors.white54)),
-                ),
-              if (isAdmin)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(salonT('salonAdmin'),
-                      style: const TextStyle(
-                          color: salonBlue, fontWeight: FontWeight.w700)),
-                ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: salonBlue,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                  ),
-                  onPressed: () {
-                    if (!safePop(sheetContext)) return;
-                    writePrivate(context);
-                  },
-                  icon: const Icon(Icons.chat_bubble_rounded, size: 19),
-                  label: Text(salonT('salonWritePrivate')),
-                ),
+        padding: EdgeInsets.fromLTRB(
+            18, 0, 18, 14 + MediaQuery.paddingOf(sheetContext).bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.92),
+          child: SingleChildScrollView(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
+              decoration: BoxDecoration(
+                color: _card,
+                borderRadius: BorderRadius.circular(26),
               ),
-              const SizedBox(height: 10),
-              Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: KenDesign.callGreen,
-                        side: const BorderSide(color: KenDesign.callGreen),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      onPressed: () {
-                        if (!safePop(sheetContext)) return;
-                        call(context, CallType.audio);
-                      },
-                      icon: const Icon(Icons.call_rounded, size: 19),
-                      label: Text(salonT('salonCallVoice')),
+                  KenAvatar(radius: 38, photoUrl: photoUrl, dark: true),
+                  const SizedBox(height: 12),
+                  Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontFamily: KenDesign.sans,
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800)),
+                  if (phone.isNotEmpty && phone != label)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(phone,
+                          style: const TextStyle(color: Colors.white54)),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
+                  if (isAdmin)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(salonT('salonAdmin'),
+                          style: const TextStyle(
+                              color: salonBlue, fontWeight: FontWeight.w700)),
+                    ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: salonBlue,
                         foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white24),
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
                       ),
                       onPressed: () {
                         if (!safePop(sheetContext)) return;
-                        call(context, CallType.video);
+                        writePrivate(context);
                       },
-                      icon: const Icon(Icons.videocam_rounded, size: 19),
-                      label: Text(salonT('salonCallVideo')),
+                      icon: const Icon(Icons.chat_bubble_rounded, size: 19),
+                      label: Text(salonT('salonWritePrivate')),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: KenDesign.callGreen,
+                            side: const BorderSide(color: KenDesign.callGreen),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          onPressed: () {
+                            if (!safePop(sheetContext)) return;
+                            call(context, CallType.audio);
+                          },
+                          icon: const Icon(Icons.call_rounded, size: 19),
+                          label: Text(salonT('salonCallVoice')),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white24),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          onPressed: () {
+                            if (!safePop(sheetContext)) return;
+                            call(context, CallType.video);
+                          },
+                          icon: const Icon(Icons.videocam_rounded, size: 19),
+                          label: Text(salonT('salonCallVideo')),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.person_outline_rounded,
+                        color: Colors.white),
+                    title: Text(salonT('salonViewProfile'),
+                        style: const TextStyle(color: Colors.white)),
+                    onTap: () {
+                      if (!safePop(sheetContext)) return;
+                      safePush(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => _MemberProfilePage(
+                            salonId: salonId,
+                            userId: userId,
+                            label: label,
+                            privateLabel: privateLabel,
+                            phone: phone,
+                            photoUrl: photoUrl,
+                            isAdmin: isAdmin,
+                          ),
+                        ),
+                        guardKey: 'salon-member-page-$userId',
+                      );
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.flag_outlined,
+                        color: KenDesign.danger),
+                    title: Text(salonT('reportAccount'),
+                        style: const TextStyle(color: KenDesign.danger)),
+                    onTap: () {
+                      if (!safePop(sheetContext)) return;
+                      showReportSheet(
+                        context,
+                        title: salonT('reportReason'),
+                        reportedUserId: userId,
+                        salonId: salonId,
+                      );
+                    },
+                  ),
+                  if (canRemove && onRemove != null)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.person_remove_rounded,
+                          color: KenDesign.danger),
+                      title: Text(salonT('salonRemoveFromSalon'),
+                          style: const TextStyle(color: KenDesign.danger)),
+                      onTap: () async {
+                        if (!safePop(sheetContext)) return;
+                        await onRemove();
+                      },
+                    ),
                 ],
               ),
-              const SizedBox(height: 6),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.person_outline_rounded,
-                    color: Colors.white),
-                title: Text(salonT('salonViewProfile'),
-                    style: const TextStyle(color: Colors.white)),
-                onTap: () {
-                  if (!safePop(sheetContext)) return;
-                  safePush(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => _MemberProfilePage(
-                        salonId: salonId,
-                        userId: userId,
-                        label: label,
-                        privateLabel: privateLabel,
-                        phone: phone,
-                        photoUrl: photoUrl,
-                        isAdmin: isAdmin,
-                      ),
-                    ),
-                    guardKey: 'salon-member-page-$userId',
-                  );
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading:
-                    const Icon(Icons.flag_outlined, color: KenDesign.danger),
-                title: Text(salonT('reportAccount'),
-                    style: const TextStyle(color: KenDesign.danger)),
-                onTap: () {
-                  if (!safePop(sheetContext)) return;
-                  showReportSheet(
-                    context,
-                    title: salonT('reportReason'),
-                    reportedUserId: userId,
-                    salonId: salonId,
-                  );
-                },
-              ),
-              if (canRemove && onRemove != null)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.person_remove_rounded,
-                      color: KenDesign.danger),
-                  title: Text(salonT('salonRemoveFromSalon'),
-                      style: const TextStyle(color: KenDesign.danger)),
-                  onTap: () async {
-                    if (!safePop(sheetContext)) return;
-                    await onRemove();
-                  },
-                ),
-            ],
+            ),
           ),
         ),
       ),
