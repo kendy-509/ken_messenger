@@ -26,6 +26,7 @@ import 'storage_page.dart';
 import 'security_service.dart';
 import 'welcome_page.dart';
 import 'ui_polish.dart';
+import 'ken_features.dart';
 
 /// Paj pwofil la, menm jan ak modèl la: tit Profil, kat foto+non+nimewo,
 /// seksyon Compte / Préférences / Support. Tout bouton fonksyonèl,
@@ -327,6 +328,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   ),
                                 ],
                               ),
+                              KenUniverseSection(dark: dark, profile: profile),
                               _SectionTitle(t('securityPrivacy'), fg),
                               _Group(
                                 dark: dark,

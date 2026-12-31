@@ -27,6 +27,7 @@ import 'push_service.dart';
 import 'status_page.dart';
 import 'status_service.dart';
 import 'ui_polish.dart';
+import 'ken_features.dart';
 import 'vibe_service.dart';
 import 'vag3_service.dart';
 import 'vag3_widgets.dart';
@@ -1657,6 +1658,8 @@ String chatPreview(ConversationSummary summary) {
     'location' => '$prefix${t('locationPreview')}',
     'live_location' => '$prefix${t('liveLocationPreview')}',
     'capsule' => '$prefix⏳ ${t('capsuleTitle')}',
+    'scratch' || 'letter' || 'promise' || 'checklist' =>
+      '$prefix${kenKindPreview(m.kind, m.body) ?? body}',
     'safe_checkin' => '$prefix🛡️ ${t('safeInProgress')}',
     'safe_alert' => '$prefix🚨 ${t('safeAlertTitle')}',
     'theme' => '$prefix🎨 ${t('themeChatTitle')}',

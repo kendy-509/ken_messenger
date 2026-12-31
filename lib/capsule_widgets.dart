@@ -208,8 +208,34 @@ class _CapsuleSheetState extends State<_CapsuleSheet> {
       ),
     );
     if (time == null || !mounted) return;
-    final picked =
-        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    // Repons a Segond Egzak: chwazi segond la tou (0-59).
+    var second = 0;
+    final chosenSecond = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('⏱️ Seconde exacte'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('${second.toString().padLeft(2, '0')} s',
+                style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
+            Slider(
+              value: second.toDouble(), min: 0, max: 59, divisions: 59,
+              label: '$second',
+              onChanged: (v) => setLocal(() => second = v.round()),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 0),
+                child: const Text('00 s')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, second),
+                child: const Text('OK')),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    final picked = DateTime(date.year, date.month, date.day, time.hour,
+        time.minute, chosenSecond ?? 0);
     setState(() {
       if (capsuleUnlockValid(picked, DateTime.now())) {
         _unlockAt = picked;

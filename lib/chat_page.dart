@@ -54,6 +54,8 @@ import 'link_text.dart';
 import 'screen_capture_service.dart';
 import 'offline_media_cache.dart';
 import 'ui_polish.dart';
+import 'ken_features.dart';
+import 'ken_motion.dart';
 
 /// Diskisyon Ken Messenger, jan modèl la: bul nwa (tèks blan) pou pwòp
 /// mesaj mwen, bul blan (tèks nwa) pou lòt moun lan, tik onèt,
@@ -1361,6 +1363,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 if (!widget.support)
                   _SheetOption(
                     dark: widget.dark,
+                    icon: Icons.auto_awesome_rounded,
+                    color: const Color(0xFFDB2777),
+                    title: '✨ Moments & plus',
+                    onTap: () async {
+                      if (!safePop(sheetContext)) return;
+                      final convId = _conversationId;
+                      if (convId == null) return;
+                      final sent = await showKenFeaturesSheet(context,
+                          conversationId: convId, dark: widget.dark);
+                      if (sent && mounted) _scrollToBottom();
+                    },
+                  ),
+                if (!widget.support)
+                  _SheetOption(
+                    dark: widget.dark,
                     icon: Icons.shield_rounded,
                     color: const Color(0xFF22C55E),
                     title: t('safeTitle'),
@@ -1534,6 +1551,58 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           onTap: () {
                             if (!safePop(sheetContext)) return;
                             _showEditMessageDialog(message);
+                          },
+                        ),
+                      if (!message.deletedForEveryone && !message.pending)
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.star_rounded,
+                          color: const Color(0xFFF5B841),
+                          title: '⭐ Moment Or',
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            try {
+                              await KenFeatures.instance.toggleGolden(
+                                  message.conversationId, message.id, true);
+                            } catch (_) { _showError(); }
+                          },
+                        ),
+                      if (!message.deletedForEveryone &&
+                          message.kind == 'photo' &&
+                          !message.viewOnce)
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.pin_drop_rounded,
+                          color: const Color(0xFFEF4444),
+                          title: '📍 Pin sur Photo',
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            await showKenPhotoPins(context,
+                                message: message, dark: widget.dark);
+                          },
+                        ),
+                      if (!message.deletedForEveryone &&
+                          message.kind == 'text')
+                        _SheetOption(
+                          dark: widget.dark,
+                          icon: Icons.self_improvement_rounded,
+                          color: const Color(0xFF0EA5E9),
+                          title: '🧘 Lekti Kalm',
+                          onTap: () {
+                            if (!safePop(sheetContext)) return;
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => Dialog(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(28),
+                                  child: CalmRead(
+                                    child: Text(message.body,
+                                        style: const TextStyle(
+                                            fontSize: 24, height: 1.7)),
+                                  ),
+                                ),
+                              ),
+                            );
                           },
                         ),
                       _SheetOption(
@@ -2800,6 +2869,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               alpha: widget.dark ? 0.08 : 0.22,
                             ),
                           ),
+                        if (!widget.support && convId != null)
+                          Positioned.fill(
+                              child: KenAmbianceOverlay(conversationId: convId)),
                         StreamBuilder<ChatTheme>(
                           stream: convId == null || widget.support
                               ? null
@@ -4429,6 +4501,14 @@ class ChatBubble extends StatelessWidget {
       return _ViewOnceCard(message: message, mine: mine, dark: dark);
     }
     switch (message.kind) {
+      case 'scratch':
+        return KenScratchCard(body: message.body, mine: mine);
+      case 'letter':
+        return KenLetterCard(body: message.body, mine: mine);
+      case 'promise':
+        return KenPromiseCard(body: message.body, mine: mine);
+      case 'checklist':
+        return KenChecklistCard(body: message.body, mine: mine);
       case 'capsule':
         return CapsuleCard(
           messageId: message.id,
