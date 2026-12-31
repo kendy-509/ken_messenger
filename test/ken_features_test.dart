@@ -80,8 +80,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('✨ Moments & plus'), findsOneWidget);
     expect(find.text('✨ Mon univers'), findsOneWidget);
-    expect(find.text('Bio'), findsOneWidget);
-    expect(find.text('Bag Aura'), findsOneWidget);
+    expect(find.text('Gérer mon univers'), findsOneWidget);
+    expect(find.text('Badges'), findsOneWidget);
     await expectLater(find.byType(MaterialApp),
         matchesGoldenFile('goldens/moments-branche-preview.png'));
   });

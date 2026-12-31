@@ -1564,12 +1564,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             try {
                               await KenFeatures.instance.toggleGolden(
                                   message.conversationId, message.id, true);
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('⭐ Moment Or enregistré'),
+                                ),
+                              );
                             } catch (_) { _showError(); }
                           },
                         ),
+                      // Pin sèlman sou foto ki deja sou sèvè a
+                      // (media_url): foto pending lokal la poko gen
+                      // id sèvè pou pin yo mare sou li.
                       if (!message.deletedForEveryone &&
                           message.kind == 'photo' &&
-                          !message.viewOnce)
+                          !message.viewOnce &&
+                          !message.pending &&
+                          message.mediaUrl != null &&
+                          message.mediaUrl!.isNotEmpty)
                         _SheetOption(
                           dark: widget.dark,
                           icon: Icons.pin_drop_rounded,
@@ -1581,8 +1593,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 message: message, dark: widget.dark);
                           },
                         ),
+                      // Lekti Kalm: mesaj tèks, oswa lejand foto/
+                      // videyo a. Koulè yo eksplisit Clair/Sombre
+                      // (tèm app la toujou sombre: san sa, mòd
+                      // Clair la te montre yon dyalòg nwa).
                       if (!message.deletedForEveryone &&
-                          message.kind == 'text')
+                          (message.kind == 'text' ||
+                              ((message.kind == 'photo' ||
+                                      message.kind == 'video') &&
+                                  message.body.trim().isNotEmpty)))
                         _SheetOption(
                           dark: widget.dark,
                           icon: Icons.self_improvement_rounded,
@@ -1593,12 +1612,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             showDialog<void>(
                               context: context,
                               builder: (_) => Dialog(
+                                backgroundColor: p.bar,
                                 child: Padding(
                                   padding: const EdgeInsets.all(28),
-                                  child: CalmRead(
-                                    child: Text(message.body,
-                                        style: const TextStyle(
-                                            fontSize: 24, height: 1.7)),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      CalmRead(
+                                        expandedChild: Text(message.body,
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 30,
+                                                height: 1.7)),
+                                        child: Text(message.body,
+                                            style: TextStyle(
+                                                color: p.fg,
+                                                fontSize: 24,
+                                                height: 1.7)),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Text(
+                                        'Appui long : plein écran 🧘',
+                                        style: TextStyle(
+                                            color: p.sub, fontSize: 12.5),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -4500,15 +4539,32 @@ class ChatBubble extends StatelessWidget {
       }
       return _ViewOnceCard(message: message, mine: mine, dark: dark);
     }
+    // Kat Moments yo: koulè tèks eksplisit. Tèm app la toujou
+    // sombre, kidonk tèks san koulè (tit pwomès, liy checklist)
+    // ta blan sou kat blan lòt moun lan. Pa m: kat fonse, tèks
+    // blan; lòt moun lan: kat blan, tèks nwa.
+    Widget kindCard(Widget card) => DefaultTextStyle.merge(
+          style: TextStyle(
+              color: mine ? Colors.white : const Color(0xFF111114)),
+          child: card,
+        );
     switch (message.kind) {
       case 'scratch':
-        return KenScratchCard(body: message.body, mine: mine);
+        // Scratch foto: media_url la sou mesaj la (pa nan body
+        // a) — foto a anba voile grate a, lejand la avè l.
+        final hasPhoto = (message.mediaUrl != null &&
+                message.mediaUrl!.isNotEmpty) ||
+            (message.localMediaPath != null &&
+                message.localMediaPath!.isNotEmpty);
+        return kindCard(hasPhoto
+            ? _ScratchPhotoCard(message: message)
+            : KenScratchCard(body: message.body, mine: mine));
       case 'letter':
-        return KenLetterCard(body: message.body, mine: mine);
+        return kindCard(KenLetterCard(body: message.body, mine: mine));
       case 'promise':
-        return KenPromiseCard(body: message.body, mine: mine);
+        return kindCard(KenPromiseCard(body: message.body, mine: mine));
       case 'checklist':
-        return KenChecklistCard(body: message.body, mine: mine);
+        return kindCard(KenChecklistCard(body: message.body, mine: mine));
       case 'capsule':
         return CapsuleCard(
           messageId: message.id,
@@ -4696,6 +4752,90 @@ class ChatBubble extends StatelessWidget {
         }
         return _highlightedText(message.body, textColor);
     }
+  }
+}
+
+/// Scratch foto: foto a (media_url mesaj la, oswa fichye lokal
+/// pandan l pending) kache anba voile grate a; lejand `text`
+/// body a parèt anba foto a lè voile la leve.
+class _ScratchPhotoCard extends StatelessWidget {
+  const _ScratchPhotoCard({required this.message});
+
+  final ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final caption =
+        kenDecodeBody(message.body)['text']?.toString().trim() ?? '';
+    final url = message.mediaUrl;
+    return SizedBox(
+      width: 250,
+      child: ScratchReveal(
+        hint: 'Gratter pou wè ✨',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (url != null && url.isNotEmpty)
+              CachedNetImage(
+                url: url,
+                width: 250,
+                height: 260,
+                fit: BoxFit.cover,
+                cacheWidth: 720,
+                placeholder: Container(
+                  width: 250,
+                  height: 260,
+                  color: const Color(0xFFE9E9EE),
+                ),
+                errorWidget: Container(
+                  width: 250,
+                  height: 260,
+                  color: const Color(0xFFE9E9EE),
+                  child: const Icon(
+                    Icons.broken_image_outlined,
+                    size: 40,
+                    color: Color(0xFF8A8A93),
+                  ),
+                ),
+              )
+            else
+              Image.file(
+                File(message.localMediaPath!),
+                width: 250,
+                height: 260,
+                fit: BoxFit.cover,
+                cacheWidth: 720,
+                gaplessPlayback: true,
+                errorBuilder: (context, error, stack) => Container(
+                  width: 250,
+                  height: 260,
+                  color: const Color(0xFFE9E9EE),
+                  child: const Icon(
+                    Icons.image_outlined,
+                    size: 40,
+                    color: Color(0xFF8A8A93),
+                  ),
+                ),
+              ),
+            if (caption.isNotEmpty)
+              Container(
+                color: const Color(0xFF7C3AED),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                child: Text(
+                  caption,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

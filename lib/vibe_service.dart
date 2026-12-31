@@ -30,6 +30,7 @@ class UserVibe {
     required this.note,
     required this.expiresAt,
     required this.updatedAt,
+    this.glow,
   });
 
   final String userId;
@@ -39,6 +40,7 @@ class UserVibe {
   final String note;
   final DateTime expiresAt;
   final DateTime updatedAt;
+  final String? glow; // or|rose|bleu
 
   /// True si vibe la deja ekspire nan moman [now] la
   /// (pa defo: kounya). Ekspirasyon an enklizif: nan egzakteman
@@ -62,6 +64,7 @@ class UserVibe {
     'note': note,
     'expires_at': expiresAt.toUtc().toIso8601String(),
     'updated_at': updatedAt.toUtc().toIso8601String(),
+    'glow': glow,
   };
 
   /// Li yon liy `user_vibes`. Retounen null si liy la pa valab
@@ -81,6 +84,7 @@ class UserVibe {
       note: row['note']?.toString() ?? '',
       expiresAt: expiresAt.toLocal(),
       updatedAt: updatedAt.toLocal(),
+      glow: row['glow']?.toString(),
     );
   }
 
@@ -91,11 +95,11 @@ class UserVibe {
       other.emoji == emoji &&
       other.note == note &&
       other.expiresAt == expiresAt &&
-      other.updatedAt == updatedAt;
+      other.updatedAt == updatedAt && other.glow == glow;
 
   @override
   int get hashCode =>
-      Object.hash(userId, emoji, note, expiresAt, updatedAt);
+      Object.hash(userId, emoji, note, expiresAt, updatedAt, glow);
 
   @override
   String toString() => 'UserVibe($userId, $emoji, "$note", $expiresAt)';
@@ -384,7 +388,7 @@ class VibeService {
   /// Voye [VibeException] ak mesaj tradwi si validasyon an oswa
   /// sèvè a echwe; eta lokal la chanje sèlman apre sèvè a
   /// konfime (realtime la ap konfime l tou, san doublon).
-  Future<UserVibe> publish(String emoji, String note) async {
+  Future<UserVibe> publish(String emoji, String note, {String? glow}) async {
     final t = AppSettings.instance.t;
     final uid = _uid;
     if (uid == null) throw VibeException(t('notSignedIn'));
@@ -402,6 +406,7 @@ class VibeService {
       note: cleanNote,
       expiresAt: VibeLogic.expiresAtFrom(now),
       updatedAt: now,
+      glow: glow,
     );
     try {
       final row = await _client

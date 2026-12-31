@@ -232,7 +232,7 @@ Future<bool> showVibeSheet(BuildContext context) async {
     isScrollControlled: true,
     backgroundColor: dark ? _sheetDark : Colors.white,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (context) => const _VibeSheet(),
   );
@@ -248,6 +248,7 @@ class _VibeSheet extends StatefulWidget {
 
 class _VibeSheetState extends State<_VibeSheet> {
   late String _emoji;
+  String? _glow;
   late final TextEditingController _noteController;
   bool _busy = false;
 
@@ -259,6 +260,7 @@ class _VibeSheetState extends State<_VibeSheet> {
         ? mine.emoji
         : VibeLogic.emojis.first;
     _noteController = TextEditingController(text: mine?.note ?? '');
+    _glow = mine?.glow;
   }
 
   @override
@@ -281,7 +283,7 @@ class _VibeSheetState extends State<_VibeSheet> {
     setState(() => _busy = true);
     final t = AppSettings.instance.t;
     try {
-      await VibeService.instance.publish(_emoji, _noteController.text);
+      await VibeService.instance.publish(_emoji, _noteController.text, glow: _glow);
       if (!mounted) return;
       _showMessage(t('vibePublished'));
       Navigator.of(context).pop(true);
@@ -372,6 +374,24 @@ class _VibeSheetState extends State<_VibeSheet> {
                     ),
                 ],
               ),
+              const SizedBox(height: 18),
+              Text('✨ Mood Glow', style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14)),
+              const SizedBox(height: 10),
+              Row(children: [
+                for (final (id, label, color) in const [('or','Or',Color(0xFFF5B841)),('rose','Rose',Color(0xFFF472B6)),('bleu','Bleu',Color(0xFF60A5FA))])
+                  Padding(padding: const EdgeInsets.only(right: 14),
+                    child: GestureDetector(
+                      onTap: _busy ? null : () { HapticFeedback.lightImpact(); setState(() => _glow = _glow == id ? null : id); },
+                      child: Column(children: [
+                        Container(width: 44, height: 44,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: color,
+                            border: Border.all(color: _glow == id ? fg : Colors.transparent, width: 3),
+                            boxShadow: [BoxShadow(color: color.withValues(alpha: .55), blurRadius: 14, spreadRadius: 2)]),
+                          child: _glow == id ? const Icon(Icons.check, color: Colors.white) : null),
+                        const SizedBox(height: 5),
+                        Text(label, style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      ]))),
+              ]),
               const SizedBox(height: 18),
               TextField(
                 controller: _noteController,
@@ -522,7 +542,7 @@ Future<void> showVibeCard(
     guardKey: 'vibe-card',
     backgroundColor: dark ? _sheetDark : Colors.white,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (sheetContext) => _VibeCard(
       vibe: vibe,

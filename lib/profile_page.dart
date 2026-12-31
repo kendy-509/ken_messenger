@@ -299,6 +299,9 @@ class _ProfilePageState extends State<ProfilePage> {
                                       )
                                     : const SizedBox.shrink(),
                               ),
+                              if ((profile?['bio']?.toString() ?? '').isNotEmpty)
+                                Padding(padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                                  child: KenBioText(bio: profile!['bio'].toString(), dark: dark)),
                               _SectionTitle(t('profileVoice'), fg),
                               _Group(
                                 dark: dark,
@@ -1226,6 +1229,48 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
   @override
   bool get dark => widget.dark;
 
+  Widget _extraOption(BuildContext context, String label, String mode) {
+    final settings = AuthService.instance.settings;
+    final selected = settings['theme_mode'] == mode;
+    return Padding(padding: const EdgeInsets.only(bottom: 12),
+      child: Material(color: field, borderRadius: BorderRadius.circular(20),
+        child: InkWell(borderRadius: BorderRadius.circular(20),
+          onTap: () async {
+            if (mode == 'konfo') {
+              var size = (settings['konfo_size'] as num?)?.toDouble() ?? 16;
+              final ok = await showModalBottomSheet<bool>(context: context,
+                backgroundColor: dark ? const Color(0xFF17171B) : Colors.white,
+                shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+                builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) =>
+                  SafeArea(child: Padding(padding: const EdgeInsets.all(22),
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Text('👁️ Konfò Je', style: TextStyle(fontFamily: 'serif', fontSize: 20, fontWeight: FontWeight.w800, color: fg)),
+                      const SizedBox(height: 14),
+                      Text('Aperçu — Ken Messenger', style: TextStyle(color: fg, fontSize: size, height: 1.4)),
+                      Slider(value: size, min: 13, max: 20, divisions: 7,
+                        onChanged: (v) => setLocal(() => size = v)),
+                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
+                    ])))));
+              if (ok != true) return;
+              await AuthService.instance.saveSettings({'theme_mode': mode, 'konfo_size': size});
+            } else if (mode == 'ore') {
+              final now = DateTime.now();
+              final isDay = now.hour >= 7 && now.hour < 19;
+              AppSettings.instance.dark.value = !isDay;
+              await AuthService.instance.saveSettings({'theme_mode': mode, 'dark': !isDay, 'ore_day': 7, 'ore_night': 19});
+            } else {
+              AppSettings.instance.dark.value = true;
+              await AuthService.instance.saveSettings({'theme_mode': mode, 'dark': true});
+            }
+            if (context.mounted) snack(context, '✓ $label');
+          },
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            child: Row(children: [
+              Expanded(child: Text(label, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: fg))),
+              if (selected) const Icon(Icons.check_circle_rounded, color: Color(0xFF2563EB), size: 24),
+            ])))));
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
@@ -1295,6 +1340,9 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
           children: [
             option(t('light'), false, Icons.light_mode_rounded),
             option(t('dark'), true, Icons.dark_mode_rounded),
+            _extraOption(context, '⬛ Vrai Noir OLED', 'oled'),
+            _extraOption(context, '👁️ Konfò Je', 'konfo'),
+            _extraOption(context, '🌅 Orè Otomatik', 'ore'),
           ],
         ),
       ),
