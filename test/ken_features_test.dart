@@ -28,9 +28,9 @@ void main() {
     expect(kenKindPreview('letter', '{"v":1,"text":"bonjou"}'),
         '💌 Lèt ki Respire');
     expect(kenKindPreview('promise', '{"v":1,"title":"M ap vini"}'),
-        '🤝 Pwomès : M ap vini');
+        '🤝 Promesse : M ap vini');
     expect(kenKindPreview('checklist', '{"v":1,"title":"Mache"}'),
-        '✅ Lis : Mache');
+        '✅ Liste : Mache');
     expect(kenKindPreview('text', 'bonjou'), isNull);
   });
 

@@ -1541,7 +1541,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         dark: widget.dark,
                         icon: Icons.auto_awesome_rounded,
                         color: const Color(0xFFDB2777),
-                        title: '✨ Moments & plus',
+                        title: kenTr4('✨ Moments & plus', '✨ Moman & plis',
+                            '✨ Moments & more', '✨ Momentos y más'),
                         onTap: () async {
                           if (!safePop(sheetContext)) return;
                           final convId = _conversationId;
@@ -1744,7 +1745,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           icon: Icons.star_rounded,
                           color: const Color(0xFFF5B841),
                           title: _goldenIds.contains(message.id)
-                              ? '⭐ Retirer le Moment Or'
+                              ? kenTr4(
+                                  '⭐ Retirer le Moment Or',
+                                  '⭐ Retire Moment Or a',
+                                  '⭐ Remove Moment Or',
+                                  '⭐ Quitar Moment Or')
                               : '⭐ Moment Or',
                           onTap: () async {
                             if (!safePop(sheetContext)) return;
@@ -1756,8 +1761,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(on
-                                      ? '⭐ Moment Or enregistré'
-                                      : '⭐ Moment Or retiré'),
+                                      ? kenTr4(
+                                          '⭐ Moment Or enregistré',
+                                          '⭐ Moment Or anrejistre',
+                                          '⭐ Moment Or saved',
+                                          '⭐ Moment Or guardado')
+                                      : kenTr4(
+                                          '⭐ Moment Or retiré',
+                                          '⭐ Moment Or retire',
+                                          '⭐ Moment Or removed',
+                                          '⭐ Moment Or quitado')),
                                 ),
                               );
                             } catch (e) {
@@ -1781,7 +1794,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           dark: widget.dark,
                           icon: Icons.pin_drop_rounded,
                           color: const Color(0xFFEF4444),
-                          title: '📍 Pin sur Photo',
+                          title: kenTr4('📍 Pin sur Photo', '📍 Pin sou Foto',
+                              '📍 Photo Pin', '📍 Pin en la foto'),
                           onTap: () async {
                             if (!safePop(sheetContext)) return;
                             await showKenPhotoPins(context,
@@ -1804,7 +1818,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           dark: widget.dark,
                           icon: Icons.self_improvement_rounded,
                           color: const Color(0xFF0EA5E9),
-                          title: '🧘 Lekti Kalm',
+                          title: kenTr4('🧘 Lecture calme', '🧘 Lekti Kalm',
+                              '🧘 Calm reading', '🧘 Lectura tranquila'),
                           onTap: () {
                             if (!safePop(sheetContext)) return;
                             showDialog<void>(
@@ -1831,7 +1846,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                       ),
                                       const SizedBox(height: 14),
                                       Text(
-                                        'Appui long : plein écran 🧘',
+                                        kenTr4(
+                                            'Appui long : plein écran 🧘',
+                                            'Peze lontan : plen ekran 🧘',
+                                            'Long-press: full screen 🧘',
+                                            'Mantén pulsado: pantalla completa 🧘'),
                                         style: TextStyle(
                                             color: p.sub, fontSize: 12.5),
                                       ),

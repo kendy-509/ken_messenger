@@ -286,9 +286,9 @@ String? kenKindPreview(String kind, String body) {
     case 'letter':
       return '💌 Lèt ki Respire';
     case 'promise':
-      return '🤝 Pwomès : ${m['title'] ?? ''}';
+      return '🤝 ${_tr('Promesse', 'Pwomès', 'Promise', 'Promesa')} : ${m['title'] ?? ''}';
     case 'checklist':
-      return '✅ Lis : ${m['title'] ?? ''}';
+      return '✅ ${_tr('Liste', 'Lis', 'List', 'Lista')} : ${m['title'] ?? ''}';
   }
   return null;
 }
@@ -345,9 +345,12 @@ bool kenPromiseExpired(String status, DateTime? due, DateTime now) =>
 String kenFeatureError(Object e) {
   if (e is PostgrestException) {
     final m = e.message.trim();
-    return m.isEmpty ? 'Erreur serveur (${e.code ?? '?'})' : 'Erreur : $m';
+    final err = _tr('Erreur', 'Erè', 'Error', 'Error');
+    return m.isEmpty
+        ? '${_tr('Erreur serveur', 'Erè sèvè', 'Server error', 'Error del servidor')} (${e.code ?? '?'})'
+        : '$err : $m';
   }
-  return 'Erreur : $e';
+  return '${_tr('Erreur', 'Erè', 'Error', 'Error')} : $e';
 }
 
 const _cardW = 250.0;
@@ -531,7 +534,9 @@ class KenPromiseCard extends StatelessWidget {
         builder: (context, snap) {
           final row = snap.data;
           final title =
-              row?['title']?.toString() ?? m['title']?.toString() ?? 'Pwomès';
+              row?['title']?.toString() ??
+              m['title']?.toString() ??
+              _tr('Promesse', 'Pwomès', 'Promise', 'Promesa');
           final detail = row?['detail']?.toString() ?? '';
           final status = row?['status']?.toString() ?? 'pending';
           // SQL v2: due_at (pa deadline_at).
@@ -540,12 +545,13 @@ class KenPromiseCard extends StatelessWidget {
           final uid = KenFeatures.instance.currentUserId;
           final isCreator = creatorId != null && creatorId == uid;
           final kept = status == 'kept';
-          const labels = {
-            'pending': 'En attente',
-            'accepted': 'Acceptée 🤝',
-            'kept': 'Tenue ✅',
-            'broken': 'Brisée 💔',
-            'cancelled': 'Annulée',
+          final labels = {
+            'pending': _tr('En attente', 'N ap tann', 'Pending', 'En espera'),
+            'accepted':
+                _tr('Acceptée 🤝', 'Aksepte 🤝', 'Accepted 🤝', 'Aceptada 🤝'),
+            'kept': _tr('Tenue ✅', 'Kenbe ✅', 'Kept ✅', 'Cumplida ✅'),
+            'broken': _tr('Brisée 💔', 'Kraze 💔', 'Broken 💔', 'Rota 💔'),
+            'cancelled': _tr('Annulée', 'Anile', 'Cancelled', 'Cancelada'),
           };
           final expired = kenPromiseExpired(status, due, DateTime.now());
           final fg = mine ? Colors.white : const Color(0xFF111114);
@@ -594,7 +600,11 @@ class KenPromiseCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Wrap(spacing: 10, runSpacing: 2, children: [
-                      Text(expired ? 'Expirée ⏰' : (labels[status] ?? status),
+                      Text(
+                          expired
+                              ? _tr('Expirée ⏰', 'Ekspire ⏰', 'Expired ⏰',
+                                  'Vencida ⏰')
+                              : (labels[status] ?? status),
                           style: TextStyle(
                               color: expired ? const Color(0xFFF59E0B) : fg,
                               fontSize: 13,
@@ -624,11 +634,14 @@ class KenPromiseCard extends StatelessWidget {
                               style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFF16A34A),
                                   foregroundColor: Colors.white),
-                              child: const Text('Accepter 🤝')),
+                              child: Text(_tr('Accepter 🤝', 'Aksepte 🤝', 'Accept 🤝',
+                                  'Aceptar 🤝'))),
                         if (status == 'pending' && isCreator)
                           Text(
                               _tr('En attente de l’autre…',
-                                  'N ap tann lòt la…'),
+                                  'N ap tann lòt la…',
+                                  'Waiting for the other person…',
+                                  'Esperando a la otra persona…'),
                               style: TextStyle(color: sub, fontSize: 12.5)),
                         if (status == 'accepted')
                           FilledButton(
@@ -636,11 +649,12 @@ class KenPromiseCard extends StatelessWidget {
                               style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFF16A34A),
                                   foregroundColor: Colors.white),
-                              child: const Text('Tenue ✅')),
+                              child: Text(_tr('Tenue ✅', 'Kenbe ✅', 'Kept ✅',
+                                  'Cumplida ✅'))),
                         TextButton(
                             onPressed: () => act('cancelled'),
                             style: TextButton.styleFrom(foregroundColor: sub),
-                            child: const Text('Annuler')),
+                            child: Text(_tr('Annuler', 'Anile', 'Cancel', 'Cancelar'))),
                       ]),
                     ),
                 ],
@@ -701,8 +715,13 @@ class KenChecklistCard extends StatelessWidget {
                       snap.hasError
                           ? kenFeatureError(snap.error!)
                           : snap.connectionState == ConnectionState.waiting
-                              ? 'Chargement…'
-                              : 'Aucun élément — ajoute le premier ✨',
+                              ? _tr('Chargement…', 'Chajman…', 'Loading…',
+                                  'Cargando…')
+                              : _tr(
+                                  'Aucun élément — ajoute le premier ✨',
+                                  'Poko gen eleman — ajoute premye a ✨',
+                                  'No items yet — add the first one ✨',
+                                  'Aún no hay elementos — añade el primero ✨'),
                       style: const TextStyle(color: Colors.white70))
                 else
                   for (final r in rows)
@@ -727,7 +746,10 @@ class KenChecklistCard extends StatelessWidget {
                         ? null
                         : () async {
                             final label = await _askText(
-                                context, 'Ajouter', 'Nouvel élément',
+                                context,
+                                _tr('Ajouter', 'Ajoute', 'Add', 'Añadir'),
+                                _tr('Nouvel élément', 'Nouvo eleman',
+                                    'New item', 'Nuevo elemento'),
                                 dark: dark);
                             if (label != null && label.trim().isNotEmpty) {
                               try {
@@ -742,7 +764,7 @@ class KenChecklistCard extends StatelessWidget {
                           },
                     style: TextButton.styleFrom(foregroundColor: Colors.white),
                     icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Ajouter'),
+                    label: Text(_tr('Ajouter', 'Ajoute', 'Add', 'Añadir')),
                   ),
                 ),
               ],
@@ -828,8 +850,13 @@ Color _fg(bool dark) => dark ? Colors.white : const Color(0xFF111114);
 Color _sub(bool dark) => dark ? Colors.white70 : const Color(0xFF5A5A63);
 const _blue = Color(0xFF2563EB);
 String get _lang => AppSettings.instance.language.value;
-String _tr(String fr, String ht, [String? en, String? es]) =>
-    switch (_lang) { 'ht' => ht, 'en' => en ?? fr, 'es' => es ?? fr, _ => fr };
+String _tr(String fr, String ht, String en, String es) =>
+    switch (_lang) { 'ht' => ht, 'en' => en, 'es' => es, _ => fr };
+
+/// Menm _tr 4 lang la pou lòt fichye Travay C yo (chat, profil):
+/// fr/ht/en/es obligatwa, okenn tonbe fransè an silans.
+String kenTr4(String fr, String ht, String en, String es) =>
+    _tr(fr, ht, en, es);
 
 Future<T?> _sheet<T>(BuildContext context, bool dark, WidgetBuilder builder) =>
     safeShowModalBottomSheet<T>(
@@ -970,6 +997,34 @@ Future<({int day, int month})?> _pickDayMonth(BuildContext context, bool dark,
     'Novembre',
     'Décembre'
   ];
+  const monthsEn = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December'
+  ];
+  const monthsEs = [
+    'Enero',
+    'Febrero',
+    'Marzo',
+    'Abril',
+    'Mayo',
+    'Junio',
+    'Julio',
+    'Agosto',
+    'Septiembre',
+    'Octubre',
+    'Noviembre',
+    'Diciembre'
+  ];
   const monthsHt = [
     'Janvye',
     'Fevriye',
@@ -1002,7 +1057,9 @@ Future<({int day, int month})?> _pickDayMonth(BuildContext context, bool dark,
                             '🎂 ${_tr('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños')}',
                             dark,
                             _tr('Jour et mois seulement, sans année',
-                                'Jou ak mwa sèlman, san ane')),
+                                'Jou ak mwa sèlman, san ane',
+                                'Day and month only, no year',
+                                'Solo día y mes, sin año')),
                         Row(children: [
                           Expanded(
                               child: DropdownButtonFormField<int>(
@@ -1030,9 +1087,12 @@ Future<({int day, int month})?> _pickDayMonth(BuildContext context, bool dark,
                                     for (var i = 1; i <= 12; i++)
                                       DropdownMenuItem(
                                           value: i,
-                                          child: Text(_lang == 'ht'
-                                              ? monthsHt[i - 1]
-                                              : monthsFr[i - 1]))
+                                          child: Text(switch (_lang) {
+                                            'ht' => monthsHt[i - 1],
+                                            'en' => monthsEn[i - 1],
+                                            'es' => monthsEs[i - 1],
+                                            _ => monthsFr[i - 1],
+                                          }))
                                   ],
                                   onChanged: (v) => setLocal(() {
                                         m = v ?? m;
@@ -1140,7 +1200,10 @@ Future<DateTime?> _pickDateWheels(BuildContext context, bool dark, String title,
                                     initialValue: mm,
                                     dropdownColor: _bg(dark),
                                     style: TextStyle(color: _fg(dark)),
-                                    decoration: _dec('Minutes', dark),
+                                    decoration: _dec(
+                                        _tr('Minutes', 'Minit', 'Minutes',
+                                            'Minutos'),
+                                        dark),
                                     items: [
                                       for (var i = 0; i < 60; i += 5)
                                         DropdownMenuItem(
@@ -1208,10 +1271,13 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 child: Align(
                     alignment: Alignment.centerLeft,
                     child: _sheetTitle(
-                        '✨ Moments & plus',
+                        _tr('✨ Moments & plus', '✨ Moman & plis',
+                            '✨ Moments & more', '✨ Momentos y más'),
                         dark,
                         _tr('Des moments à vivre à deux',
-                            'Moman pou viv a de')))),
+                            'Moman pou viv a de',
+                            'Moments to share together',
+                            'Momentos para vivir en pareja')))),
             _tile(
                 dark,
                 0,
@@ -1219,7 +1285,9 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 const Color(0xFFDB2777),
                 'Gratter pou wè',
                 _tr('Texte ou photo secrète à gratter',
-                    'Tèks oswa foto sekrè pou grate'), () async {
+                    'Tèks oswa foto sekrè pou grate',
+                    'Secret text or photo to scratch',
+                    'Texto o foto secreta para raspar'), () async {
               final r = await _scratchForm(sheetCtx, dark);
               if (r != null && sheetCtx.mounted) {
                 await run(sheetCtx, () async {
@@ -1239,7 +1307,10 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 Icons.mail_rounded,
                 const Color(0xFF2563EB),
                 'Lèt ki Respire',
-                _tr('Lettre dans une enveloppe animée', 'Lèt nan anvlòp anime'),
+                _tr('Lettre dans une enveloppe animée',
+                    'Lèt nan anvlòp anime',
+                    'Letter in an animated envelope',
+                    'Carta en un sobre animado'),
                 () async {
               final r = await _letterForm(sheetCtx, dark);
               if (r != null && sheetCtx.mounted) {
@@ -1256,7 +1327,8 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 Icons.handshake_rounded,
                 const Color(0xFF22C55E),
                 'Kat Pwomès',
-                _tr('Promesse partagée à tenir', 'Pwomès pataje pou kenbe'),
+                _tr('Promesse partagée à tenir', 'Pwomès pataje pou kenbe',
+                    'Shared promise to keep', 'Promesa compartida que cumplir'),
                 () async {
               final r = await _promiseForm(sheetCtx, dark);
               if (r != null && sheetCtx.mounted) {
@@ -1273,7 +1345,9 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 Icons.checklist_rounded,
                 const Color(0xFF0EA5E9),
                 'Lis a Koche Live',
-                _tr('Liste partagée en temps réel', 'Lis pataje an tan reyèl'),
+                _tr('Liste partagée en temps réel', 'Lis pataje an tan reyèl',
+                    'Shared list in real time',
+                    'Lista compartida en tiempo real'),
                 () async {
               final r = await _checklistForm(sheetCtx, dark);
               if (r != null && sheetCtx.mounted) {
@@ -1290,7 +1364,8 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 const Color(0xFFF59E0B),
                 'Chronologie',
                 _tr('Vos souvenirs, événement par événement',
-                    'Souvenir nou yo'),
+                    'Souvenir nou yo', 'Your memories, event by event',
+                    'Vuestros recuerdos, evento a evento'),
                 () => showKenTimelineSheet(sheetCtx,
                     conversationId: conversationId,
                     dark: dark,
@@ -1313,7 +1388,9 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 const Color(0xFF8B7CF0),
                 'Anbyans 24h',
                 _tr('Pluie, étoiles ou confettis pendant 24h',
-                    'Lapli, zetwal oswa konfeti 24h'),
+                    'Lapli, zetwal oswa konfeti 24h',
+                    'Rain, stars or confetti for 24h',
+                    'Lluvia, estrellas o confeti durante 24h'),
                 () => showKenAmbianceSheet(sheetCtx,
                     conversationId: conversationId, dark: dark)),
             StreamBuilder<Map<String, dynamic>?>(
@@ -1326,10 +1403,12 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                     6,
                     Icons.cake_rounded,
                     const Color(0xFFF472B6),
-                    'Anivèsè',
+                    _tr('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños'),
                     date == null
                         ? _tr('Date anniversaire de la discussion',
-                            'Dat anivèsè diskisyon an')
+                            'Dat anivèsè diskisyon an',
+                            'Conversation anniversary date',
+                            'Fecha de aniversario de la conversación')
                         : '🎂 ${kenAnniversaryLabel(date.day, date.month)} • '
                             '${_tr('Modifier', 'Modifye', 'Edit', 'Editar')}',
                     () async {
@@ -1340,7 +1419,13 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                     await KenFeatures.instance.setAnniversary(
                         conversationId, DateTime(2000, r.month, r.day));
                     if (sheetCtx.mounted) {
-                      _snack(sheetCtx, '🎂 Anivèsè enregistré !');
+                      _snack(
+                          sheetCtx,
+                          _tr(
+                              '🎂 Anniversaire enregistré !',
+                              '🎂 Anivèsè anrejistre !',
+                              '🎂 Birthday saved!',
+                              '🎂 ¡Cumpleaños guardado!'));
                     }
                   } catch (e) {
                     if (sheetCtx.mounted) {
@@ -1357,7 +1442,9 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 const Color(0xFFF5B841),
                 'Moments Or',
                 _tr('Tes messages en or, appui long pour marquer',
-                    'Mesaj lò w yo, peze lontan pou make'),
+                    'Mesaj lò w yo, peze lontan pou make',
+                    'Your golden messages, long-press to mark one',
+                    'Tus mensajes de oro, mantén pulsado para marcar'),
                 () => showKenGoldenSheet(sheetCtx,
                     conversationId: conversationId,
                     dark: dark,
@@ -1373,11 +1460,19 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 8,
                 Icons.pin_drop_rounded,
                 const Color(0xFFEF4444),
-                'Pin sur Photo',
+                _tr('Pin sur Photo', 'Pin sou Foto', 'Photo Pin',
+                    'Pin en la foto'),
                 _tr('Appui long sur une photo → Pin',
-                    'Peze lontan sou foto → Pin'),
+                    'Peze lontan sou foto → Pin',
+                    'Long-press a photo → Pin',
+                    'Mantén pulsada una foto → Pin'),
                 () => _snack(
-                    sheetCtx, '📍 Appui long sur une photo, puis « Pin »')),
+                    sheetCtx,
+                    _tr(
+                        '📍 Appui long sur une photo, puis « Pin »',
+                        '📍 Peze lontan sou yon foto, apre « Pin »',
+                        '📍 Long-press a photo, then « Pin »',
+                        '📍 Mantén pulsada una foto y luego « Pin »'))),
             const SizedBox(height: 16),
           ]))));
   return sent;
@@ -1407,19 +1502,23 @@ Future<({String text, List<int>? bytes, String ext})?> _scratchForm(
                             '✨ Gratter pou wè',
                             dark,
                             _tr('Aperçu avant envoi, voile à gratter chez l’autre',
-                                'Aperçu anvan voye, lòt la grate l')),
+                                'Aperçu anvan voye, lòt la grate l',
+                                'Preview before sending, the other person scratches it',
+                                'Vista previa antes de enviar, la otra persona lo raspa')),
                         SegmentedButton<bool>(
                             segments: [
                               ButtonSegment(
                                   value: false,
                                   icon: const Icon(Icons.text_fields),
                                   label:
-                                      Text(_tr('Texte secret', 'Tèks sekrè'))),
+                                      Text(_tr('Texte secret', 'Tèks sekrè', 'Secret text',
+                                          'Texto secreto'))),
                               ButtonSegment(
                                   value: true,
                                   icon: const Icon(Icons.photo_rounded),
                                   label:
-                                      Text(_tr('Photo secrète', 'Foto sekrè'))),
+                                      Text(_tr('Photo secrète', 'Foto sekrè', 'Secret photo',
+                                          'Foto secreta'))),
                             ],
                             selected: {
                               photo
@@ -1456,18 +1555,23 @@ Future<({String text, List<int>? bytes, String ext})?> _scratchForm(
                               },
                               icon: const Icon(Icons.photo_library_rounded),
                               label: Text(bytes == null
-                                  ? _tr('Choisir la photo', 'Chwazi foto a')
+                                  ? _tr('Choisir la photo', 'Chwazi foto a',
+                                      'Choose the photo', 'Elegir la foto')
                                   : _tr('Photo choisie ✓ — changer',
-                                      'Foto chwazi ✓ — chanje'))),
+                                      'Foto chwazi ✓ — chanje',
+                                      'Photo chosen ✓ — change',
+                                      'Foto elegida ✓ — cambiar'))),
                           const SizedBox(height: 12),
                         ],
                         _field(
                             ctrl,
                             photo
-                                ? _tr(
-                                    'Légende (optionnel)', 'Lejand (opsyonèl)')
-                                : _tr(
-                                    'Ton message secret…', 'Mesaj sekrè w la…'),
+                                ? _tr('Légende (optionnel)',
+                                    'Lejand (opsyonèl)', 'Caption (optional)',
+                                    'Leyenda (opcional)')
+                                : _tr('Ton message secret…',
+                                    'Mesaj sekrè w la…', 'Your secret message…',
+                                    'Tu mensaje secreto…'),
                             dark,
                             maxLines: 3),
                         // Aperçu A
@@ -1492,7 +1596,10 @@ Future<({String text, List<int>? bytes, String ext})?> _scratchForm(
                         const SizedBox(height: 14),
                         _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
                           if (photo && bytes == null) {
-                            _snack(ctx, 'Choisis une photo');
+                            _snack(
+                                ctx,
+                                _tr('Choisis une photo', 'Chwazi yon foto',
+                                    'Choose a photo', 'Elige una foto'));
                             return;
                           }
                           if (!photo && ctrl.text.trim().isEmpty) return;
@@ -1509,11 +1616,18 @@ Future<({String title, String text, String template})?> _letterForm(
     BuildContext context, bool dark) {
   final title = TextEditingController(), text = TextEditingController();
   var template = 'secret';
-  const models = [
-    ('anniversaire', '🎂 Anniversaire'),
-    ('desole', '🙏 Désolé'),
-    ('felicitations', '🎉 Félicitations'),
-    ('secret', '🤫 Secret')
+  final models = [
+    (
+      'anniversaire',
+      _tr('🎂 Anniversaire', '🎂 Anivèsè', '🎂 Birthday', '🎂 Cumpleaños')
+    ),
+    ('desole', _tr('🙏 Désolé', '🙏 Padon', '🙏 Sorry', '🙏 Perdón')),
+    (
+      'felicitations',
+      _tr('🎉 Félicitations', '🎉 Felisitasyon', '🎉 Congratulations',
+          '🎉 Felicidades')
+    ),
+    ('secret', _tr('🤫 Secret', '🤫 Sekrè', '🤫 Secret', '🤫 Secreto'))
   ];
   return _sheet(
       context,
@@ -1556,7 +1670,10 @@ Future<({String title, String text, String template})?> _letterForm(
                         const SizedBox(height: 14),
                         _field(title, _tr('Titre', 'Tit', 'Title', 'Título'),
                             dark),
-                        _field(text, _tr('Écris ta lettre…', 'Ekri lèt ou a…'),
+                        _field(
+                            text,
+                            _tr('Écris ta lettre…', 'Ekri lèt ou a…',
+                                'Write your letter…', 'Escribe tu carta…'),
                             dark,
                             maxLines: 6),
                         _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
@@ -1589,26 +1706,35 @@ Future<({String title, String detail, DateTime? deadline})?> _promiseForm(
                       children: [
                         _handle(dark),
                         _sheetTitle('🤝 Kat Pwomès', dark),
-                        _field(title, _tr('Titre / Promesse', 'Tit / Pwomès'),
+                        _field(
+                            title,
+                            _tr('Titre / Promesse', 'Tit / Pwomès',
+                                'Title / Promise', 'Título / Promesa'),
                             dark,
                             autofocus: true),
                         _field(
                             detail,
-                            _tr('Détails (optionnel)', 'Detay (opsyonèl)'),
+                            _tr('Détails (optionnel)', 'Detay (opsyonèl)',
+                                'Details (optional)', 'Detalles (opcional)'),
                             dark,
                             maxLines: 3),
                         OutlinedButton.icon(
                             style: _outlineStyle(dark),
                             onPressed: () async {
                               final d = await _pickDateWheels(
-                                  ctx, dark, '📅 Échéance',
+                                  ctx,
+                                  dark,
+                                  _tr('📅 Échéance', '📅 Dat limit',
+                                      '📅 Deadline', '📅 Fecha límite'),
                                   withTime: true);
                               if (d != null) setLocal(() => deadline = d);
                             },
                             icon: const Icon(Icons.calendar_month_rounded),
                             label: Text(deadline == null
                                 ? _tr('Échéance (optionnel)',
-                                    'Dat limit (opsyonèl)')
+                                    'Dat limit (opsyonèl)',
+                                    'Deadline (optional)',
+                                    'Fecha límite (opcional)')
                                 : kenFormatDue(deadline!))),
                         const SizedBox(height: 14),
                         _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
@@ -1650,7 +1776,7 @@ Future<({String title, List<String> items})?> _checklistForm(
                             Expanded(
                                 child: _field(
                                     items[i],
-                                    '${_tr('Élément', 'Eleman')} ${i + 1}',
+                                    '${_tr('Élément', 'Eleman', 'Item', 'Elemento')} ${i + 1}',
                                     dark)),
                             IconButton(
                                 icon: Icon(Icons.remove_circle_outline,
@@ -1832,7 +1958,9 @@ Future<void> showKenGoldenSheet(BuildContext context,
                         '⭐ Moments Or',
                         dark,
                         _tr('Appui long sur un message pour le marquer en or',
-                            'Peze lontan sou yon mesaj pou make l an lò')),
+                            'Peze lontan sou yon mesaj pou make l an lò',
+                            'Long-press a message to mark it golden',
+                            'Mantén pulsado un mensaje para marcarlo en oro')),
                     Flexible(
                       child: StreamBuilder<List<Map<String, dynamic>>>(
                         stream: KenFeatures.instance
@@ -1843,8 +1971,11 @@ Future<void> showKenGoldenSheet(BuildContext context,
                             return Padding(
                               padding: const EdgeInsets.all(24),
                               child: Text(
-                                  _tr('Aucun Moment Or pour le moment.\nAppui long sur un message → « Moment Or » ⭐',
-                                      'Poko gen Moment Or.\nPeze lontan sou yon mesaj → « Moment Or » ⭐'),
+                                  _tr(
+                                      'Aucun Moment Or pour le moment.\nAppui long sur un message → « Moment Or » ⭐',
+                                      'Poko gen Moment Or.\nPeze lontan sou yon mesaj → « Moment Or » ⭐',
+                                      'No Moment Or yet.\nLong-press a message → « Moment Or » ⭐',
+                                      'Aún no hay Moment Or.\nMantén pulsado un mensaje → « Moment Or » ⭐'),
                                   textAlign: TextAlign.center,
                                   style: TextStyle(color: _sub(dark))),
                             );
@@ -1921,7 +2052,8 @@ Future<void> showKenTimelineSheet(BuildContext context,
       _snack(
           sheetCtx,
           _tr('Ouvre la discussion pour sauter',
-              'Louvri diskisyon an pou sote'));
+              'Louvri diskisyon an pou sote', 'Open the conversation to jump',
+              'Abre la conversación para saltar'));
       return;
     }
     Navigator.pop(sheetCtx);
@@ -1970,13 +2102,29 @@ Future<void> showKenTimelineSheet(BuildContext context,
                                                 children: [
                                                   _handle(dark),
                                                   _sheetTitle(
-                                                      '✨ Nouveau souvenir',
+                                                      _tr(
+                                                          '✨ Nouveau souvenir',
+                                                          '✨ Nouvo souvenir',
+                                                          '✨ New memory',
+                                                          '✨ Nuevo recuerdo'),
                                                       dark),
-                                                  _field(title,
-                                                      'Titre du souvenir', dark,
+                                                  _field(
+                                                      title,
+                                                      _tr(
+                                                          'Titre du souvenir',
+                                                          'Tit souvenir la',
+                                                          'Memory title',
+                                                          'Título del recuerdo'),
+                                                      dark,
                                                       autofocus: true),
-                                                  _field(note,
-                                                      'Note (optionnel)', dark,
+                                                  _field(
+                                                      note,
+                                                      _tr(
+                                                          'Note (optionnel)',
+                                                          'Nòt (opsyonèl)',
+                                                          'Note (optional)',
+                                                          'Nota (opcional)'),
+                                                      dark,
                                                       maxLines: 2),
                                                   OutlinedButton.icon(
                                                       style:
@@ -1986,7 +2134,11 @@ Future<void> showKenTimelineSheet(BuildContext context,
                                                             await _pickDateWheels(
                                                                 ctx,
                                                                 dark,
-                                                                '📅 Date');
+                                                                _tr(
+                                                                    '📅 Date',
+                                                                    '📅 Dat',
+                                                                    '📅 Date',
+                                                                    '📅 Fecha'));
                                                         if (d != null)
                                                           setLocal(
                                                               () => at = d);
@@ -1994,10 +2146,14 @@ Future<void> showKenTimelineSheet(BuildContext context,
                                                       icon: const Icon(Icons
                                                           .calendar_month_rounded),
                                                       label: Text(at == null
-                                                          ? 'Date (aujourd’hui)'
+                                                          ? _tr(
+                                                              'Date (aujourd’hui)',
+                                                              'Dat (jodi a)',
+                                                              'Date (today)',
+                                                              'Fecha (hoy)')
                                                           : '${at!.day}/${at!.month}/${at!.year}')),
                                                   const SizedBox(height: 14),
-                                                  _primary('Ajouter', () {
+                                                  _primary(_tr('Ajouter', 'Ajoute', 'Add', 'Añadir'), () {
                                                     if (title.text
                                                         .trim()
                                                         .isEmpty) return;
@@ -2065,7 +2221,11 @@ Future<void> showKenTimelineSheet(BuildContext context,
                                 return Padding(
                                     padding: const EdgeInsets.all(24),
                                     child: Text(
-                                        'Aucun souvenir pour le moment.\nAppuie sur + pour ajouter le premier ✨',
+                                        _tr(
+                                            'Aucun souvenir pour le moment.\nAppuie sur + pour ajouter le premier ✨',
+                                            'Poko gen souvenir.\nPeze + pou ajoute premye a ✨',
+                                            'No memories yet.\nTap + to add the first one ✨',
+                                            'Aún no hay recuerdos.\nToca + para añadir el primero ✨'),
                                         textAlign: TextAlign.center,
                                         style: TextStyle(color: _sub(dark))));
                               }
@@ -2160,45 +2320,61 @@ class _KenAmbianceSheetBodyState extends State<_KenAmbianceSheetBody> {
   @override
   Widget build(BuildContext context) {
     final dark = widget.dark;
-    const options = <(String?, String, String, List<Color>)>[
+    final options = <(String?, String, String, List<Color>)>[
       (
         'pluie',
-        '🌧️ Pluie',
-        'Pluie douce',
-        [Color(0xFF3B82F6), Color(0xFF1E3A8A)]
+        _tr('🌧️ Pluie', '🌧️ Lapli', '🌧️ Rain', '🌧️ Lluvia'),
+        _tr('Pluie douce', 'Lapli dous', 'Gentle rain', 'Lluvia suave'),
+        const [Color(0xFF3B82F6), Color(0xFF1E3A8A)]
       ),
       (
         'nuit_etoilee',
-        '✨ Étoiles',
-        'Nuit étoilée',
-        [Color(0xFF312E81), Color(0xFF0F172A)]
+        _tr('✨ Étoiles', '✨ Zetwal', '✨ Stars', '✨ Estrellas'),
+        _tr('Nuit étoilée', 'Nwit zetwal', 'Starry night', 'Noche estrellada'),
+        const [Color(0xFF312E81), Color(0xFF0F172A)]
       ),
-      ('fete', '🎉 Confettis', 'Fête', [Color(0xFFDB2777), Color(0xFFF59E0B)]),
+      (
+        'fete',
+        _tr('🎉 Confettis', '🎉 Konfeti', '🎉 Confetti', '🎉 Confeti'),
+        _tr('Fête', 'Fèt', 'Party', 'Fiesta'),
+        const [Color(0xFFDB2777), Color(0xFFF59E0B)]
+      ),
       (
         'golden_hour',
-        '🌅 Golden Hour',
-        'Lumière dorée',
-        [Color(0xFFF59E0B), Color(0xFFDB2777)]
+        _tr('🌅 Heure dorée', '🌅 Lè lò', '🌅 Golden Hour', '🌅 Hora dorada'),
+        _tr('Lumière dorée', 'Limyè lò', 'Golden light', 'Luz dorada'),
+        const [Color(0xFFF59E0B), Color(0xFFDB2777)]
       ),
       (
         'rose',
-        '🌸 Rose',
-        'Pétales roses',
-        [Color(0xFFF9A8D4), Color(0xFFDB2777)]
+        _tr('🌸 Rose', '🌸 Woz', '🌸 Pink', '🌸 Rosa'),
+        _tr('Pétales roses', 'Petèl woz', 'Pink petals', 'Pétalos rosas'),
+        const [Color(0xFFF9A8D4), Color(0xFFDB2777)]
       ),
       (
         'neige',
-        '❄️ Neige',
-        'Neige douce',
-        [Color(0xFFBAE6FD), Color(0xFF60A5FA)]
+        _tr('❄️ Neige', '❄️ Nèj', '❄️ Snow', '❄️ Nieve'),
+        _tr('Neige douce', 'Nèj dous', 'Gentle snow', 'Nieve suave'),
+        const [Color(0xFFBAE6FD), Color(0xFF60A5FA)]
       ),
-      ('ocean', '🌊 Océan', 'Vagues', [Color(0xFF06B6D4), Color(0xFF1D4ED8)]),
-      ('foret', '🌿 Forêt', 'Feuilles', [Color(0xFF34D399), Color(0xFF065F46)]),
+      (
+        'ocean',
+        _tr('🌊 Océan', '🌊 Oseyan', '🌊 Ocean', '🌊 Océano'),
+        _tr('Vagues', 'Vag', 'Waves', 'Olas'),
+        const [Color(0xFF06B6D4), Color(0xFF1D4ED8)]
+      ),
+      (
+        'foret',
+        _tr('🌿 Forêt', '🌿 Forè', '🌿 Forest', '🌿 Bosque'),
+        _tr('Feuilles', 'Fèy', 'Leaves', 'Hojas'),
+        const [Color(0xFF34D399), Color(0xFF065F46)]
+      ),
       (
         null,
-        '🚫 Retirer',
-        'Retirer l’ambiance',
-        [Color(0xFF9CA3AF), Color(0xFF4B5563)]
+        _tr('🚫 Retirer', '🚫 Retire', '🚫 Remove', '🚫 Quitar'),
+        _tr('Retirer l’ambiance', 'Retire anbyans lan', 'Remove the ambiance',
+            'Quitar el ambiente'),
+        const [Color(0xFF9CA3AF), Color(0xFF4B5563)]
       ),
     ];
     return SafeArea(
@@ -2221,7 +2397,9 @@ class _KenAmbianceSheetBodyState extends State<_KenAmbianceSheetBody> {
                           dark,
                           activeId == null || expires == null
                               ? _tr('Partagée avec l’autre pendant 24h',
-                                  'Pataje ak lòt la pandan 24h')
+                                  'Pataje ak lòt la pandan 24h',
+                                  'Shared with the other person for 24h',
+                                  'Compartido con la otra persona durante 24h')
                               : '${_tr('Active', 'Aktif', 'Active', 'Activa')} • '
                                   '${_tr('reste', 'rete', 'left', 'quedan')} '
                                   '${kenAmbianceRemaining(expires, DateTime.now())}'))),
@@ -2555,10 +2733,13 @@ Future<void> showKenPhotoPins(BuildContext context,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 _handle(dark),
                 _sheetTitle(
-                    '📍 Pin sur Photo',
+                    _tr('📍 Pin sur Photo', '📍 Pin sou Foto', '📍 Photo Pin',
+                        '📍 Pin en la foto'),
                     dark,
                     _tr('Touche la photo pour poser un pin, touche un pin pour le lire',
-                        'Tape foto a pou mete pin, tape yon pin pou li l')),
+                        'Tape foto a pou mete pin, tape yon pin pou li l',
+                        'Tap the photo to drop a pin, tap a pin to read it',
+                        'Toca la foto para poner un pin, toca un pin para leerlo')),
                 StreamBuilder<List<Map<String, dynamic>>>(
                     stream: KenFeatures.instance.pinsStream(message.id),
                     builder: (context, snap) {
@@ -2578,9 +2759,13 @@ Future<void> showKenPhotoPins(BuildContext context,
                               onTapDown: (details) async {
                                 final dx = details.localPosition.dx / w;
                                 final dy = details.localPosition.dy / h;
-                                final note = await _askText(sheetCtx, '📍 Pin',
-                                    _tr('Ton commentaire…', 'Kòmantè w la…'),
-                                    maxLines: 2, dark: dark);
+                                final note = await _askText(
+                                    sheetCtx,
+                                    '📍 Pin',
+                                    _tr('Ton commentaire…', 'Kòmantè w la…',
+                                        'Your comment…', 'Tu comentario…'),
+                                    maxLines: 2,
+                                    dark: dark);
                                 if (note == null) return;
                                 try {
                                   await KenFeatures.instance.addPin(
@@ -2641,8 +2826,11 @@ Future<void> showKenPhotoPins(BuildContext context,
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: Text(
-                                _tr('Aucun pin pour le moment — touche la photo pour poser le premier 📍',
-                                    'Poko gen pin — tape foto a pou mete premye a 📍'),
+                                _tr(
+                                    'Aucun pin pour le moment — touche la photo pour poser le premier 📍',
+                                    'Poko gen pin — tape foto a pou mete premye a 📍',
+                                    'No pins yet — tap the photo to drop the first one 📍',
+                                    'Aún no hay pins — toca la foto para poner el primero 📍'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: _sub(dark))),
                           ),
@@ -2747,13 +2935,14 @@ const kenAuraColors = <String, List<Color>>{
 };
 String kenAuraLabel(String? id) => switch (id) {
       'gold' => _tr('Or', 'Lò', 'Gold', 'Oro'),
-      'rose' => 'Rose',
-      'violet' => 'Violet',
+      'rose' => _tr('Rose', 'Woz', 'Pink', 'Rosa'),
+      'violet' => _tr('Violet', 'Vyolè', 'Purple', 'Violeta'),
       'bleu' => _tr('Bleu', 'Ble', 'Blue', 'Azul'),
       'emeraude' => _tr('Émeraude', 'Emwòd', 'Emerald', 'Esmeralda'),
       'corail' => _tr('Corail', 'Koray', 'Coral', 'Coral'),
       'arc_en_ciel' => _tr('Arc-en-ciel', 'Lakansyèl', 'Rainbow', 'Arcoíris'),
-      _ => _tr('Choisir ton aura', 'Chwazi aura w'),
+      _ => _tr('Choisir ton aura', 'Chwazi aura w', 'Choose your aura',
+          'Elige tu aura'),
     };
 
 class KenBioText extends StatelessWidget {
@@ -2866,7 +3055,9 @@ class KenUniverseSection extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
           padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
-          child: Text('✨ Mon univers',
+          child: Text(
+              _tr('✨ Mon univers', '✨ Inivè mwen', '✨ My universe',
+                  '✨ Mi universo'),
               style: TextStyle(
                   fontFamily: 'serif',
                   fontSize: 17,
@@ -2892,10 +3083,17 @@ class KenUniverseSection extends StatelessWidget {
                         backgroundColor: _blue.withValues(alpha: .16),
                         child: const Icon(Icons.auto_awesome_rounded,
                             color: _blue)),
-                    title: Text(_tr('Gérer mon univers', 'Jere inivè m'),
+                    title: Text(
+                        _tr('Gérer mon univers', 'Jere inivè m',
+                            'Manage my universe', 'Gestionar mi universo'),
                         style: TextStyle(
                             color: _fg(dark), fontWeight: FontWeight.w700)),
-                    subtitle: Text('Bio • Aura • Photos • Anivèsè',
+                    subtitle: Text(
+                        _tr(
+                            'Bio • Aura • Photos • Anniversaire',
+                            'Bio • Aura • Foto • Anivèsè',
+                            'Bio • Aura • Photos • Birthday',
+                            'Biografía • Aura • Fotos • Cumpleaños'),
                         style: TextStyle(color: _sub(dark))),
                     trailing: Icon(Icons.chevron_right, color: _sub(dark)),
                     onTap: () => _manageUniverse(context)),
@@ -2905,10 +3103,13 @@ class KenUniverseSection extends StatelessWidget {
                             const Color(0xFFF59E0B).withValues(alpha: .16),
                         child: const Icon(Icons.emoji_events_rounded,
                             color: Color(0xFFF59E0B))),
-                    title: Text('Badges',
+                    title: Text(
+                        _tr('Badges', 'Badj', 'Badges', 'Insignias'),
                         style: TextStyle(
                             color: _fg(dark), fontWeight: FontWeight.w700)),
-                    subtitle: Text(_tr('Ta collection', 'Koleksyon w'),
+                    subtitle: Text(
+                        _tr('Ta collection', 'Koleksyon w', 'Your collection',
+                            'Tu colección'),
                         style: TextStyle(color: _sub(dark))),
                     trailing: Icon(Icons.chevron_right, color: _sub(dark)),
                     onTap: () => _badgesSheet(context)),
@@ -2917,7 +3118,9 @@ class KenUniverseSection extends StatelessWidget {
                       leading: const BirthdaySparkle(
                           child: Text('🎂', style: TextStyle(fontSize: 22))),
                       title: Text(
-                          _tr('Anniversaire bientôt !', 'Anivèsè prèt !'),
+                          _tr('Anniversaire bientôt !', 'Anivèsè prèt !',
+                              'Birthday coming soon!',
+                              '¡Cumpleaños pronto!'),
                           style: TextStyle(
                               color: _fg(dark), fontWeight: FontWeight.w700)),
                       subtitle: Text('$bDay/$bMonth',
@@ -2954,9 +3157,20 @@ class KenUniverseSection extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
                   child: Align(
                       alignment: Alignment.centerLeft,
-                      child: _sheetTitle('✨ Mon univers', dark))),
-              _tile(dark, 0, Icons.edit_note_rounded, _blue, 'Bio',
-                  bio.isEmpty ? _tr('Ajouter une bio', 'Ajoute yon bio') : bio,
+                      child: _sheetTitle(
+                          _tr('✨ Mon univers', '✨ Inivè mwen',
+                              '✨ My universe', '✨ Mi universo'),
+                          dark))),
+              _tile(
+                  dark,
+                  0,
+                  Icons.edit_note_rounded,
+                  _blue,
+                  _tr('Bio', 'Bio', 'Bio', 'Biografía'),
+                  bio.isEmpty
+                      ? _tr('Ajouter une bio', 'Ajoute yon bio', 'Add a bio',
+                          'Añadir una biografía')
+                      : bio,
                   () async {
                 final ctrl = TextEditingController(text: bio);
                 final ok = await _sheet<bool>(
@@ -2973,16 +3187,26 @@ class KenUniverseSection extends StatelessWidget {
                                 children: [
                                   _handle(dark),
                                   _sheetTitle(
-                                      'Bio', dark, '160 caractères max'),
+                                      _tr('Bio', 'Bio', 'Bio', 'Biografía'),
+                                      dark,
+                                      _tr(
+                                          '160 caractères max',
+                                          '160 karaktè maksimòm',
+                                          '160 characters max',
+                                          '160 caracteres máx.')),
                                   _field(
                                       ctrl,
                                       _tr('Dis quelque chose de toi…',
-                                          'Di yon bagay sou ou…'),
+                                          'Di yon bagay sou ou…',
+                                          'Say something about yourself…',
+                                          'Di algo sobre ti…'),
                                       dark,
                                       maxLines: 3,
                                       maxLength: 160,
                                       autofocus: true),
-                                  _primary(_tr('Enregistrer', 'Anrejistre'),
+                                  _primary(
+                                      _tr('Enregistrer', 'Anrejistre', 'Save',
+                                          'Guardar'),
                                       () => Navigator.pop(c2, true)),
                                 ]))));
                 if (ok == true) {
@@ -2992,8 +3216,13 @@ class KenUniverseSection extends StatelessWidget {
                   if (ctx.mounted) Navigator.pop(ctx);
                 }
               }),
-              _tile(dark, 1, Icons.circle_outlined, const Color(0xFFF5B841),
-                  'Bag Aura', kenAuraLabel(aura), () async {
+              _tile(
+                  dark,
+                  1,
+                  Icons.circle_outlined,
+                  const Color(0xFFF5B841),
+                  _tr('Anneau Aura', 'Bag Aura', 'Aura Ring', 'Anillo Aura'),
+                  kenAuraLabel(aura), () async {
                 final choice = await _sheet<String>(
                     ctx,
                     dark,
@@ -3009,7 +3238,10 @@ class KenUniverseSection extends StatelessWidget {
                                       const EdgeInsets.fromLTRB(20, 0, 20, 4),
                                   child: Align(
                                       alignment: Alignment.centerLeft,
-                                      child: _sheetTitle('✨ Bag Aura', dark))),
+                                      child: _sheetTitle(
+                                  _tr('✨ Anneau Aura', '✨ Bag Aura',
+                                      '✨ Aura Ring', '✨ Anillo Aura'),
+                                  dark))),
                               for (final e in kenAuraColors.entries)
                                 ListTile(
                                     leading: Container(
@@ -3040,14 +3272,21 @@ class KenUniverseSection extends StatelessWidget {
                   2,
                   Icons.photo_library_rounded,
                   const Color(0xFFDB2777),
-                  _tr('Photos de profil', 'Foto pwofil'),
+                  _tr('Photos de profil', 'Foto pwofil', 'Profile photos',
+                      'Fotos de perfil'),
                   '${triptych.length}/3', () async {
                 if (triptych.length >= 3) {
                   // Retire dènye a pou ranplase
                   await KenFeatures.instance
                       .updateProfile({'triptych_urls': triptych.sublist(0, 2)});
                   if (ctx.mounted)
-                    _snack(ctx, 'Photo retirée — ajoute-en une nouvelle');
+                    _snack(
+                        ctx,
+                        _tr(
+                            'Photo retirée — ajoute-en une nouvelle',
+                            'Foto retire — ajoute yon nouvo',
+                            'Photo removed — add a new one',
+                            'Foto eliminada — añade una nueva'));
                   return;
                 }
                 final picked = await ImagePicker().pickImage(
@@ -3076,9 +3315,10 @@ class KenUniverseSection extends StatelessWidget {
                   3,
                   Icons.cake_rounded,
                   const Color(0xFFF472B6),
-                  'Anivèsè',
+                  _tr('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños'),
                   profile?['birthday_day'] == null
-                      ? _tr('Jour et mois de naissance', 'Jou ak mwa nesans')
+                      ? _tr('Jour et mois de naissance', 'Jou ak mwa nesans',
+                          'Day and month of birth', 'Día y mes de nacimiento')
                       : '${profile?['birthday_day']}/${profile?['birthday_month']}',
                   () async {
                 final r = await _pickDayMonth(ctx, dark,
@@ -3098,12 +3338,35 @@ class KenUniverseSection extends StatelessWidget {
 
   Future<void> _badgesSheet(BuildContext context) async {
     final uid = profile?['id']?.toString() ?? '';
-    const catalog = <String, (String, String)>{
-      'premier_moment': ('✨ Premier moment', 'Envoyer ton premier Moment'),
-      'lettre': ('💌 Lettre', 'Envoyer une Lèt ki Respire'),
-      'promesse_tenue': ('🤝 Promesse tenue', 'Tenir une Kat Pwomès'),
-      'streak_7': ('🔥 7 jours', '7 jours de suite avec un ami'),
-      'moment_or': ('⭐ Moment Or', 'Marquer un Moment Or'),
+    final catalog = <String, (String, String)>{
+      'premier_moment': (
+        _tr('✨ Premier moment', '✨ Premye moman', '✨ First moment',
+            '✨ Primer momento'),
+        _tr('Envoyer ton premier Moment', 'Voye premye Moment ou a',
+            'Send your first Moment', 'Envía tu primer Moment')
+      ),
+      'lettre': (
+        _tr('💌 Lettre', '💌 Lèt', '💌 Letter', '💌 Carta'),
+        _tr('Envoyer une Lèt ki Respire', 'Voye yon Lèt ki Respire',
+            'Send a Lèt ki Respire', 'Enviar una Lèt ki Respire')
+      ),
+      'promesse_tenue': (
+        _tr('🤝 Promesse tenue', '🤝 Pwomès kenbe', '🤝 Promise kept',
+            '🤝 Promesa cumplida'),
+        _tr('Tenir une Kat Pwomès', 'Kenbe yon Kat Pwomès',
+            'Keep a Kat Pwomès', 'Cumplir una Kat Pwomès')
+      ),
+      'streak_7': (
+        _tr('🔥 7 jours', '🔥 7 jou', '🔥 7 days', '🔥 7 días'),
+        _tr('7 jours de suite avec un ami', '7 jou youn apre lòt ak yon zanmi',
+            '7 days in a row with a friend',
+            '7 días seguidos con un amigo')
+      ),
+      'moment_or': (
+        '⭐ Moment Or',
+        _tr('Marquer un Moment Or', 'Make yon Moment Or', 'Mark a Moment Or',
+            'Marcar un Moment Or')
+      ),
     };
     await _sheet<void>(
         context,
@@ -3117,7 +3380,10 @@ class KenUniverseSection extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _handle(dark),
-                      _sheetTitle('🏆 Badges', dark),
+                      _sheetTitle(
+                          _tr('🏆 Badges', '🏆 Badj', '🏆 Badges',
+                              '🏆 Insignias'),
+                          dark),
                       StreamBuilder<List<Map<String, dynamic>>>(
                           stream: uid.isEmpty
                               ? null

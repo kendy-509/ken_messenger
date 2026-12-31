@@ -250,7 +250,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                   _Row(
                                     dark: dark,
                                     icon: Icons.emoji_events_rounded,
-                                    label: 'Badges',
+                                    label: kenTr4(
+                                        'Badges', 'Badj', 'Badges', 'Insignias'),
                                     onTap: () => showKenBadgesSheet(context,
                                         dark: dark, profile: profile),
                                   ),
@@ -826,15 +827,15 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 maxLines: 3,
                 maxLength: 160,
                 style: TextStyle(color: fg, fontSize: 16),
-                decoration: decoration('Dis quelque chose de toi…'),
+                decoration: decoration(kenTr4('Dis quelque chose de toi…', 'Di yon bagay sou ou…', 'Say something about yourself…', 'Di algo sobre ti…')),
               ),
-              _editLabel('✨ Bag Aura'),
+              _editLabel('✨ ${kenTr4('Anneau Aura', 'Bag Aura', 'Aura Ring', 'Anillo Aura')}'),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   ChoiceChip(
-                    label: const Text('Aucune'),
+                    label: Text(kenTr4('Aucune', 'Okenn', 'None', 'Ninguno')),
                     selected: _auraId == null,
                     onSelected:
                         _loading ? null : (_) => setState(() => _auraId = null),
@@ -933,7 +934,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                     ),
                 ],
               ),
-              _editLabel('🎂 Anniversaire'),
+              _editLabel('🎂 ${kenTr4('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños')}'),
               Row(
                 children: [
                   Expanded(
@@ -941,7 +942,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                       initialValue: _bDay,
                       dropdownColor: field,
                       style: TextStyle(color: fg, fontSize: 16),
-                      decoration: decoration('Jour'),
+                      decoration: decoration(kenTr4('Jour', 'Jou', 'Day', 'Día')),
                       items: [
                         const DropdownMenuItem<int?>(
                             value: null, child: Text('—')),
@@ -963,7 +964,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                       initialValue: _bMonth,
                       dropdownColor: field,
                       style: TextStyle(color: fg, fontSize: 16),
-                      decoration: decoration('Mois'),
+                      decoration: decoration(kenTr4('Mois', 'Mwa', 'Month', 'Mes')),
                       items: [
                         const DropdownMenuItem<int?>(
                             value: null, child: Text('—')),

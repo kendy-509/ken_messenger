@@ -2616,7 +2616,9 @@ class KenIdentityCard extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  '🎂 $bDay ${_kenMonthName(bMonth!)}',
+                  AppSettings.instance.language.value == 'en'
+                      ? '🎂 ${_kenMonthName(bMonth!)} $bDay'
+                      : '🎂 $bDay ${_kenMonthName(bMonth!)}',
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
