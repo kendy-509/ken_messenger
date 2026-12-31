@@ -285,7 +285,7 @@ class StatusPeopleSheet extends StatelessWidget {
               ),
               if (people.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 34),
+                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 40),
                   child: Text(
                     emptyText,
                     textAlign: TextAlign.center,
@@ -3224,7 +3224,9 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
-          child: FutureBuilder<List<Map<String, dynamic>>>(
+          child: SafeArea(
+            top: false,
+            child: FutureBuilder<List<Map<String, dynamic>>>(
             future: StatusService.instance.repliesFor(_item.id),
             builder: (context, snapshot) {
               final replies = snapshot.data ?? const [];
@@ -3289,11 +3291,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                   ),
                   if (replies.isEmpty)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 18, 24, 34),
+                      padding: const EdgeInsets.fromLTRB(24, 18, 24, 40),
                       child: Text(
                         t('noReplies'),
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFF8A8A93)),
+                        style: const TextStyle(color: Color(0xFF5A5A63), fontWeight: FontWeight.w600),
                       ),
                     )
                   else
@@ -3389,6 +3391,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                 ],
               );
             },
+            ),
           ),
       ),
     ).whenComplete(() {

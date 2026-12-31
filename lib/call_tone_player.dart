@@ -103,18 +103,26 @@ class CallToneSynthesizer {
     return _encodeWavPcm16(samples, sampleRate);
   }
 
-  /// Ti son dous anvoi mesaj (tankou WhatsApp): 2 nòt kout
-  /// ki monte, 110 ms, volim ba. San asset/package.
+  /// Son anvoi mesaj « tok » inik 15% la (frape klè dous),
+  /// mezire sou fichye referans
+  /// 1-Tok-15-Frape-Kle-Dous.mp3: yon sèl nòt ~850 Hz,
+  /// 90 ms, desann eksponansyèl (tau ~24 ms), pik -23,8 dB.
+  /// Sentetizè a repwodui l egzakteman: pik 0,12 × volim
+  /// player a 0,55 = 0,066 (~pik fichye a 0,065). San asset,
+  /// san nouvo package.
   static Uint8List buildSendPopWav() {
-    const durationSec = 0.11;
+    const durationSec = 0.09;
+    const freq = 850.0;
+    const tau = 0.024;
     final totalSamples = (sampleRate * durationSec).round();
     final samples = Int16List(totalSamples);
     for (var i = 0; i < totalSamples; i++) {
       final t = i / sampleRate;
-      final env = _envelope(t, durationSec, 0.006, 0.05);
-      final freq = t < 0.045 ? 880.0 : 1318.5;
+      // Ti atak 2 ms pou frape a klè san klik.
+      final attack = t < 0.002 ? t / 0.002 : 1.0;
+      final env = attack * math.exp(-t / tau);
       final amp = env * math.sin(2 * math.pi * freq * t);
-      samples[i] = (amp * 0.32 * 32767).round().clamp(-32767, 32767);
+      samples[i] = (amp * 0.12 * 32767).round().clamp(-32767, 32767);
     }
     return _encodeWavPcm16(samples, sampleRate);
   }

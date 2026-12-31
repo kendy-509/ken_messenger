@@ -1388,10 +1388,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     const emojis = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
     safeShowModalBottomSheet<void>(
       context: context,
+      // San isScrollControlled, Flutter koupe fèy la a 9/16
+      // ekran an: ba emoji a te kole anlè epi opsyon anba yo
+      // (Sélectionner/Supprimer) te soti anba ekran an. Ak
+      // limit 85% + scroll la, tout menu a anndan ekran an,
+      // anlè tab bar la, menm sou ti ekran.
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

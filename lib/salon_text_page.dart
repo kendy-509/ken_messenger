@@ -1395,119 +1395,129 @@ class _SalonTextPageState extends State<SalonTextPage> {
     const emojis = ['❤️', '😂', '😮', '😢', '🙏', '👍'];
     safeShowModalBottomSheet<void>(
       context: context,
+      // Menm koreksyon ak menu mesaj chat la: san
+      // isScrollControlled, Flutter koupe fèy la a 9/16
+      // ekran an epi opsyon anba yo soti deyò. Limit 85%
+      // + scroll = tout menu a anndan ekran an.
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
       backgroundColor: Colors.transparent,
       guardKey: 'salon-message-actions',
       builder: (sheetContext) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(32),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    for (final emoji in emojis)
-                      GestureDetector(
-                        onTap: () async {
-                          if (!safePop(sheetContext)) return;
-                          try {
-                            await SalonService.instance
-                                .toggleReaction(message, emoji);
-                            await _load();
-                          } catch (_) {
-                            if (mounted) {
-                              salonSnack(context, salonT('error'));
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(32),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (final emoji in emojis)
+                        GestureDetector(
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            try {
+                              await SalonService.instance
+                                  .toggleReaction(message, emoji);
+                              await _load();
+                            } catch (_) {
+                              if (mounted) {
+                                salonSnack(context, salonT('error'));
+                              }
                             }
-                          }
-                        },
-                        child:
-                            Text(emoji, style: const TextStyle(fontSize: 28)),
-                      ),
-                  ],
+                          },
+                          child:
+                              Text(emoji, style: const TextStyle(fontSize: 28)),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                decoration: BoxDecoration(
-                  color: _card,
-                  borderRadius: BorderRadius.circular(26),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListTile(
-                      leading:
-                          const Icon(Icons.reply_rounded, color: Colors.white),
-                      title: Text(salonT('reply'),
-                          style: const TextStyle(color: Colors.white)),
-                      onTap: () {
-                        if (!safePop(sheetContext)) return;
-                        setState(() => _replyTo = message);
-                        _composerFocus.requestFocus();
-                      },
-                    ),
-                    if (message.kind == 'text' && message.body.isNotEmpty)
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(26),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       ListTile(
                         leading:
-                            const Icon(Icons.copy_rounded, color: Colors.white),
-                        title: Text(salonT('salonCopy'),
+                            const Icon(Icons.reply_rounded, color: Colors.white),
+                        title: Text(salonT('reply'),
                             style: const TextStyle(color: Colors.white)),
-                        onTap: () async {
-                          if (!safePop(sheetContext)) return;
-                          await Clipboard.setData(
-                              ClipboardData(text: message.body));
-                        },
-                      ),
-                    if (message.senderId != _myId)
-                      ListTile(
-                        leading: const Icon(Icons.flag_outlined,
-                            color: KenDesign.danger),
-                        title: Text(salonT('reportAccount'),
-                            style: const TextStyle(color: KenDesign.danger)),
                         onTap: () {
                           if (!safePop(sheetContext)) return;
-                          showReportSheet(
-                            context,
-                            title: salonT('reportReason'),
-                            reportedUserId: message.senderId,
-                            salonId: _salon.id,
-                            // Mesaj lokal (failed) pa gen id sèvè.
-                            messageId: message.id.startsWith('local-')
-                                ? null
-                                : message.id,
-                          );
+                          setState(() => _replyTo = message);
+                          _composerFocus.requestFocus();
                         },
                       ),
-                    if (message.senderId == _myId && !message.pending)
-                      ListTile(
-                        leading: const Icon(Icons.delete_outline_rounded,
-                            color: KenDesign.danger),
-                        title: Text(salonT('deleteForEveryone'),
-                            style: const TextStyle(color: KenDesign.danger)),
-                        onTap: () async {
-                          if (!safePop(sheetContext)) return;
-                          try {
-                            await SalonService.instance
-                                .deleteMessage(message.id);
-                            await _load();
-                          } catch (_) {
-                            if (mounted) {
-                              salonSnack(context, salonT('error'));
+                      if (message.kind == 'text' && message.body.isNotEmpty)
+                        ListTile(
+                          leading:
+                              const Icon(Icons.copy_rounded, color: Colors.white),
+                          title: Text(salonT('salonCopy'),
+                              style: const TextStyle(color: Colors.white)),
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            await Clipboard.setData(
+                                ClipboardData(text: message.body));
+                          },
+                        ),
+                      if (message.senderId != _myId)
+                        ListTile(
+                          leading: const Icon(Icons.flag_outlined,
+                              color: KenDesign.danger),
+                          title: Text(salonT('reportAccount'),
+                              style: const TextStyle(color: KenDesign.danger)),
+                          onTap: () {
+                            if (!safePop(sheetContext)) return;
+                            showReportSheet(
+                              context,
+                              title: salonT('reportReason'),
+                              reportedUserId: message.senderId,
+                              salonId: _salon.id,
+                              // Mesaj lokal (failed) pa gen id sèvè.
+                              messageId: message.id.startsWith('local-')
+                                  ? null
+                                  : message.id,
+                            );
+                          },
+                        ),
+                      if (message.senderId == _myId && !message.pending)
+                        ListTile(
+                          leading: const Icon(Icons.delete_outline_rounded,
+                              color: KenDesign.danger),
+                          title: Text(salonT('deleteForEveryone'),
+                              style: const TextStyle(color: KenDesign.danger)),
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            try {
+                              await SalonService.instance
+                                  .deleteMessage(message.id);
+                              await _load();
+                            } catch (_) {
+                              if (mounted) {
+                                salonSnack(context, salonT('error'));
+                              }
                             }
-                          }
-                        },
-                      ),
-                  ],
+                          },
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
