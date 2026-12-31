@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'admin_service.dart';
@@ -23,6 +24,7 @@ import 'chat_page.dart';
 import 'chat_service.dart';
 import 'contact_display.dart';
 import 'country_picker.dart';
+import 'ken_features.dart';
 import 'nav.dart';
 import 'phone_contacts_service.dart';
 import 'qr_profile_page.dart';
@@ -638,8 +640,7 @@ class PersonTile extends StatelessWidget {
                             fontWeight: badgeCount > 0
                                 ? FontWeight.w700
                                 : FontWeight.normal,
-                            color:
-                                badgeCount > 0 ? KenDesign.accent : p.sub,
+                            color: badgeCount > 0 ? KenDesign.accent : p.sub,
                           ),
                         ),
                       ],
@@ -745,9 +746,7 @@ class PersonTile extends StatelessWidget {
                                     ),
                                     child: Center(
                                       child: Text(
-                                        badgeCount > 99
-                                            ? '99+'
-                                            : '$badgeCount',
+                                        badgeCount > 99 ? '99+' : '$badgeCount',
                                         style: const TextStyle(
                                           fontFamily: KenDesign.sans,
                                           fontSize: 12,
@@ -766,8 +765,7 @@ class PersonTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (!discussionRow &&
-                (trailingTime != null || badgeCount > 0)) ...[
+            if (!discussionRow && (trailingTime != null || badgeCount > 0)) ...[
               const SizedBox(width: 8),
               Column(
                 mainAxisSize: MainAxisSize.min,
@@ -2325,7 +2323,389 @@ class _NewContactPageState extends State<NewContactPage> {
 
 /// Pwofil an gran plan: klike sou yon kontak/moun louvri pwofil li,
 /// foto an gwo, non, nimewo, ikon mesaj + apèl, flèch pou soti.
-class PersonProfilePage extends StatelessWidget {
+
+/// Kolòn pwofil kontak B a dwe mande: menm kolòn idantite ak
+/// pwofil A a (bio, aura, triptyque, anivèsè san ane), san
+/// chanje RLS. Pwofil A a pase pa `select()` nan myProfileStream.
+const kenContactProfileColumns =
+    'id, display_name, phone, photo_url, bio, aura_id, '
+    'triptych_urls, birthday_day, birthday_month, privacy_hide_online';
+
+/// Jou ki rete anvan anivèsè a (0 = jodi a), san ane. 29 fevriye
+/// tonbe 28 fevriye ane ki pa bisektil. Null si dat la envalid.
+int? kenBirthdayDaysUntil(int? day, int? month, {DateTime? now}) {
+  if (day == null || month == null) return null;
+  if (day < 1 || day > 31 || month < 1 || month > 12) return null;
+  final today = now ?? DateTime.now();
+  DateTime candidate(int year) {
+    var d = day;
+    while (d > 28 && DateTime(year, month, d).month != month) {
+      d--;
+    }
+    return DateTime(year, month, d);
+  }
+
+  final base = DateTime(today.year, today.month, today.day);
+  var next = candidate(today.year);
+  if (next.isBefore(base)) next = candidate(today.year + 1);
+  return next.difference(base).inDays;
+}
+
+String _kenMonthName(int month) {
+  const fr = [
+    'janvier',
+    'février',
+    'mars',
+    'avril',
+    'mai',
+    'juin',
+    'juillet',
+    'août',
+    'septembre',
+    'octobre',
+    'novembre',
+    'décembre',
+  ];
+  const ht = [
+    'janvye',
+    'fevriye',
+    'mas',
+    'avril',
+    'me',
+    'jen',
+    'jiyè',
+    'out',
+    'septanm',
+    'oktòb',
+    'novanm',
+    'desanm',
+  ];
+  const en = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  const es = [
+    'enero',
+    'febrero',
+    'marzo',
+    'abril',
+    'mayo',
+    'junio',
+    'julio',
+    'agosto',
+    'septiembre',
+    'octubre',
+    'noviembre',
+    'diciembre',
+  ];
+  final list = switch (AppSettings.instance.language.value) {
+    'ht' => ht,
+    'en' => en,
+    'es' => es,
+    _ => fr,
+  };
+  return list[month - 1];
+}
+
+String _kenTr(String fr, String ht, String en, String es) =>
+    switch (AppSettings.instance.language.value) {
+      'ht' => ht,
+      'en' => en,
+      'es' => es,
+      _ => fr,
+    };
+
+/// Kat Idantite pataje A (pwòp pwofil) ak B (pwofil kontak):
+/// menm kat blan awondi radius 28 anlè a pou toude. Carousel
+/// PageView si 2-3 foto triptych (slide, pwen, tap Hero plen
+/// ekran apati KenPhotoCarousel), 1 foto = avatar nòmal san
+/// doublon foto. Bag Aura lumineux toutotou avatar/foto a ak
+/// non fransè aura a (Or, Rose, Émeraude…), pa janm ID brut.
+/// Bio anba non an anndan kat la, kache si vid. Anivèsè
+/// 🎂 jou/mwa san ane an liy diskrè; a 3 jou ou mwens, badj
+/// 🎂 Bientôt + bouton Envoyer une lettre si [onSendLetter] la.
+class KenIdentityCard extends StatelessWidget {
+  const KenIdentityCard({
+    super.key,
+    required this.dark,
+    required this.name,
+    this.subtitle,
+    this.photoUrl,
+    this.profile,
+    this.userId,
+    this.headerActions,
+    this.extraBelowName,
+    this.onSendLetter,
+  });
+
+  final bool dark;
+  final String name;
+  final String? subtitle;
+  final String? photoUrl;
+  final Map<String, dynamic>? profile;
+  final String? userId;
+  final Widget? headerActions;
+  final Widget? extraBelowName;
+  final VoidCallback? onSendLetter;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppSettings.instance.t;
+    final p = _Palette(dark);
+    final bio = (profile?['bio']?.toString() ?? '').trim();
+    final auraId = profile?['aura_id']?.toString();
+    final auraColors = kenAuraColors[auraId];
+    final ring = auraColors ?? const [Color(0xFF2F7CF6), Color(0xFF8B7CF0)];
+    final triptych = ((profile?['triptych_urls'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .where((u) => u.isNotEmpty)
+        .take(3)
+        .toList();
+    final bDay = (profile?['birthday_day'] as num?)?.toInt();
+    final bMonth = (profile?['birthday_month'] as num?)?.toInt();
+    final daysUntil = kenBirthdayDaysUntil(bDay, bMonth);
+    final soon = daysUntil != null && daysUntil <= 3;
+    final glow = BoxShadow(
+      color: ring.first.withValues(alpha: auraColors == null ? 0.25 : 0.55),
+      blurRadius: 18,
+      spreadRadius: 1,
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF17171B) : Colors.white,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.35 : 0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          if (headerActions != null)
+            Align(alignment: Alignment.centerRight, child: headerActions),
+          if (triptych.length >= 2)
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(23),
+                gradient: LinearGradient(colors: ring),
+                boxShadow: [glow],
+              ),
+              child: KenPhotoCarousel(urls: triptych, dark: dark),
+            )
+          else
+            GestureDetector(
+              onTap: photoUrl == null || photoUrl!.isEmpty
+                  ? null
+                  : () => safePush(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => FullPhotoPage(
+                            dark: dark,
+                            name: name,
+                            photoUrl: photoUrl!,
+                          ),
+                        ),
+                      ),
+              child: Container(
+                padding: const EdgeInsets.all(3.5),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: ring,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  boxShadow: [glow],
+                ),
+                child: PersonAvatar(
+                  name: name,
+                  radius: 44,
+                  photoUrl: photoUrl,
+                ),
+              ),
+            ),
+          const SizedBox(height: 14),
+          LiveAdminNameRow(
+            userId: userId,
+            name: name,
+            alignment: MainAxisAlignment.center,
+            badgeSize: 22,
+            showTitle: false,
+            style: TextStyle(
+              fontFamily: 'serif',
+              fontSize: 23,
+              fontWeight: FontWeight.w800,
+              color: p.fg,
+            ),
+          ),
+          ValueListenableBuilder<Set<String>>(
+            valueListenable: AdminService.instance.adminIdsNotifier,
+            builder: (context, adminIds, _) =>
+                userId != null && adminIds.contains(userId)
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          t('founderAdmin'),
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: adminBlue,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+          ),
+          if (auraColors != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    ring.first.withValues(alpha: dark ? 0.30 : 0.16),
+                    ring.last.withValues(alpha: dark ? 0.30 : 0.16),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '✨ Aura ${kenAuraLabel(auraId)}',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: p.fg,
+                ),
+              ),
+            ),
+          ],
+          if (bio.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              bio,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'serif',
+                fontStyle: FontStyle.italic,
+                fontSize: 15.5,
+                height: 1.35,
+                color: p.fg,
+              ),
+            ),
+          ],
+          if (daysUntil != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '🎂 $bDay ${_kenMonthName(bMonth!)}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.sub,
+                  ),
+                ),
+                if (soon)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF472B6)
+                          .withValues(alpha: dark ? 0.28 : 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '🎂 ${_kenTr('Bientôt', 'Byento', 'Soon', 'Pronto')}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: p.fg,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (extraBelowName != null) extraBelowName!,
+          if (subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xFF0B0B0D) : const Color(0xFFF6F6F8),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.phone_outlined, size: 15, color: p.sub),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: 'Roboto',
+                        color: p.sub,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (soon && onSendLetter != null) ...[
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onSendLetter,
+                icon: const Icon(Icons.mail_rounded, size: 19),
+                label: Text(
+                  _kenTr('Envoyer une lettre', 'Voye yon lèt', 'Send a letter',
+                      'Enviar una carta'),
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFDB2777),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class PersonProfilePage extends StatefulWidget {
   const PersonProfilePage({
     super.key,
     required this.dark,
@@ -2342,6 +2722,173 @@ class PersonProfilePage extends StatelessWidget {
   final String? calleeId;
 
   @override
+  State<PersonProfilePage> createState() => _PersonProfilePageState();
+}
+
+class _PersonProfilePageState extends State<PersonProfilePage> {
+  bool get dark => widget.dark;
+  String get name => widget.name;
+  String get phone => widget.phone;
+  String? get photoUrl => widget.photoUrl;
+  String? get calleeId => widget.calleeId;
+
+  /// Pwofil B a chaje depi sèvè a ak menm kolòn idantite ak A
+  /// (bio/aura/triptych/anivèsè). Kat la parèt touswit ak done
+  /// yo te pase yo; repons sèvè a ranpli l san flash.
+  Map<String, dynamic>? _fetched;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    final id = calleeId;
+    final byPhone = (id == null || id.isEmpty) && phone.trim().isNotEmpty;
+    if ((id == null || id.isEmpty) && !byPhone) return;
+    // Si kolòn nouvo yo poko sou sèvè a (SQL poko kouri), nou
+    // re-eseye san yo olye nou montre yon erè: kat la rete ak
+    // non/foto/nimewo, bio/aura/anivèsè parèt lè SQL la kouri.
+    for (final columns in const [
+      kenContactProfileColumns,
+      'id, display_name, phone, photo_url, privacy_hide_online',
+      'id, display_name, phone, photo_url',
+    ]) {
+      try {
+        final query = Supabase.instance.client.from('profiles').select(columns);
+        final rows = await (byPhone
+                ? query.eq('phone', phone.trim())
+                : query.eq('id', id!))
+            .limit(1)
+            .timeout(const Duration(seconds: 15));
+        if (rows.isEmpty) return;
+        if (!mounted) return;
+        setState(() => _fetched = Map<String, dynamic>.from(rows.first));
+        return;
+      } catch (_) {
+        // Kolòn manke oswa rezo tonbe: eseye fòm ki pi senp la.
+      }
+    }
+  }
+
+  /// Fèy Envoyer une lettre (anivèsè B a pwòch): vrè lèt sou
+  /// sèvè a nan diskisyon an, pa yon bouton dekorasyon.
+  Future<void> _sendLetter(String displayName) async {
+    final otherId = calleeId ?? _fetched?['id']?.toString();
+    if (otherId == null || otherId.isEmpty) return;
+    final controller = TextEditingController();
+    var sending = false;
+    final sent = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: dark ? const Color(0xFF17171B) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setLocal) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                22, 18, 22, MediaQuery.viewInsetsOf(sheetContext).bottom + 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '💌 ${_kenTr('Envoyer une lettre', 'Voye yon lèt', 'Send a letter', 'Enviar una carta')}',
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: _Palette(dark).fg,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '🎂 $displayName',
+                  style: TextStyle(color: _Palette(dark).sub, fontSize: 14),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  minLines: 3,
+                  maxLines: 6,
+                  maxLength: 1000,
+                  style: TextStyle(color: _Palette(dark).fg, fontSize: 16),
+                  decoration: InputDecoration(
+                    hintText: _kenTr('Écris ta lettre…', 'Ekri lèt ou a…',
+                        'Write your letter…', 'Escribe tu carta…'),
+                    hintStyle: TextStyle(color: _Palette(dark).sub),
+                    filled: true,
+                    fillColor: _Palette(dark).field,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: sending
+                      ? null
+                      : () async {
+                          final text = controller.text.trim();
+                          if (text.isEmpty) return;
+                          setLocal(() => sending = true);
+                          try {
+                            final conv = await ChatService.instance
+                                .conversationWith(otherId);
+                            await KenFeatures.instance.sendLetter(conv, text);
+                            if (sheetContext.mounted) {
+                              Navigator.of(sheetContext).pop(true);
+                            }
+                          } catch (_) {
+                            if (sheetContext.mounted) {
+                              setLocal(() => sending = false);
+                              ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                SnackBar(
+                                    content:
+                                        Text(AppSettings.instance.t('error'))),
+                              );
+                            }
+                          }
+                        },
+                  icon: const Icon(Icons.send_rounded, size: 19),
+                  label: Text(
+                    _kenTr('Envoyer', 'Voye', 'Send', 'Enviar'),
+                    style: const TextStyle(
+                        fontSize: 15.5, fontWeight: FontWeight.w800),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFDB2777),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 300), controller.dispose);
+    if (sent == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_kenTr('💌 Lettre envoyée !', '💌 Lèt la voye !',
+              '💌 Letter sent!', '💌 ¡Carta enviada!')),
+        ),
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final p = _Palette(dark);
@@ -2350,11 +2897,18 @@ class PersonProfilePage extends StatelessWidget {
       builder: (context, profileRow, __) {
         // Foto piblik la an dirèk: si moun sa a chanje foto li,
         // paj sa a montre nouvo a enstantaneman.
-        final livePhoto = (profileRow != null &&
+        final liveRow = (profileRow != null &&
                 calleeId != null &&
                 profileRow['id']?.toString() == calleeId)
-            ? (profileRow['photo_url']?.toString() ?? photoUrl)
-            : photoUrl;
+            ? profileRow
+            : null;
+        // Done sèvè B a (bio/aura/triptych/anivèsè) + mizajou
+        // realtime la anwo l: menm kat idantite ak pwofil A a.
+        final contactProfile = <String, dynamic>{
+          ...?_fetched,
+          ...?liveRow,
+        };
+        final livePhoto = contactProfile['photo_url']?.toString() ?? photoUrl;
         return ValueListenableBuilder<Map<String, String>>(
           valueListenable: AuthService.instance.contactNamesNotifier,
           builder: (context, _, __) {
@@ -2388,11 +2942,16 @@ class PersonProfilePage extends StatelessWidget {
                     ),
                   ),
                 );
-            return Scaffold(
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              // Ba estati: ikon NWA nan Clair, blan nan Sombre/OLED
+              // (pa janm blan sou blan).
+              value: kenSystemUiStyle(dark: dark),
+              child: Scaffold(
               backgroundColor: p.bg,
               appBar: AppBar(
                 backgroundColor: Colors.transparent,
                 elevation: 0,
+                  systemOverlayStyle: kenSystemUiStyle(dark: dark),
                 foregroundColor: p.fg,
                 leading: IconButton(
                   onPressed: () => safePop(context),
@@ -2438,118 +2997,24 @@ class PersonProfilePage extends StatelessWidget {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                   children: [
-                    // Kat idantite: foto, non, nimewo — gwoupe, san espas initil.
+                      // Kat Idantite pataje A/B: carousel/aura/bio/
+                      // anivèsè, menm jan ak pwòp pwofil la.
                     _Rise(
                       index: 0,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 18,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.card,
-                          borderRadius: BorderRadius.circular(28),
-                        ),
-                        child: Column(
-                          children: [
-                            GestureDetector(
-                              onTap: livePhoto == null
-                                  ? null
-                                  : () => safePush(
-                                        context,
-                                        MaterialPageRoute<void>(
-                                          builder: (_) => FullPhotoPage(
+                        child: KenIdentityCard(
                                             dark: dark,
                                             name: displayName,
+                          subtitle: subtitle,
                                             photoUrl: livePhoto,
-                                          ),
-                                        ),
-                                      ),
-                              child: Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      Color(0xFF2F7CF6),
-                                      Color(0xFF8B7CF0)
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                ),
-                                child: PersonAvatar(
-                                  name: displayName,
-                                  radius: 42,
-                                  photoUrl: livePhoto,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            LiveAdminNameRow(
-                              userId: calleeId,
-                              name: displayName,
-                              alignment: MainAxisAlignment.center,
-                              badgeSize: 22,
-                              style: TextStyle(
-                                fontSize: 23,
-                                fontWeight: FontWeight.w800,
-                                color: p.fg,
-                              ),
-                            ),
-                            ValueListenableBuilder<Set<String>>(
-                              valueListenable:
-                                  AdminService.instance.adminIdsNotifier,
-                              builder: (context, adminIds, _) => calleeId !=
-                                          null &&
-                                      adminIds.contains(calleeId)
-                                  ? Padding(
-                                      padding: const EdgeInsets.only(top: 3),
-                                      child: Text(
-                                        t('founderAdmin'),
-                                        style: const TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: adminBlue,
-                                        ),
-                                      ),
-                                    )
-                                  : const SizedBox.shrink(),
-                            ),
-                            if (calleeId != null) IntroPill(userId: calleeId!),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.bg,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.phone_outlined,
-                                    size: 15,
-                                    color: p.sub,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    subtitle,
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600,
-                                      fontFamily: 'Roboto',
-                                      color: p.sub,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+                          profile: contactProfile,
+                          userId: calleeId ?? contactProfile['id']?.toString(),
+                          extraBelowName: calleeId != null
+                              ? IntroPill(userId: calleeId!)
+                              : null,
+                          onSendLetter:
+                              (calleeId != null || contactProfile['id'] != null)
+                                  ? () => _sendLetter(displayName)
+                                  : null,
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -2672,7 +3137,8 @@ class PersonProfilePage extends StatelessWidget {
                                   label: t('deleteContact'),
                                   color: const Color(0xFFE5484D),
                                   onTap: () async {
-                                    final deleted = await confirmDeleteContact(
+                                      final deleted =
+                                          await confirmDeleteContact(
                                       context,
                                       dark: dark,
                                       name: displayName,
@@ -2708,6 +3174,7 @@ class PersonProfilePage extends StatelessWidget {
                     ],
                   ],
                 ),
+              ),
               ),
             );
           },
@@ -3489,7 +3956,6 @@ class _DialKeyState extends State<_DialKey> {
   }
 }
 
-
 /// Coches 14px sou ranje Discussions la, menm lojik onèt ak
 /// chat la: revèy an atant, ✓ gri voye, ✓✓ gri resevwa,
 /// ✓✓ ble li, ! wouj echwe. Wotè liy lan pa chanje.
@@ -3511,9 +3977,7 @@ class _DiscussionTicks extends StatelessWidget {
     if (state == TickState.pending) {
       return Icon(Icons.schedule_rounded, size: 14, color: grey);
     }
-    final color = state == TickState.read
-        ? const Color(0xFF2F7CF6)
-        : grey;
+    final color = state == TickState.read ? const Color(0xFF2F7CF6) : grey;
     if (state == TickState.sent) {
       return Icon(Icons.check_rounded, size: 14, color: color);
     }

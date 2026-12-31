@@ -6,7 +6,6 @@ import 'package:image_picker/image_picker.dart';
 import 'admin_page.dart';
 import 'app_background.dart';
 import 'admin_service.dart';
-import 'admin_widgets.dart';
 import 'app_settings.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
@@ -15,6 +14,8 @@ import 'update_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'qr_profile_page.dart';
+import 'cached_image.dart';
+import 'r2_media_service.dart';
 import 'vibe_widgets.dart';
 import 'vag3_widgets.dart';
 import 'vag4_widgets.dart';
@@ -56,8 +57,6 @@ class _ProfilePageState extends State<ProfilePage> {
     final dark = widget.dark;
     final t = AppSettings.instance.t;
     final fg = dark ? Colors.white : const Color(0xFF111114);
-    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-    final card = dark ? const Color(0xFF17171B) : Colors.white;
     // Stream pataje a (yon sèl abònman pa kont, C27), kreye yon
     // sèl fwa nan _profileStream (pa nan build).
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -122,95 +121,21 @@ class _ProfilePageState extends State<ProfilePage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Material(
-                                color: Colors.transparent,
-                                child: Container(
-                                  padding: const EdgeInsets.all(18),
-                                  decoration: BoxDecoration(
-                                    color: card,
-                                    borderRadius: BorderRadius.circular(24),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: dark ? 0.35 : 0.06,
-                                        ),
-                                        blurRadius: 18,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      PersonAvatar(
+                                // Kat Idantite pataje A/B (menm kat ak
+                                // pwofil kontak la): carousel triptych,
+                                // Bag Aura, bio anndan kat la, anivèsè.
+                                // Pa gen doublon foto ni doublon badj
+                                // Admin ankò (Fondateur • Admin sèlman).
+                                KenIdentityCard(
+                                  dark: dark,
                                         name: name,
-                                        radius: 32,
+                                  subtitle: phone,
                                         photoUrl: photo,
-                                        openOnTap: true,
-                                      ),
-                                      const SizedBox(width: 14),
-                                      Expanded(
-                                        child:
-                                            ValueListenableBuilder<Set<String>>(
-                                          valueListenable: AdminService
-                                              .instance.adminIdsNotifier,
-                                          builder: (context, adminIds, _) {
-                                            final isAdmin =
-                                                AdminService.instance.iAmAdmin;
-                                            return Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                AdminNameRow(
-                                                  name: name,
-                                                  isAdmin: isAdmin,
-                                                  showTitle: false,
-                                                  badgeSize: 21,
-                                                  style: TextStyle(
-                                                    fontFamily: 'Roboto',
-                                                    fontSize: 18,
-                                                    fontWeight: FontWeight.w800,
-                                                    color: fg,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 4),
-                                                Wrap(
-                                                  spacing: 7,
-                                                  runSpacing: 4,
-                                                  crossAxisAlignment:
-                                                      WrapCrossAlignment.center,
+                                  profile: profile,
+                                  userId: profile?['id']?.toString(),
+                                  headerActions: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                                   children: [
-                                                    if (isAdmin) ...[
-                                                      Text(
-                                                        t('founderAdmin'),
-                                                        style: const TextStyle(
-                                                          fontFamily: 'Roboto',
-                                                          fontSize: 13.5,
-                                                          fontWeight:
-                                                              FontWeight.w700,
-                                                          color: adminBlue,
-                                                        ),
-                                                      ),
-                                                      const AdminTitleChip(),
-                                                    ],
-                                                  ],
-                                                ),
-                                                const SizedBox(height: 3),
-                                                Text(
-                                                  phone,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                      fontFamily: 'Roboto',
-                                                      fontSize: 14,
-                                                      color: sub),
-                                                ),
-                                              ],
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
                                       Material(
                                         color: const Color(0xFF8B7CF0)
                                             .withValues(
@@ -259,7 +184,6 @@ class _ProfilePageState extends State<ProfilePage> {
                                     ],
                                   ),
                                 ),
-                              ),
                               ValueListenableBuilder<Set<String>>(
                                 valueListenable:
                                     AdminService.instance.adminIdsNotifier,
@@ -290,7 +214,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                                 label: t('announcements'),
                                                 onTap: () => _push(
                                                   context,
-                                                  AnnouncementsPage(dark: dark),
+                                                    AnnouncementsPage(
+                                                        dark: dark),
                                                 ),
                                               ),
                                             ],
@@ -299,9 +224,6 @@ class _ProfilePageState extends State<ProfilePage> {
                                       )
                                     : const SizedBox.shrink(),
                               ),
-                              if ((profile?['bio']?.toString() ?? '').isNotEmpty)
-                                Padding(padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
-                                  child: KenBioText(bio: profile!['bio'].toString(), dark: dark)),
                               _SectionTitle(t('profileVoice'), fg),
                               _Group(
                                 dark: dark,
@@ -321,8 +243,16 @@ class _ProfilePageState extends State<ProfilePage> {
                                     icon: Icons.mic_rounded,
                                     label: t('introTitle'),
                                     onTap: () => showIntroSheet(context,
-                                        currentRef: profile?['intro_audio_url']
+                                          currentRef:
+                                              profile?['intro_audio_url']
                                             as String?),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.emoji_events_rounded,
+                                    label: 'Badges',
+                                    onTap: () => showKenBadgesSheet(context,
+                                        dark: dark, profile: profile),
                                   ),
                                   _SalonsRow(
                                     dark: dark,
@@ -331,7 +261,6 @@ class _ProfilePageState extends State<ProfilePage> {
                                   ),
                                 ],
                               ),
-                              KenUniverseSection(dark: dark, profile: profile),
                               _SectionTitle(t('securityPrivacy'), fg),
                               _Group(
                                 dark: dark,
@@ -381,8 +310,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                     dark: dark,
                                     icon: Icons.notifications_none_rounded,
                                     label: t('notifications'),
-                                    onTap: () => _push(
-                                        context, NotificationsPage(dark: dark)),
+                                      onTap: () => _push(context,
+                                          NotificationsPage(dark: dark)),
                                   ),
                                   _Row(
                                     dark: dark,
@@ -406,8 +335,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                     dark: dark,
                                     icon: Icons.storage_rounded,
                                     label: t('storageTitle'),
-                                    onTap: () =>
-                                        _push(context, StoragePage(dark: dark)),
+                                      onTap: () => _push(
+                                          context, StoragePage(dark: dark)),
                                   ),
                                 ],
                               ),
@@ -641,8 +570,15 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     with _SubPageMixin {
   late final TextEditingController _name;
   late final TextEditingController _phone;
+  late final TextEditingController _bio;
   late final Stream<Map<String, dynamic>?> _profileStream;
   bool _loading = false;
+  // Edit idantite yo rete isit la sèlman (Gérer le profil):
+  // Bio, Bag Aura, foto triptych 2-3, anivèsè jou/mwa san ane.
+  String? _auraId;
+  int? _bDay;
+  int? _bMonth;
+  bool _identitySeeded = false;
 
   @override
   bool get dark => widget.dark;
@@ -656,6 +592,13 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     _phone = TextEditingController(
       text: (widget.profile?['phone'] as String?) ?? '',
     );
+    _bio = TextEditingController(
+      text: (widget.profile?['bio'] as String?) ?? '',
+    );
+    _auraId = widget.profile?['aura_id']?.toString();
+    _bDay = (widget.profile?['birthday_day'] as num?)?.toInt();
+    _bMonth = (widget.profile?['birthday_month'] as num?)?.toInt();
+    _identitySeeded = widget.profile != null;
     _profileStream = AuthService.instance.myProfileStream();
   }
 
@@ -663,6 +606,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _bio.dispose();
     super.dispose();
   }
 
@@ -697,6 +641,19 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     setState(() => _loading = true);
     try {
       await AuthService.instance.updateName(_name.text);
+      // Bio/Aura/Anivèsè: menm bouton Enregistrer a, sou sèvè a.
+      // Jou a sere nan limit mwa a (31 fevriye pa janm ale sou
+      // sèvè a, sinon check SQL la ta refize tout save la).
+      if (_bDay != null && _bMonth != null) {
+        const maxDay = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        if (_bDay! > maxDay[_bMonth! - 1]) _bDay = maxDay[_bMonth! - 1];
+      }
+      await KenFeatures.instance.updateProfile({
+        'bio': _bio.text.trim().isEmpty ? null : _bio.text.trim(),
+        'aura_id': _auraId,
+        'birthday_day': _bDay,
+        'birthday_month': _bMonth,
+      });
       if (!mounted) return;
       snack(context, AppSettings.instance.t('saved'));
     } catch (_) {
@@ -706,6 +663,79 @@ class _ManageProfilePageState extends State<ManageProfilePage>
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  List<String> _triptychOf(Map<String, dynamic>? live) =>
+      ((live?['triptych_urls'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .where((u) => u.isNotEmpty)
+          .take(3)
+          .toList();
+
+  Future<void> _addTriptychPhoto(Map<String, dynamic>? live) async {
+    final current = _triptychOf(live);
+    if (_loading || current.length >= 3) return;
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1000,
+      imageQuality: 85,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      final bytes = await picked.readAsBytes();
+      final ext =
+          picked.path.split('.').last.toLowerCase() == 'png' ? 'png' : 'jpg';
+      final uid = live?['id']?.toString() ?? 'me';
+      final ref = await R2MediaService.instance.uploadBytes(
+        kind: 'avatar',
+        key:
+            'avatar/$uid/triptych-${DateTime.now().millisecondsSinceEpoch}.$ext',
+        bytes: bytes,
+        contentType: R2MediaService.contentTypeForExtension(ext),
+      );
+      await KenFeatures.instance.updateProfile({
+        'triptych_urls': [...current, ref]
+      });
+      if (!mounted) return;
+      snack(context, AppSettings.instance.t('saved'));
+    } catch (_) {
+      if (!mounted) return;
+      snack(context, AppSettings.instance.t('error'));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _removeTriptychPhoto(
+      Map<String, dynamic>? live, String url) async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      final next = _triptychOf(live).where((u) => u != url).toList();
+      await KenFeatures.instance
+          .updateProfile({'triptych_urls': next.isEmpty ? null : next});
+      if (!mounted) return;
+      snack(context, AppSettings.instance.t('saved'));
+    } catch (_) {
+      if (!mounted) return;
+      snack(context, AppSettings.instance.t('error'));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _editLabel(String text) => Padding(
+        padding: const EdgeInsets.only(top: 24, bottom: 10),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontFamily: 'serif',
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: fg,
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -723,20 +753,26 @@ class _ManageProfilePageState extends State<ManageProfilePage>
         if (livePhone.isNotEmpty && _phone.text != livePhone) {
           _phone.text = livePhone;
         }
+        if (!_identitySeeded && live != null) {
+          _identitySeeded = true;
+          _bio.text = (live['bio'] as String?) ?? '';
+          _auraId = live['aura_id']?.toString();
+          _bDay = (live['birthday_day'] as num?)?.toInt();
+          _bMonth = (live['birthday_month'] as num?)?.toInt();
+        }
+        final triptych = _triptychOf(live);
         return scaffold(
           context,
           t('manageProfile'),
-          Padding(
-            padding: const EdgeInsets.all(22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          ListView(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 40),
               children: [
                 Center(
                   child: Stack(
                     children: [
                       PersonAvatar(
-                        name: (live?['display_name'] as String?) ??
-                            'Ken Messenger',
+                      name:
+                          (live?['display_name'] as String?) ?? 'Ken Messenger',
                         radius: 52,
                         photoUrl: photo,
                         openOnTap: true,
@@ -783,7 +819,189 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                   style: TextStyle(color: sub, fontSize: 17),
                   decoration: decoration(t('phone')),
                 ),
-                const SizedBox(height: 22),
+              _editLabel('Bio'),
+              TextField(
+                controller: _bio,
+                minLines: 2,
+                maxLines: 3,
+                maxLength: 160,
+                style: TextStyle(color: fg, fontSize: 16),
+                decoration: decoration('Dis quelque chose de toi…'),
+              ),
+              _editLabel('✨ Bag Aura'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Aucune'),
+                    selected: _auraId == null,
+                    onSelected:
+                        _loading ? null : (_) => setState(() => _auraId = null),
+                  ),
+                  for (final e in kenAuraColors.entries)
+                    ChoiceChip(
+                      avatar: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(colors: e.value),
+                        ),
+                      ),
+                      label: Text(kenAuraLabel(e.key)),
+                      selected: _auraId == e.key,
+                      onSelected: _loading
+                          ? null
+                          : (_) => setState(() => _auraId = e.key),
+                    ),
+                ],
+              ),
+              _editLabel('Photos de profil (${triptych.length}/3)'),
+              Text(
+                '2 ou 3 photos : carrousel sur ta carte. '
+                '1 seule : avatar normal.',
+                style: TextStyle(fontSize: 13.5, height: 1.35, color: sub),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  for (final url in triptych) ...[
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: CachedNetImage(
+                              url: url,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                              height: 96,
+                            ),
+                          ),
+                          Positioned(
+                            top: 4,
+                            right: 4,
+                            child: Material(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              shape: const CircleBorder(),
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: _loading
+                                    ? null
+                                    : () => _removeTriptychPhoto(live, url),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(5),
+                                  child: Icon(Icons.close_rounded,
+                                      size: 16, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  if (triptych.length < 3)
+                    Expanded(
+                      child: Material(
+                        color: field,
+                        borderRadius: BorderRadius.circular(18),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap:
+                              _loading ? null : () => _addTriptychPhoto(live),
+                          child: SizedBox(
+                            height: 96,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.add_photo_alternate_rounded,
+                                    color: sub, size: 26),
+                                const SizedBox(height: 6),
+                                Text('Ajouter',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: fg)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              _editLabel('🎂 Anniversaire'),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<int?>(
+                      initialValue: _bDay,
+                      dropdownColor: field,
+                      style: TextStyle(color: fg, fontSize: 16),
+                      decoration: decoration('Jour'),
+                      items: [
+                        const DropdownMenuItem<int?>(
+                            value: null, child: Text('—')),
+                        for (var d = 1; d <= 31; d++)
+                          DropdownMenuItem<int?>(value: d, child: Text('$d')),
+                      ],
+                      onChanged: _loading
+                          ? null
+                          : (v) => setState(() {
+                                _bDay = v;
+                                if (v == null) _bMonth = null;
+                              }),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: DropdownButtonFormField<int?>(
+                      initialValue: _bMonth,
+                      dropdownColor: field,
+                      style: TextStyle(color: fg, fontSize: 16),
+                      decoration: decoration('Mois'),
+                      items: [
+                        const DropdownMenuItem<int?>(
+                            value: null, child: Text('—')),
+                        for (var m = 1; m <= 12; m++)
+                          DropdownMenuItem<int?>(
+                            value: m,
+                            child: Text(const [
+                              'janvier',
+                              'février',
+                              'mars',
+                              'avril',
+                              'mai',
+                              'juin',
+                              'juillet',
+                              'août',
+                              'septembre',
+                              'octobre',
+                              'novembre',
+                              'décembre',
+                            ][m - 1]),
+                          ),
+                      ],
+                      onChanged: _loading
+                          ? null
+                          : (v) => setState(() {
+                                _bMonth = v;
+                                if (v == null) _bDay = null;
+                              }),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Jour et mois seulement, sans année.',
+                style: TextStyle(fontSize: 13.5, color: sub),
+              ),
+              const SizedBox(height: 26),
                 blackButton(
                   t('save'),
                   _loading ? null : _saveName,
@@ -791,7 +1009,6 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 ),
               ],
             ),
-          ),
         );
       },
     );
@@ -1232,42 +1449,90 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
   Widget _extraOption(BuildContext context, String label, String mode) {
     final settings = AuthService.instance.settings;
     final selected = settings['theme_mode'] == mode;
-    return Padding(padding: const EdgeInsets.only(bottom: 12),
-      child: Material(color: field, borderRadius: BorderRadius.circular(20),
-        child: InkWell(borderRadius: BorderRadius.circular(20),
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+            color: field,
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+                borderRadius: BorderRadius.circular(20),
           onTap: () async {
             if (mode == 'konfo') {
-              var size = (settings['konfo_size'] as num?)?.toDouble() ?? 16;
-              final ok = await showModalBottomSheet<bool>(context: context,
-                backgroundColor: dark ? const Color(0xFF17171B) : Colors.white,
-                shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-                builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) =>
-                  SafeArea(child: Padding(padding: const EdgeInsets.all(22),
-                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('👁️ Konfò Je', style: TextStyle(fontFamily: 'serif', fontSize: 20, fontWeight: FontWeight.w800, color: fg)),
+                    var size =
+                        (settings['konfo_size'] as num?)?.toDouble() ?? 16;
+                    final ok = await showModalBottomSheet<bool>(
+                        context: context,
+                        backgroundColor:
+                            dark ? const Color(0xFF17171B) : Colors.white,
+                        shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(28))),
+                        builder: (ctx) => StatefulBuilder(
+                            builder: (ctx, setLocal) => SafeArea(
+                                child: Padding(
+                                    padding: const EdgeInsets.all(22),
+                                    child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Text('👁️ Konfò Je',
+                                              style: TextStyle(
+                                                  fontFamily: 'serif',
+                                                  fontSize: 20,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: fg)),
                       const SizedBox(height: 14),
-                      Text('Aperçu — Ken Messenger', style: TextStyle(color: fg, fontSize: size, height: 1.4)),
-                      Slider(value: size, min: 13, max: 20, divisions: 7,
-                        onChanged: (v) => setLocal(() => size = v)),
-                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
+                                          Text('Aperçu — Ken Messenger',
+                                              style: TextStyle(
+                                                  color: fg,
+                                                  fontSize: size,
+                                                  height: 1.4)),
+                                          Slider(
+                                              value: size,
+                                              min: 13,
+                                              max: 20,
+                                              divisions: 7,
+                                              onChanged: (v) =>
+                                                  setLocal(() => size = v)),
+                                          FilledButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, true),
+                                              child: const Text('Enregistrer')),
                     ])))));
               if (ok != true) return;
-              await AuthService.instance.saveSettings({'theme_mode': mode, 'konfo_size': size});
+                    await AuthService.instance
+                        .saveSettings({'theme_mode': mode, 'konfo_size': size});
             } else if (mode == 'ore') {
               final now = DateTime.now();
               final isDay = now.hour >= 7 && now.hour < 19;
               AppSettings.instance.dark.value = !isDay;
-              await AuthService.instance.saveSettings({'theme_mode': mode, 'dark': !isDay, 'ore_day': 7, 'ore_night': 19});
+                    await AuthService.instance.saveSettings({
+                      'theme_mode': mode,
+                      'dark': !isDay,
+                      'ore_day': 7,
+                      'ore_night': 19
+                    });
             } else {
               AppSettings.instance.dark.value = true;
-              await AuthService.instance.saveSettings({'theme_mode': mode, 'dark': true});
+                    await AuthService.instance
+                        .saveSettings({'theme_mode': mode, 'dark': true});
             }
             if (context.mounted) snack(context, '✓ $label');
           },
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+                child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 18),
             child: Row(children: [
-              Expanded(child: Text(label, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: fg))),
-              if (selected) const Icon(Icons.check_circle_rounded, color: Color(0xFF2563EB), size: 24),
+                      Expanded(
+                          child: Text(label,
+                              style: TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: fg))),
+                      if (selected)
+                        const Icon(Icons.check_circle_rounded,
+                            color: Color(0xFF2563EB), size: 24),
             ])))));
   }
 
@@ -1830,11 +2095,15 @@ mixin _SubPageMixin {
   Color get field => dark ? const Color(0xFF1C1C20) : const Color(0xFFF5F5F7);
 
   Widget scaffold(BuildContext context, String title, Widget body) {
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // Ba estati: ikon NWA nan Clair, blan nan Sombre/OLED.
+      value: kenSystemUiStyle(dark: dark),
+      child: Scaffold(
       backgroundColor: dark ? const Color(0xFF0B0B0D) : Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
+          systemOverlayStyle: kenSystemUiStyle(dark: dark),
         foregroundColor: fg,
         // Flèch retou pwoteje: doub peze pa fèmen rasin lan.
         leading: IconButton(
@@ -1844,6 +2113,7 @@ mixin _SubPageMixin {
         title: Text(title, style: KenDesign.title(size: 20, color: fg)),
       ),
       body: body,
+      ),
     );
   }
 

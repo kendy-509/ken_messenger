@@ -818,7 +818,10 @@ class AuthService {
     try {
       rows = await _client
           .from('profiles')
-          .select('id, display_name, photo_url, privacy_hide_online')
+          .select(
+            'id, display_name, photo_url, privacy_hide_online, '
+            'bio, aura_id, triptych_urls, birthday_day, birthday_month',
+          )
           .eq('id', id)
           .limit(1)
           .timeout(const Duration(seconds: 15));
@@ -827,12 +830,21 @@ class AuthService {
       // prive a poko kouri: nou re-eseye san li olye nou di
       // pwofil la pa egziste. Si se rezo a ki tonbe, dezyèm
       // requête la ap echwe tou epi erè a monte.
-      rows = await _client
-          .from('profiles')
-          .select('id, display_name, photo_url')
-          .eq('id', id)
-          .limit(1)
-          .timeout(const Duration(seconds: 15));
+      try {
+        rows = await _client
+            .from('profiles')
+            .select('id, display_name, photo_url, privacy_hide_online')
+            .eq('id', id)
+            .limit(1)
+            .timeout(const Duration(seconds: 15));
+      } catch (_) {
+        rows = await _client
+            .from('profiles')
+            .select('id, display_name, photo_url')
+            .eq('id', id)
+            .limit(1)
+            .timeout(const Duration(seconds: 15));
+      }
     }
     if (rows.isEmpty) return null;
     return Map<String, dynamic>.from(rows.first);

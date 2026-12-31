@@ -15,6 +15,7 @@ import 'chat_page.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
+import 'ui_polish.dart';
 
 /// Lyen pwofil prive a: sèlman user_id a ladan l, janm nimewo
 /// telefòn lan. Se lyen sa a QR la kode, se li yo kopye/pataje.
@@ -77,8 +78,8 @@ class _QrProfilePageState extends State<QrProfilePage> {
   late int _tab = widget.initialTab == 1 ? 1 : 0;
 
   // Stream pataje a kreye yon sèl fwa, pa nan build().
-  late final Stream<Map<String, dynamic>?> _profileStream = AuthService.instance
-      .myProfileStream();
+  late final Stream<Map<String, dynamic>?> _profileStream =
+      AuthService.instance.myProfileStream();
 
   MobileScannerController? _scanner;
   bool _handlingScan = false;
@@ -202,8 +203,7 @@ class _QrProfilePageState extends State<QrProfilePage> {
         final dir = await getTemporaryDirectory();
         final file = File('${dir.path}/ken_messenger_qr.png');
         await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
-        shared =
-            await _shareChannel.invokeMethod<bool>('shareImage', {
+        shared = await _shareChannel.invokeMethod<bool>('shareImage', {
               'path': file.path,
               'text': '${t('qrHint')}\n$link',
               'phone': '',
@@ -232,8 +232,7 @@ class _QrProfilePageState extends State<QrProfilePage> {
       // Kòd etranje: mesaj poli, eskanè a kontinye. Menm kòd la
       // pa vibre/afiche an bouk pandan kamera a rete sou li.
       final now = DateTime.now();
-      final repeated =
-          _lastInvalidValue == raw &&
+      final repeated = _lastInvalidValue == raw &&
           _lastInvalidAt != null &&
           now.difference(_lastInvalidAt!) < const Duration(seconds: 3);
       _lastInvalidValue = raw;
@@ -324,7 +323,10 @@ class _QrProfilePageState extends State<QrProfilePage> {
   Widget build(BuildContext context) {
     final p = _Palette(widget.dark);
     final t = AppSettings.instance.t;
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // Ba estati: ikon NWA nan Clair, blan nan Sombre/OLED.
+      value: kenSystemUiStyle(dark: widget.dark),
+      child: Scaffold(
       backgroundColor: p.bg,
       body: SafeArea(
         child: Column(
@@ -421,6 +423,7 @@ class _QrProfilePageState extends State<QrProfilePage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -957,31 +960,21 @@ class _ScannedProfileSheet extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
             ),
           ),
-          const SizedBox(height: 22),
-          PersonAvatar(
+          const SizedBox(height: 16),
+          // Menm Kat Idantite A/B la (san nimewo): bio, Bag Aura,
+          // carousel triptych, anivèsè parèt si sèvè a voye yo.
+          KenIdentityCard(
+            dark: dark,
             name: name.isEmpty ? 'Ken Messenger' : name,
-            radius: 44,
             photoUrl: photo,
-            openOnTap: true,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            name.isEmpty ? 'Ken Messenger' : name,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: p.fg,
-            ),
+            profile: profile,
+            userId: otherId.isEmpty ? null : otherId,
           ),
           const SizedBox(height: 8),
           StreamBuilder<Set<String>>(
             stream: ChatService.instance.onlineStream,
             builder: (context, snapshot) {
-              final online =
-                  !hideOnline &&
+              final online = !hideOnline &&
                   (snapshot.data ?? const <String>{}).contains(otherId);
               return Row(
                 mainAxisAlignment: MainAxisAlignment.center,

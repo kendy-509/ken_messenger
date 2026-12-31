@@ -294,7 +294,175 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _burst.burst(event.emoji);
     });
   }
+
   bool _loadingOlder = false;
+  // Ekip A: Moments Or (halo dò A+B), flash sote Chronologie/
+  // Moments Or, kle sib sote a.
+  Set<String> _goldenIds = const {};
+  StreamSubscription<Set<String>>? _goldenSub;
+  String? _goldenConvId;
+  String? _flashMessageId;
+  Timer? _flashTimer;
+  String? _jumpTargetId;
+  final GlobalKey _jumpKey = GlobalKey();
+  bool _jumping = false;
+
+  void _ensureGoldenSub(String convId) {
+    if (_goldenConvId == convId) return;
+    _goldenConvId = convId;
+    _goldenSub?.cancel();
+    _goldenSub = KenFeatures.instance.goldenStream(convId).listen(
+      (ids) {
+        if (mounted) setState(() => _goldenIds = ids);
+      },
+      onError: (_) {},
+    );
+  }
+
+  String _previewOf(ChatMessage m) {
+    final kindPreview = kenKindPreview(m.kind, m.body);
+    if (kindPreview != null) return kindPreview;
+    final body = m.body.trim();
+    return switch (m.kind) {
+      'photo' => body.isEmpty ? '📷 Photo' : '📷 $body',
+      'video' => body.isEmpty ? '🎥 Vidéo' : '🎥 $body',
+      'voice' => '🎤 Message vocal',
+      _ => body.length > 90 ? '${body.substring(0, 90)}…' : body,
+    };
+  }
+
+  /// Sote sou yon mesaj (Moments Or / Chronologie): chaje paj
+  /// ansyen yo jous mesaj la la, scroll, flash dò.
+  Future<void> _jumpToMessage(String messageId) async {
+    final convId = _conversationId;
+    if (convId == null || _jumping) return;
+    _jumping = true;
+    _loadingOlder = true;
+    try {
+      if (_searching) {
+        setState(() {
+          _searching = false;
+          _searchQuery = '';
+          _searchController.clear();
+        });
+      }
+      var guard = 0;
+      while (!_lastMessages.any((m) => m.id == messageId) &&
+          ChatService.instance.hasMoreOlder(convId) &&
+          guard++ < 60) {
+        final more = await ChatService.instance.loadOlderMessages(convId);
+        await Future<void>.delayed(const Duration(milliseconds: 90));
+        if (!mounted) return;
+        if (!more && !_lastMessages.any((m) => m.id == messageId)) {
+          break;
+        }
+      }
+      if (!mounted) return;
+      if (!_lastMessages.any((m) => m.id == messageId)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Message introuvable dans l’historique')),
+        );
+        return;
+      }
+      await _scrollToMessage(messageId);
+    } finally {
+      _jumping = false;
+      _loadingOlder = false;
+    }
+  }
+
+  /// Sote sou dat la (null = 1er message): premye mesaj ki
+  /// nan/apre dat la, apre chaje istwa a jous la.
+  Future<void> _jumpToDate(DateTime? date) async {
+    final convId = _conversationId;
+    if (convId == null || _jumping) return;
+    _jumping = true;
+    _loadingOlder = true;
+    try {
+      if (_searching) {
+        setState(() {
+          _searching = false;
+          _searchQuery = '';
+          _searchController.clear();
+        });
+      }
+      var guard = 0;
+      bool needOlder() {
+        if (_lastMessages.isEmpty) return false;
+        if (date == null) return true;
+        return _lastMessages.first.createdAt.isAfter(date);
+      }
+
+      while (needOlder() &&
+          ChatService.instance.hasMoreOlder(convId) &&
+          guard++ < 60) {
+        final more = await ChatService.instance.loadOlderMessages(convId);
+        await Future<void>.delayed(const Duration(milliseconds: 90));
+        if (!mounted) return;
+        if (!more) break;
+      }
+      if (!mounted || _lastMessages.isEmpty) return;
+      final target = date == null
+          ? _lastMessages.first
+          : _lastMessages.firstWhere(
+              (m) => !m.createdAt.isBefore(date),
+              orElse: () => _lastMessages.first,
+            );
+      await _scrollToMessage(target.id);
+    } finally {
+      _jumping = false;
+      _loadingOlder = false;
+    }
+  }
+
+  Future<void> _scrollToMessage(String messageId) async {
+    setState(() {
+      _jumpTargetId = messageId;
+      _flashMessageId = messageId;
+    });
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (mounted) setState(() => _flashMessageId = null);
+    });
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_scroll.hasClients) return;
+    final index = _lastMessages.indexWhere((m) => m.id == messageId);
+    if (index < 0) return;
+    final pos = _scroll.position;
+    if (_lastMessages.length > 1) {
+      final fraction = index / (_lastMessages.length - 1);
+      _scroll.jumpTo((pos.maxScrollExtent * fraction)
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    }
+    // Lis parese a: avanse pa fenèt jous sib la bati, apre
+    // ensureVisible santre l.
+    for (var attempt = 0; attempt < 14; attempt++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_scroll.hasClients) return;
+      final ctx = _jumpKey.currentContext;
+      if (ctx != null) {
+        await Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.35,
+          duration: kenAnimationsDisabled(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 350),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+      }
+      final p2 = _scroll.position;
+      final fraction =
+          _lastMessages.length > 1 ? index / (_lastMessages.length - 1) : 0.0;
+      final currentFraction =
+          p2.maxScrollExtent == 0 ? 0.0 : p2.pixels / p2.maxScrollExtent;
+      final step = p2.viewportDimension * 0.85;
+      _scroll.jumpTo((p2.pixels + (fraction >= currentFraction ? step : -step))
+          .clamp(p2.minScrollExtent, p2.maxScrollExtent));
+    }
+  }
+
   bool _lockVerified = false;
   final Set<String> _reactionBusy = {};
   // Pwen 7 Kendy: seleksyon plizyè mesaj pou siprime.
@@ -324,6 +492,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!_screenshotDebouncer.accept(DateTime.now())) return;
     unawaited(ScreenCaptureService.instance.sendScreenshotAlert(convId));
   }
+
   bool get _selecting => _selectedIds.isNotEmpty;
 
   void _toggleSelected(ChatMessage message) {
@@ -608,9 +777,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // Fond pataje a an tan reyèl (tankou tèm nan): si lòt
       // moun lan chanje l, li chanje isit la touswit. Si tab
       // sèvè a poko la, stream lan rete an silans.
-      _sharedWallpaperSub ??= ChatService.instance
-          .sharedWallpaperStream(convId)
-          .listen((value) {
+      _sharedWallpaperSub ??=
+          ChatService.instance.sharedWallpaperStream(convId).listen((value) {
         if (mounted && value != _wallpaper) {
           setState(() => _wallpaper = value);
         }
@@ -705,7 +873,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_presence == null) {
             _presence = ChatPresence(_conversationId!)..start(_myId);
             _presenceStream = _presence!.stream;
-        _listenEmojiBounce();
+            _listenEmojiBounce();
           }
         } else if (!_lockVerified) {
           _failed = true;
@@ -732,6 +900,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     AuthService.instance.profileUpdateNotifier
         .removeListener(_onProfileUpdated);
     _typingTimer?.cancel();
+    _goldenSub?.cancel();
+    _flashTimer?.cancel();
     _scroll.removeListener(_onScroll);
     _bounceSub?.cancel();
     _presence?.setTyping(_myId, false);
@@ -1020,7 +1190,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final convId = _conversationId;
     if (convId == null) return;
     final picked = await safePush<
-        List<({String name, String phone, String? photoUrl, String? profileId})>>(
+        List<
+            ({
+              String name,
+              String phone,
+              String? photoUrl,
+              String? profileId
+            })>>(
       context,
       MaterialPageRoute(
         builder: (_) => _ContactPickerPage(dark: widget.dark),
@@ -1264,136 +1440,143 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
               ),
               child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.photo_camera_outlined,
-                  color: _blue,
-                  title: t('cameraPhoto'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _pickPhoto(camera: true);
-                  },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.photo_camera_outlined,
+                      color: _blue,
+                      title: t('cameraPhoto'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _pickPhoto(camera: true);
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.videocam_outlined,
+                      color: const Color(0xFF8B7CF0),
+                      title: t('cameraVideo'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _pickVideo(camera: true);
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.image_outlined,
+                      color: _blue,
+                      title: t('sendPhoto'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _pickPhoto();
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.videocam_outlined,
+                      color: const Color(0xFF8B7CF0),
+                      title: t('sendVideo'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _pickVideo();
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.contact_page_outlined,
+                      color: const Color(0xFF22C55E),
+                      title: t('sendContact'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _pickContact();
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.description_outlined,
+                      color: const Color(0xFFF59E0B),
+                      title: t('sendDocument'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _pickDocument();
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.location_on_rounded,
+                      color: const Color(0xFFEF4444),
+                      title: t('location'),
+                      onTap: () async {
+                        if (!safePop(sheetContext)) return;
+                        final convId = _conversationId;
+                        if (convId == null) return;
+                        final sent = await openLocationPicker(
+                          context,
+                          conversationId: convId,
+                        );
+                        if (sent && mounted) _scrollToBottom();
+                      },
+                    ),
+                    if (!widget.support)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.hourglass_top_rounded,
+                        color: const Color(0xFF8B7CF0),
+                        title: t('capsuleTitle'),
+                        onTap: () async {
+                          if (!safePop(sheetContext)) return;
+                          final convId = _conversationId;
+                          if (convId == null) return;
+                          final sent = await showCapsuleSheet(
+                            context,
+                            conversationId: convId,
+                          );
+                          if (sent == true && mounted) _scrollToBottom();
+                        },
+                      ),
+                    if (!widget.support)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.auto_awesome_rounded,
+                        color: const Color(0xFFDB2777),
+                        title: '✨ Moments & plus',
+                        onTap: () async {
+                          if (!safePop(sheetContext)) return;
+                          final convId = _conversationId;
+                          if (convId == null) return;
+                          final sent = await showKenFeaturesSheet(context,
+                              conversationId: convId,
+                              dark: widget.dark,
+                              messagePreviews: {
+                                for (final m in _lastMessages)
+                                  m.id: _previewOf(m)
+                              },
+                              onJumpToMessage: _jumpToMessage,
+                              onJumpToDate: _jumpToDate);
+                          if (sent && mounted) _scrollToBottom();
+                        },
+                      ),
+                    if (!widget.support)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.shield_rounded,
+                        color: const Color(0xFF22C55E),
+                        title: t('safeTitle'),
+                        onTap: () async {
+                          if (!safePop(sheetContext)) return;
+                          final convId = _conversationId;
+                          if (convId == null) return;
+                          await showSafeCheckinSheet(context,
+                              conversationId: convId);
+                        },
+                      ),
+                  ],
                 ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.videocam_outlined,
-                  color: const Color(0xFF8B7CF0),
-                  title: t('cameraVideo'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _pickVideo(camera: true);
-                  },
-                ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.image_outlined,
-                  color: _blue,
-                  title: t('sendPhoto'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _pickPhoto();
-                  },
-                ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.videocam_outlined,
-                  color: const Color(0xFF8B7CF0),
-                  title: t('sendVideo'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _pickVideo();
-                  },
-                ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.contact_page_outlined,
-                  color: const Color(0xFF22C55E),
-                  title: t('sendContact'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _pickContact();
-                  },
-                ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.description_outlined,
-                  color: const Color(0xFFF59E0B),
-                  title: t('sendDocument'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _pickDocument();
-                  },
-                ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.location_on_rounded,
-                  color: const Color(0xFFEF4444),
-                  title: t('location'),
-                  onTap: () async {
-                    if (!safePop(sheetContext)) return;
-                    final convId = _conversationId;
-                    if (convId == null) return;
-                    final sent = await openLocationPicker(
-                      context,
-                      conversationId: convId,
-                    );
-                    if (sent && mounted) _scrollToBottom();
-                  },
-                ),
-                if (!widget.support)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.hourglass_top_rounded,
-                    color: const Color(0xFF8B7CF0),
-                    title: t('capsuleTitle'),
-                    onTap: () async {
-                      if (!safePop(sheetContext)) return;
-                      final convId = _conversationId;
-                      if (convId == null) return;
-                      final sent = await showCapsuleSheet(
-                        context,
-                        conversationId: convId,
-                      );
-                      if (sent == true && mounted) _scrollToBottom();
-                    },
-                  ),
-                if (!widget.support)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.auto_awesome_rounded,
-                    color: const Color(0xFFDB2777),
-                    title: '✨ Moments & plus',
-                    onTap: () async {
-                      if (!safePop(sheetContext)) return;
-                      final convId = _conversationId;
-                      if (convId == null) return;
-                      final sent = await showKenFeaturesSheet(context,
-                          conversationId: convId, dark: widget.dark);
-                      if (sent && mounted) _scrollToBottom();
-                    },
-                  ),
-                if (!widget.support)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.shield_rounded,
-                    color: const Color(0xFF22C55E),
-                    title: t('safeTitle'),
-                    onTap: () async {
-                      if (!safePop(sheetContext)) return;
-                      final convId = _conversationId;
-                      if (convId == null) return;
-                      await showSafeCheckinSheet(context,
-                          conversationId: convId);
-                    },
-                  ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
         ),
       ),
     );
@@ -1553,24 +1736,36 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             _showEditMessageDialog(message);
                           },
                         ),
-                      if (!message.deletedForEveryone && !message.pending)
+                      if (!message.deletedForEveryone &&
+                          !message.pending &&
+                          !message.viewOnce)
                         _SheetOption(
                           dark: widget.dark,
                           icon: Icons.star_rounded,
                           color: const Color(0xFFF5B841),
-                          title: '⭐ Moment Or',
+                          title: _goldenIds.contains(message.id)
+                              ? '⭐ Retirer le Moment Or'
+                              : '⭐ Moment Or',
                           onTap: () async {
                             if (!safePop(sheetContext)) return;
+                            final on = !_goldenIds.contains(message.id);
                             try {
                               await KenFeatures.instance.toggleGolden(
-                                  message.conversationId, message.id, true);
+                                  message.conversationId, message.id, on);
                               if (!mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('⭐ Moment Or enregistré'),
+                                SnackBar(
+                                  content: Text(on
+                                      ? '⭐ Moment Or enregistré'
+                                      : '⭐ Moment Or retiré'),
                                 ),
                               );
-                            } catch (_) { _showError(); }
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(kenFeatureError(e))),
+                              );
+                            }
                           },
                         ),
                       // Pin sèlman sou foto ki deja sou sèvè a
@@ -1590,7 +1785,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           onTap: () async {
                             if (!safePop(sheetContext)) return;
                             await showKenPhotoPins(context,
-                                message: message, dark: widget.dark);
+                                message: message,
+                                dark: widget.dark,
+                                myId: _myId,
+                                otherName: _displayName);
                           },
                         ),
                       // Lekti Kalm: mesaj tèks, oswa lejand foto/
@@ -1817,149 +2015,149 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
               ),
               child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.search_rounded,
-                  color: _blue,
-                  title: t('searchInChat'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    setState(() => _searching = true);
-                  },
-                ),
-                _SheetOption(
-                  dark: widget.dark,
-                  icon: Icons.wallpaper_rounded,
-                  color: _blue,
-                  title: t('wallpaper'),
-                  onTap: () {
-                    if (!safePop(sheetContext)) return;
-                    _showWallpaperPicker();
-                  },
-                ),
-                if (!widget.support && _conversationId != null)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.palette_rounded,
-                    color: const Color(0xFFEC4899),
-                    title: t('themeChatTitle'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      showThemePicker(
-                        context,
-                        _conversationId!,
-                        ChatThemeService.instance
-                            .knownThemeId(_conversationId!),
-                      );
-                    },
-                  ),
-                if (!widget.support && _conversationId != null)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.photo_library_rounded,
-                    color: const Color(0xFFF59E0B),
-                    title: t('souvenirTitle'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      _openSouvenir();
-                    },
-                  ),
-                if (!widget.support)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.lock_outline_rounded,
-                    color: const Color(0xFF8B7CF0),
-                    title: _hasLock ? t('changeLock') : t('lockChat'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      _showSetLockDialog();
-                    },
-                  ),
-                if (_hasLock)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.lock_open_rounded,
-                    color: const Color(0xFF22C55E),
-                    title: t('removeLock'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      _showRemoveLockDialog();
-                    },
-                  ),
-                if (!widget.support)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: _blockedByMe
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.block_rounded,
-                    color: const Color(0xFFEF4444),
-                    title: _blockedByMe ? t('unblock') : t('block'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      if (_blockedByMe) {
-                        _unblock();
-                      } else {
-                        _confirmBlock();
-                      }
-                    },
-                  ),
-                if (!widget.support && _conversationId != null)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.timer_outlined,
-                    color: const Color(0xFF8B7CF0),
-                    title: 'Messages éphémères',
-                    onTap: () async {
-                      if (!safePop(sheetContext)) return;
-                      final convId = _conversationId!;
-                      final current = await EphemeralService.instance
-                          .fetchDurationSec(convId);
-                      if (!mounted) return;
-                      final choice = await showEphemeralSheet(context,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.search_rounded,
+                      color: _blue,
+                      title: t('searchInChat'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        setState(() => _searching = true);
+                      },
+                    ),
+                    _SheetOption(
+                      dark: widget.dark,
+                      icon: Icons.wallpaper_rounded,
+                      color: _blue,
+                      title: t('wallpaper'),
+                      onTap: () {
+                        if (!safePop(sheetContext)) return;
+                        _showWallpaperPicker();
+                      },
+                    ),
+                    if (!widget.support && _conversationId != null)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.palette_rounded,
+                        color: const Color(0xFFEC4899),
+                        title: t('themeChatTitle'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          showThemePicker(
+                            context,
+                            _conversationId!,
+                            ChatThemeService.instance
+                                .knownThemeId(_conversationId!),
+                          );
+                        },
+                      ),
+                    if (!widget.support && _conversationId != null)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.photo_library_rounded,
+                        color: const Color(0xFFF59E0B),
+                        title: t('souvenirTitle'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          _openSouvenir();
+                        },
+                      ),
+                    if (!widget.support)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.lock_outline_rounded,
+                        color: const Color(0xFF8B7CF0),
+                        title: _hasLock ? t('changeLock') : t('lockChat'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          _showSetLockDialog();
+                        },
+                      ),
+                    if (_hasLock)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.lock_open_rounded,
+                        color: const Color(0xFF22C55E),
+                        title: t('removeLock'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          _showRemoveLockDialog();
+                        },
+                      ),
+                    if (!widget.support)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: _blockedByMe
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.block_rounded,
+                        color: const Color(0xFFEF4444),
+                        title: _blockedByMe ? t('unblock') : t('block'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          if (_blockedByMe) {
+                            _unblock();
+                          } else {
+                            _confirmBlock();
+                          }
+                        },
+                      ),
+                    if (!widget.support && _conversationId != null)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.timer_outlined,
+                        color: const Color(0xFF8B7CF0),
+                        title: 'Messages éphémères',
+                        onTap: () async {
+                          if (!safePop(sheetContext)) return;
+                          final convId = _conversationId!;
+                          final current = await EphemeralService.instance
+                              .fetchDurationSec(convId);
+                          if (!mounted) return;
+                          final choice = await showEphemeralSheet(context,
                               conversationId: convId,
                               currentDurationSec: current);
-                      if (choice != null) {
-                        try {
-                          await EphemeralService.instance
-                              .setDurationSec(convId, choice.durationSec);
-                        } catch (_) {
-                          _showError();
-                        }
-                      }
-                    },
-                  ),
-                if (!widget.support)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.notifications_active_rounded,
-                    color: const Color(0xFF2F7CF6),
-                    title: t('soundTitle'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      showContactSoundSheet(context,
+                          if (choice != null) {
+                            try {
+                              await EphemeralService.instance
+                                  .setDurationSec(convId, choice.durationSec);
+                            } catch (_) {
+                              _showError();
+                            }
+                          }
+                        },
+                      ),
+                    if (!widget.support)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.notifications_active_rounded,
+                        color: const Color(0xFF2F7CF6),
+                        title: t('soundTitle'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          showContactSoundSheet(context,
                               contactId: widget.otherId,
                               contactName: widget.name);
-                    },
-                  ),
-                if (_conversationId != null)
-                  _SheetOption(
-                    dark: widget.dark,
-                    icon: Icons.delete_sweep_rounded,
-                    color: const Color(0xFFEF4444),
-                    title: t('clearChat'),
-                    onTap: () {
-                      if (!safePop(sheetContext)) return;
-                      _confirmClearChat();
-                    },
-                  ),
-              ],
+                        },
+                      ),
+                    if (_conversationId != null)
+                      _SheetOption(
+                        dark: widget.dark,
+                        icon: Icons.delete_sweep_rounded,
+                        color: const Color(0xFFEF4444),
+                        title: t('clearChat'),
+                        onTap: () {
+                          if (!safePop(sheetContext)) return;
+                          _confirmClearChat();
+                        },
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-      ),
         ),
       ),
     );
@@ -2048,134 +2246,133 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         minimum: const EdgeInsets.only(bottom: 14),
         child: SingleChildScrollView(
           child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-            decoration: BoxDecoration(
-              color: p.bar,
-              borderRadius: BorderRadius.circular(26),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.14),
-                  blurRadius: 30,
-                  offset: const Offset(0, 10),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t('wallpaper'),
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: p.fg,
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+              decoration: BoxDecoration(
+                color: p.bar,
+                borderRadius: BorderRadius.circular(26),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.14),
+                    blurRadius: 30,
+                    offset: const Offset(0, 10),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 14,
-                  runSpacing: 14,
-                  children: [
-                    for (final preset in wallpaperPresets)
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t('wallpaper'),
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: [
+                      for (final preset in wallpaperPresets)
+                        GestureDetector(
+                          onTap: () async {
+                            if (!safePop(sheetContext)) return;
+                            await _applyWallpaper('preset:${preset.key}');
+                          },
+                          child: Container(
+                            width: 58,
+                            height: 58,
+                            decoration: BoxDecoration(
+                              gradient: preset.asset == null
+                                  ? LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: preset.colors,
+                                    )
+                                  : null,
+                              image: preset.asset == null
+                                  ? null
+                                  : DecorationImage(
+                                      image: AssetImage(preset.asset!),
+                                      fit: BoxFit.cover,
+                                    ),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                // Rond klè yo gen yon ti bordi gri
+                                // pou yo parèt sou fond blan an.
+                                color: _wallpaper == 'preset:${preset.key}'
+                                    ? _blue
+                                    : const Color(0xFFD8DCE6),
+                                width: _wallpaper == 'preset:${preset.key}'
+                                    ? 3
+                                    : 1,
+                              ),
+                            ),
+                            child: _wallpaper == 'preset:${preset.key}'
+                                ? const Icon(
+                                    Icons.check_rounded,
+                                    color: Colors.white,
+                                  )
+                                : null,
+                          ),
+                        ),
                       GestureDetector(
                         onTap: () async {
                           if (!safePop(sheetContext)) return;
-                          await _applyWallpaper('preset:${preset.key}');
+                          final picked = await ImagePicker().pickImage(
+                            source: ImageSource.gallery,
+                            imageQuality: 82,
+                            maxWidth: 1440,
+                          );
+                          if (picked == null) return;
+                          final convId = _conversationId;
+                          if (convId == null) return;
+                          try {
+                            final url =
+                                await ChatService.instance.uploadWallpaperPhoto(
+                              await picked.readAsBytes(),
+                              picked.path.split('.').last.toLowerCase(),
+                              conversationId: convId,
+                            );
+                            final applied = await _applyWallpaper(url);
+                            if (!applied) {
+                              // Anrejistreman an echwe: foto ki fenk
+                              // monte a òfelen, efase l sou sèvè a.
+                              await ChatService.instance
+                                  .deleteOwnWallpaperFile(url);
+                            }
+                          } catch (_) {
+                            _showError();
+                          }
                         },
                         child: Container(
                           width: 58,
                           height: 58,
                           decoration: BoxDecoration(
-                            gradient: preset.asset == null
-                                ? LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: preset.colors,
-                                  )
-                                : null,
-                            image: preset.asset == null
-                                ? null
-                                : DecorationImage(
-                                    image: AssetImage(preset.asset!),
-                                    fit: BoxFit.cover,
-                                  ),
+                            color: p.field,
                             shape: BoxShape.circle,
-                            border: Border.all(
-                              // Rond klè yo gen yon ti bordi gri
-                              // pou yo parèt sou fond blan an.
-                              color: _wallpaper == 'preset:${preset.key}'
-                                  ? _blue
-                                  : const Color(0xFFD8DCE6),
-                              width:
-                                  _wallpaper == 'preset:${preset.key}'
-                                      ? 3
-                                      : 1,
-                            ),
                           ),
-                          child: _wallpaper == 'preset:${preset.key}'
-                              ? const Icon(
-                                  Icons.check_rounded,
-                                  color: Colors.white,
-                                )
-                              : null,
+                          child: Icon(
+                            Icons.image_outlined,
+                            size: 26,
+                            color: p.fg,
+                          ),
                         ),
                       ),
-                    GestureDetector(
-                      onTap: () async {
-                        if (!safePop(sheetContext)) return;
-                        final picked = await ImagePicker().pickImage(
-                          source: ImageSource.gallery,
-                          imageQuality: 82,
-                          maxWidth: 1440,
-                        );
-                        if (picked == null) return;
-                        final convId = _conversationId;
-                        if (convId == null) return;
-                        try {
-                          final url =
-                              await ChatService.instance.uploadWallpaperPhoto(
-                            await picked.readAsBytes(),
-                            picked.path.split('.').last.toLowerCase(),
-                            conversationId: convId,
-                          );
-                          final applied = await _applyWallpaper(url);
-                          if (!applied) {
-                            // Anrejistreman an echwe: foto ki fenk
-                            // monte a òfelen, efase l sou sèvè a.
-                            await ChatService.instance
-                                .deleteOwnWallpaperFile(url);
-                          }
-                        } catch (_) {
-                          _showError();
-                        }
-                      },
-                      child: Container(
-                        width: 58,
-                        height: 58,
-                        decoration: BoxDecoration(
-                          color: p.field,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.image_outlined,
-                          size: 26,
-                          color: p.fg,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  t('wallpaperPhoto'),
-                  style: TextStyle(fontSize: 13, color: p.sub),
-                ),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    t('wallpaperPhoto'),
+                    style: TextStyle(fontSize: 13, color: p.sub),
+                  ),
+                ],
+              ),
             ),
-          ),
           ),
         ),
       ),
@@ -2712,8 +2909,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         stream: AuthService.instance.myProfileStream(),
                         builder: (context, profileSnap) => KenAvatar(
                           radius: 18,
-                          photoUrl:
-                              profileSnap.data?['photo_url']?.toString(),
+                          photoUrl: profileSnap.data?['photo_url']?.toString(),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -2865,6 +3061,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 children: [
                   if (_searching) _searchBar(t, p),
                   _protectedBanner(t, p),
+                  if (!widget.support && convId != null)
+                    KenAnniversaryBanner(
+                        conversationId: convId, dark: widget.dark),
                   // Pa gen pill streak pèmanan ankò (espas vètikal
                   // rekipere); sèlman selebrasyon 3 jou a, yon fwa.
                   if (!widget.support && convId != null)
@@ -2873,8 +3072,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       builder: (context, snap) {
                         final count = snap.data?.displayCount;
                         if (count != null) {
-                          WidgetsBinding.instance
-                              .addPostFrameCallback((_) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (mounted) _maybeCelebrateStreak3(convId, count);
                           });
                         }
@@ -2910,7 +3108,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           ),
                         if (!widget.support && convId != null)
                           Positioned.fill(
-                              child: KenAmbianceOverlay(conversationId: convId)),
+                              child:
+                                  KenAmbianceOverlay(conversationId: convId)),
                         StreamBuilder<ChatTheme>(
                           stream: convId == null || widget.support
                               ? null
@@ -3618,6 +3817,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _buildMessages(String convId, String Function(String) t, _Palette p) {
+    _ensureGoldenSub(convId);
     // San net: mesaj kach yo parèt enstantane kòm premye done,
     // san bul gri, san tann stream/sèvè a. Stream lan (resepsyon
     // an) rete egzakteman jan l ye a epi li ranplase lis la apre.
@@ -3640,8 +3840,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ChatService.instance.cachedMessages(convId),
           ChatService.instance.pendingFor(convId),
         );
-        final effective =
-            offlineEffectiveMessages(snapshot.data, freshInitial);
+        final effective = offlineEffectiveMessages(snapshot.data, freshInitial);
         if (effective == null) {
           if (snapshot.hasError) {
             return _offlineSoftEmpty(t, p, () {
@@ -3917,7 +4116,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           final lastOfGroup =
                               next == null || next.senderId != message.senderId;
                           return Column(
-                            key: ValueKey(message.id),
+                            key: message.id == _jumpTargetId
+                                ? _jumpKey
+                                : ValueKey(message.id),
                             children: [
                               if (newDay)
                                 _DateChip(
@@ -3931,9 +4132,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                     : null,
                                 child: Container(
                                   decoration: BoxDecoration(
-                                    color: _selectedIds.contains(message.id)
-                                        ? _blue.withValues(alpha: 0.14)
-                                        : Colors.transparent,
+                                    color: _flashMessageId == message.id
+                                        ? const Color(0xFFF5B841)
+                                            .withValues(alpha: 0.30)
+                                        : _selectedIds.contains(message.id)
+                                            ? _blue.withValues(alpha: 0.14)
+                                            : Colors.transparent,
                                     borderRadius: BorderRadius.circular(18),
                                   ),
                                   child: Row(
@@ -3971,55 +4175,64 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                                   createdAt: message.createdAt,
                                                 )
                                               : ChatBubble(
-                                            dark: widget.dark,
-                                            message: message,
-                                            mine: mine,
-                                            otherOnline: otherOnline,
-                                            showAvatar: !mine && lastOfGroup,
-                                            otherName: _displayName,
-                                            otherPhotoUrl: _otherPhotoUrl ??
-                                                widget.photoUrl,
-                                            replyPreview: _replyPreview(
-                                                message, messagesById),
-                                            highlight:
-                                                searching ? _searchQuery : '',
-                                            otherId: widget.otherId,
-                                            otherPhone: widget.phone,
-                                            onTap: () {
-                                              if (_selecting) {
-                                                _toggleSelected(message);
-                                                return;
-                                              }
-                                              if (message.failed) {
-                                                _showFailedActions(message);
-                                                return;
-                                              }
-                                              final single =
-                                                  singleEmojiOf(message.body);
-                                              if (single != null &&
-                                                  !message.deletedForEveryone) {
-                                                // Klik: rebondi isit la
-                                                // epi sou lòt telefòn lan.
-                                                EmojiBounceBus.instance
-                                                    .bounce(message.id);
-                                                _burst.burst(single);
-                                                unawaited(_presence
-                                                        ?.sendEmojiBounce(
-                                                            message.id,
-                                                            single) ??
-                                                    Future<void>.value());
-                                                return;
-                                              }
-                                              _showMessageActions(message);
-                                            },
-                                            onLongPress: () => _selecting
-                                                ? _toggleSelected(message)
-                                                : message.failed
-                                                    ? _showFailedActions(
-                                                        message)
-                                                    : _showMessageActions(
-                                                        message),
-                                          ),
+                                                  dark: widget.dark,
+                                                  message: message,
+                                                  mine: mine,
+                                                  golden: _goldenIds
+                                                      .contains(message.id),
+                                                  otherOnline: otherOnline,
+                                                  showAvatar:
+                                                      !mine && lastOfGroup,
+                                                  otherName: _displayName,
+                                                  otherPhotoUrl:
+                                                      _otherPhotoUrl ??
+                                                          widget.photoUrl,
+                                                  replyPreview: _replyPreview(
+                                                      message, messagesById),
+                                                  highlight: searching
+                                                      ? _searchQuery
+                                                      : '',
+                                                  otherId: widget.otherId,
+                                                  otherPhone: widget.phone,
+                                                  onTap: () {
+                                                    if (_selecting) {
+                                                      _toggleSelected(message);
+                                                      return;
+                                                    }
+                                                    if (message.failed) {
+                                                      _showFailedActions(
+                                                          message);
+                                                      return;
+                                                    }
+                                                    final single =
+                                                        singleEmojiOf(
+                                                            message.body);
+                                                    if (single != null &&
+                                                        !message
+                                                            .deletedForEveryone) {
+                                                      // Klik: rebondi isit la
+                                                      // epi sou lòt telefòn lan.
+                                                      EmojiBounceBus.instance
+                                                          .bounce(message.id);
+                                                      _burst.burst(single);
+                                                      unawaited(_presence
+                                                              ?.sendEmojiBounce(
+                                                                  message.id,
+                                                                  single) ??
+                                                          Future<void>.value());
+                                                      return;
+                                                    }
+                                                    _showMessageActions(
+                                                        message);
+                                                  },
+                                                  onLongPress: () => _selecting
+                                                      ? _toggleSelected(message)
+                                                      : message.failed
+                                                          ? _showFailedActions(
+                                                              message)
+                                                          : _showMessageActions(
+                                                              message),
+                                                ),
                                         ),
                                       ),
                                     ],
@@ -4126,8 +4339,9 @@ class _ScreenshotPill extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color:
-                        dark ? const Color(0xFF9A9AA2) : const Color(0xFF6E6E76),
+                    color: dark
+                        ? const Color(0xFF9A9AA2)
+                        : const Color(0xFF6E6E76),
                   ),
                 ),
               ),
@@ -4157,6 +4371,7 @@ class ChatBubble extends StatelessWidget {
     this.highlight = '',
     this.otherId = '',
     this.otherPhone = '',
+    this.golden = false,
   });
 
   final bool dark;
@@ -4176,6 +4391,9 @@ class ChatBubble extends StatelessWidget {
   /// Pwen 4: rele anko depi mesaj apel manke a.
   final String otherId;
   final String otherPhone;
+
+  /// Moment Or: halo + ikon dò vizib A ak B.
+  final bool golden;
 
   @override
   Widget build(BuildContext context) {
@@ -4204,6 +4422,16 @@ class ChatBubble extends StatelessWidget {
     // Kapsil: kat degradé a li menm vin bul la, san gwo bwat
     // nwa/blan ekstra otou l, lè/tik anndan kat la.
     final bareCapsule = !deleted && message.kind == 'capsule';
+    // Kat Moments yo (Gratter/Lèt/Pwomès/Lis): kat la li menm
+    // se bul la — pa gen gwo bwat nwa/blan ekstra otou l
+    // (ankadreman doub la), menm jan ak kapsil la.
+    final bareCard = !deleted &&
+        !message.viewOnce &&
+        (message.kind == 'scratch' ||
+            message.kind == 'letter' ||
+            message.kind == 'promise' ||
+            message.kind == 'checklist');
+    final bare = bareCapsule || bareCard;
     // Sou wallpaper a (gwo emoji san bul), lè/tik yo chita sou
     // yon ti pil nwa dous pou yo rete lizib sou nenpòt fond.
     // Polish: lè/coches lizib sou tèm fonse yo (Noir Classic):
@@ -4241,190 +4469,251 @@ class ChatBubble extends StatelessWidget {
               crossAxisAlignment:
                   mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
-                GestureDetector(
-                  onTap: onTap,
-                  onLongPress: onLongPress,
-                  child: AnimatedContainer(
-                    duration: kenMotionDuration(context, 250),
-                    curve: Curves.easeOutCubic,
-                    constraints: BoxConstraints(maxWidth: maxWidth),
-                    padding: bareCapsule
-                        ? EdgeInsets.zero
-                        : bigEmoji
-                        ? const EdgeInsets.all(2)
-                        : message.kind == 'photo' || message.kind == 'video'
-                            ? const EdgeInsets.all(4)
-                            : const EdgeInsets.fromLTRB(14, 9, 14, 7),
-                    decoration: BoxDecoration(
-                      color: bigEmoji || bareCapsule
-                          ? Colors.transparent
-                          : bubbleColor,
-                      borderRadius: BorderRadius.only(
-                        topLeft: const Radius.circular(22),
-                        topRight: const Radius.circular(22),
-                        bottomLeft: Radius.circular(mine ? 22 : 6),
-                        bottomRight: Radius.circular(mine ? 6 : 22),
-                      ),
-                      boxShadow: bigEmoji || bareCapsule
-                          ? const []
-                          : [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.06),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (replyPreview.isNotEmpty)
-                          Container(
-                            margin: EdgeInsets.only(
-                              bottom: 6,
-                              left: message.kind == 'photo' ||
-                                      message.kind == 'video'
-                                  ? 8
-                                  : 0,
-                              right: message.kind == 'photo' ||
-                                      message.kind == 'video'
-                                  ? 8
-                                  : 0,
-                              top: message.kind == 'photo' ||
-                                      message.kind == 'video'
-                                  ? 6
-                                  : 0,
-                            ),
-                            padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                            decoration: BoxDecoration(
-                              color: mine
-                                  ? Colors.white.withValues(alpha: 0.14)
-                                  : _blue.withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(12),
-                              border: const Border(
-                                left: BorderSide(color: _blue, width: 3),
-                              ),
-                            ),
-                            child: Text(
-                              replyPreview,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: textColor.withValues(alpha: 0.8),
-                              ),
-                            ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    GestureDetector(
+                      onTap: onTap,
+                      onLongPress: onLongPress,
+                      child: AnimatedContainer(
+                        duration: kenMotionDuration(context, 250),
+                        curve: Curves.easeOutCubic,
+                        constraints: BoxConstraints(maxWidth: maxWidth),
+                        padding: bare
+                            ? EdgeInsets.zero
+                            : bigEmoji
+                                ? const EdgeInsets.all(2)
+                                : message.kind == 'photo' ||
+                                        message.kind == 'video'
+                                    ? const EdgeInsets.all(4)
+                                    : const EdgeInsets.fromLTRB(14, 9, 14, 7),
+                        decoration: BoxDecoration(
+                          color: bigEmoji || bare
+                              ? Colors.transparent
+                              : bubbleColor,
+                          borderRadius: BorderRadius.only(
+                            topLeft: const Radius.circular(22),
+                            topRight: const Radius.circular(22),
+                            bottomLeft: Radius.circular(mine ? 22 : 6),
+                            bottomRight: Radius.circular(mine ? 6 : 22),
                           ),
-                        if (message.isStatusReply)
-                          _StatusReplyCard(
-                            message: message,
-                            mine: mine,
-                            otherName: otherName,
-                            otherPhotoUrl: otherPhotoUrl,
-                          ),
-                        if (message.forwarded)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.forward_rounded,
-                                  size: 14,
-                                  color: textColor.withValues(alpha: 0.55),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  AppSettings.instance.t('forwarded'),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontStyle: FontStyle.italic,
-                                    color: textColor.withValues(alpha: 0.55),
+                          border: golden
+                              ? Border.all(
+                                  color: const Color(0xFFF5B841), width: 2)
+                              : null,
+                          boxShadow: golden
+                              ? [
+                                  BoxShadow(
+                                    color: const Color(0xFFF5B841)
+                                        .withValues(alpha: 0.45),
+                                    blurRadius: 16,
+                                    spreadRadius: 1,
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        _bubbleContent(context, textColor),
-                        if (!bareCapsule)
-                        Padding(
-                          padding: EdgeInsets.only(
-                            top: 3,
-                            left: message.kind == 'photo' ||
-                                    message.kind == 'video'
-                                ? 10
-                                : 0,
-                            right: message.kind == 'photo' ||
-                                    message.kind == 'video'
-                                ? 10
-                                : 0,
-                            bottom: message.kind == 'photo' ||
-                                    message.kind == 'video'
-                                ? 5
-                                : 0,
-                          ),
-                          child: Container(
-                            padding: bigEmoji
-                                ? const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 3)
-                                : EdgeInsets.zero,
-                            decoration: bigEmoji
-                                ? BoxDecoration(
-                                    color: Colors.black
-                                        .withValues(alpha: 0.32),
-                                    borderRadius: BorderRadius.circular(12),
-                                  )
-                                : null,
-                            child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (message.editedAt != null) ...[
-                                Text(
-                                  AppSettings.instance.t('edited'),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontStyle: FontStyle.italic,
-                                    color: metaColor,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                              ],
-                              if (message.expiresAt != null) ...[
-                                EphemeralRemainingChip(
-                                    expiresAt: message.expiresAt),
-                                const SizedBox(width: 4),
-                              ],
-                              Text(
-                                formatChatTime(message.createdAt),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: metaColor,
-                                ),
-                              ),
-                              if (mine) ...[
-                                const SizedBox(width: 4),
-                                _Ticks(
-                                  state: tickState(
-                                    message,
-                                    otherOnline: otherOnline,
-                                  ),
-                                  metaColor: metaColor,
-                                  // Coches lu blan sou bul ble tèm
-                                  // fonse yo (ble sou ble = envizib).
-                                  readColor: themed &&
-                                          chatTheme.isDarkBackground
-                                      ? Colors.white
-                                      : _blue,
-                                ),
-                              ],
-                            ],
-                            ),
-                          ),
+                                ]
+                              : bigEmoji || bare
+                                  ? const []
+                                  : [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.06),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
                         ),
-                      ],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (replyPreview.isNotEmpty)
+                              Container(
+                                margin: EdgeInsets.only(
+                                  bottom: 6,
+                                  left: message.kind == 'photo' ||
+                                          message.kind == 'video'
+                                      ? 8
+                                      : 0,
+                                  right: message.kind == 'photo' ||
+                                          message.kind == 'video'
+                                      ? 8
+                                      : 0,
+                                  top: message.kind == 'photo' ||
+                                          message.kind == 'video'
+                                      ? 6
+                                      : 0,
+                                ),
+                                padding:
+                                    const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                                decoration: BoxDecoration(
+                                  color: bareCard
+                                      ? const Color(0xFF111114)
+                                          .withValues(alpha: 0.78)
+                                      : mine
+                                          ? Colors.white.withValues(alpha: 0.14)
+                                          : _blue.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: const Border(
+                                    left: BorderSide(color: _blue, width: 3),
+                                  ),
+                                ),
+                                child: Text(
+                                  replyPreview,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: bareCard
+                                        ? Colors.white
+                                        : textColor.withValues(alpha: 0.8),
+                                  ),
+                                ),
+                              ),
+                            if (message.isStatusReply)
+                              _StatusReplyCard(
+                                message: message,
+                                mine: mine,
+                                otherName: otherName,
+                                otherPhotoUrl: otherPhotoUrl,
+                              ),
+                            if (message.forwarded)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.forward_rounded,
+                                      size: 14,
+                                      color: textColor.withValues(alpha: 0.55),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      AppSettings.instance.t('forwarded'),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontStyle: FontStyle.italic,
+                                        color:
+                                            textColor.withValues(alpha: 0.55),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            _bubbleContent(context, textColor),
+                            if (!bareCapsule)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: bareCard ? 5 : 3,
+                                  left: message.kind == 'photo' ||
+                                          message.kind == 'video'
+                                      ? 10
+                                      : 0,
+                                  right: message.kind == 'photo' ||
+                                          message.kind == 'video'
+                                      ? 10
+                                      : 0,
+                                  bottom: message.kind == 'photo' ||
+                                          message.kind == 'video'
+                                      ? 5
+                                      : 0,
+                                ),
+                                child: Align(
+                                  alignment: bareCard
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  child: Container(
+                                    padding: bigEmoji || bareCard
+                                        ? const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3)
+                                        : EdgeInsets.zero,
+                                    decoration: bigEmoji || bareCard
+                                        ? BoxDecoration(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.32),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          )
+                                        : null,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (message.editedAt != null) ...[
+                                          Text(
+                                            AppSettings.instance.t('edited'),
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontStyle: FontStyle.italic,
+                                              color: metaColor,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        if (message.expiresAt != null) ...[
+                                          EphemeralRemainingChip(
+                                              expiresAt: message.expiresAt),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        Text(
+                                          formatChatTime(message.createdAt),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: bareCard
+                                                ? Colors.white
+                                                : metaColor,
+                                          ),
+                                        ),
+                                        if (mine) ...[
+                                          const SizedBox(width: 4),
+                                          _Ticks(
+                                            state: tickState(
+                                              message,
+                                              otherOnline: otherOnline,
+                                            ),
+                                            metaColor: bareCard
+                                                ? Colors.white70
+                                                : metaColor,
+                                            // Coches lu blan sou bul ble tèm
+                                            // fonse yo (ble sou ble = envizib).
+                                            readColor: themed &&
+                                                    chatTheme.isDarkBackground
+                                                ? Colors.white
+                                                : _blue,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                    if (golden)
+                      Positioned(
+                        top: -9,
+                        right: mine ? -4 : null,
+                        left: mine ? null : -4,
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF5B841),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.6),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFFF5B841)
+                                    .withValues(alpha: 0.55),
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                          child: const Icon(Icons.star_rounded,
+                              size: 14, color: Colors.white),
+                        ),
+                      ),
+                  ],
                 ),
                 if (message.reactions.isNotEmpty)
                   Padding(
@@ -4544,27 +4833,29 @@ class ChatBubble extends StatelessWidget {
     // ta blan sou kat blan lòt moun lan. Pa m: kat fonse, tèks
     // blan; lòt moun lan: kat blan, tèks nwa.
     Widget kindCard(Widget card) => DefaultTextStyle.merge(
-          style: TextStyle(
-              color: mine ? Colors.white : const Color(0xFF111114)),
+          style:
+              TextStyle(color: mine ? Colors.white : const Color(0xFF111114)),
           child: card,
         );
     switch (message.kind) {
       case 'scratch':
         // Scratch foto: media_url la sou mesaj la (pa nan body
         // a) — foto a anba voile grate a, lejand la avè l.
-        final hasPhoto = (message.mediaUrl != null &&
-                message.mediaUrl!.isNotEmpty) ||
-            (message.localMediaPath != null &&
-                message.localMediaPath!.isNotEmpty);
+        final hasPhoto =
+            (message.mediaUrl != null && message.mediaUrl!.isNotEmpty) ||
+                (message.localMediaPath != null &&
+                    message.localMediaPath!.isNotEmpty);
         return kindCard(hasPhoto
             ? _ScratchPhotoCard(message: message)
             : KenScratchCard(body: message.body, mine: mine));
       case 'letter':
-        return kindCard(KenLetterCard(body: message.body, mine: mine));
+        return kindCard(
+            KenLetterCard(body: message.body, mine: mine, dark: dark));
       case 'promise':
         return kindCard(KenPromiseCard(body: message.body, mine: mine));
       case 'checklist':
-        return kindCard(KenChecklistCard(body: message.body, mine: mine));
+        return kindCard(
+            KenChecklistCard(body: message.body, mine: mine, dark: dark));
       case 'capsule':
         return CapsuleCard(
           messageId: message.id,
@@ -4640,13 +4931,12 @@ class ChatBubble extends StatelessWidget {
                   : () => safePush(
                         context,
                         MaterialPageRoute<void>(
-                          builder: (_) =>
-                              _PhotoViewerPage(
-                                url: message.mediaUrl!,
-                                localPath: message.localMediaPath,
-                                viewOnce: message.viewOnce,
-                                createdAt: message.createdAt,
-                              ),
+                          builder: (_) => _PhotoViewerPage(
+                            url: message.mediaUrl!,
+                            localPath: message.localMediaPath,
+                            viewOnce: message.viewOnce,
+                            createdAt: message.createdAt,
+                          ),
                         ),
                       ),
               child: ClipRRect(
@@ -4770,69 +5060,73 @@ class _ScratchPhotoCard extends StatelessWidget {
     final url = message.mediaUrl;
     return SizedBox(
       width: 250,
-      child: ScratchReveal(
-        hint: 'Gratter pou wè ✨',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (url != null && url.isNotEmpty)
-              CachedNetImage(
-                url: url,
-                width: 250,
-                height: 260,
-                fit: BoxFit.cover,
-                cacheWidth: 720,
-                placeholder: Container(
+      child: KenScratchHaptics(
+        child: ScratchReveal(
+          hint: 'Gratter pou wè ✨',
+          // Revele a 55% grate (lòd Kendy), pa 70% defò a.
+          threshold: 0.55,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (url != null && url.isNotEmpty)
+                CachedNetImage(
+                  url: url,
                   width: 250,
                   height: 260,
-                  color: const Color(0xFFE9E9EE),
-                ),
-                errorWidget: Container(
+                  fit: BoxFit.cover,
+                  cacheWidth: 720,
+                  placeholder: Container(
+                    width: 250,
+                    height: 260,
+                    color: const Color(0xFFE9E9EE),
+                  ),
+                  errorWidget: Container(
+                    width: 250,
+                    height: 260,
+                    color: const Color(0xFFE9E9EE),
+                    child: const Icon(
+                      Icons.broken_image_outlined,
+                      size: 40,
+                      color: Color(0xFF8A8A93),
+                    ),
+                  ),
+                )
+              else
+                Image.file(
+                  File(message.localMediaPath!),
                   width: 250,
                   height: 260,
-                  color: const Color(0xFFE9E9EE),
-                  child: const Icon(
-                    Icons.broken_image_outlined,
-                    size: 40,
-                    color: Color(0xFF8A8A93),
+                  fit: BoxFit.cover,
+                  cacheWidth: 720,
+                  gaplessPlayback: true,
+                  errorBuilder: (context, error, stack) => Container(
+                    width: 250,
+                    height: 260,
+                    color: const Color(0xFFE9E9EE),
+                    child: const Icon(
+                      Icons.image_outlined,
+                      size: 40,
+                      color: Color(0xFF8A8A93),
+                    ),
                   ),
                 ),
-              )
-            else
-              Image.file(
-                File(message.localMediaPath!),
-                width: 250,
-                height: 260,
-                fit: BoxFit.cover,
-                cacheWidth: 720,
-                gaplessPlayback: true,
-                errorBuilder: (context, error, stack) => Container(
-                  width: 250,
-                  height: 260,
-                  color: const Color(0xFFE9E9EE),
-                  child: const Icon(
-                    Icons.image_outlined,
-                    size: 40,
-                    color: Color(0xFF8A8A93),
+              if (caption.isNotEmpty)
+                Container(
+                  color: const Color(0xFF7C3AED),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                  child: Text(
+                    caption,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            if (caption.isNotEmpty)
-              Container(
-                color: const Color(0xFF7C3AED),
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                child: Text(
-                  caption,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -5168,15 +5462,15 @@ class _SheetOption extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
-                title,
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: p.fg,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: p.fg,
+                  ),
                 ),
-              ),
               ),
             ],
           ),
@@ -5929,9 +6223,8 @@ class _VideoBubbleState extends State<_VideoBubble> {
       var effectiveLocal = localPath;
       if ((effectiveLocal == null || effectiveLocal.isEmpty) &&
           uid.isNotEmpty) {
-        final hit = await OfflineMediaCache.instance.cachedFile(
-            uid, 'video', widget.message.id,
-            extension: ext);
+        final hit = await OfflineMediaCache.instance
+            .cachedFile(uid, 'video', widget.message.id, extension: ext);
         if (hit != null) effectiveLocal = hit.path;
       }
       String? resolvedUrl;
@@ -5945,10 +6238,9 @@ class _VideoBubbleState extends State<_VideoBubble> {
               extension: ext));
         }
       }
-      final controller =
-          (effectiveLocal != null && effectiveLocal.isNotEmpty)
-              ? VideoPlayerController.file(File(effectiveLocal))
-              : VideoPlayerController.networkUrl(Uri.parse(resolvedUrl!));
+      final controller = (effectiveLocal != null && effectiveLocal.isNotEmpty)
+          ? VideoPlayerController.file(File(effectiveLocal))
+          : VideoPlayerController.networkUrl(Uri.parse(resolvedUrl!));
       _controller = controller;
       await controller.initialize().timeout(const Duration(seconds: 15));
       await controller.seekTo(
@@ -6049,8 +6341,7 @@ class _VideoBubbleState extends State<_VideoBubble> {
                   ),
                 )
               else if (_error &&
-                  OfflineMediaCache.isExpiredMedia(
-                      widget.message.createdAt))
+                  OfflineMediaCache.isExpiredMedia(widget.message.createdAt))
                 // Videyo ekspire (plis pase 30 jou, pa nan kach
                 // la): mesaj pwòp nan plas ikòn erè a.
                 Center(
@@ -6211,9 +6502,8 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
       final ext = widget.message.mediaExtension ?? 'mp4';
       var localPath = widget.message.localMediaPath;
       if ((localPath == null || localPath.isEmpty) && uid.isNotEmpty) {
-        final hit = await OfflineMediaCache.instance.cachedFile(
-            uid, 'video', widget.message.id,
-            extension: ext);
+        final hit = await OfflineMediaCache.instance
+            .cachedFile(uid, 'video', widget.message.id, extension: ext);
         if (hit != null) localPath = hit.path;
       }
       _cachedPath = localPath;
@@ -6230,9 +6520,8 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
         if (url == null || url.isEmpty) throw StateError('no_url');
         // Gade = telechaje nan kach la pou offline (LRU 250 MB).
         if (uid.isNotEmpty) {
-          unawaited(OfflineMediaCache.instance.download(
-              uid, 'video', widget.message.id, url,
-              extension: ext));
+          unawaited(OfflineMediaCache.instance
+              .download(uid, 'video', widget.message.id, url, extension: ext));
         }
         controller = VideoPlayerController.networkUrl(Uri.parse(url));
       }
@@ -6277,45 +6566,44 @@ class _VideoViewerPageState extends State<_VideoViewerPage> {
       body: SafeArea(
         top: false,
         child: Center(
-        child: _error
-            ? Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(
-                    OfflineMediaCache.isExpiredMedia(
-                            widget.message.createdAt)
-                        ? Icons.timer_off_outlined
-                        : Icons.error_outline_rounded,
-                    color: Colors.white54,
-                    size: 52),
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  child: Text(
-                      OfflineMediaCache.isExpiredMedia(
-                              widget.message.createdAt)
-                          ? AppSettings.instance.t('mediaExpired')
-                          : OfflineMediaCache.videoNeedsConnectionMessage,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70)),
-                ),
-              ])
-            : (!_ready || controller == null)
-                ? const CircularProgressIndicator(color: Colors.white)
-                : GestureDetector(
-                    onTap: () {
-                      if (controller.value.isPlaying) {
-                        controller.pause();
-                      } else {
-                        controller.play();
-                      }
-                      setState(() {});
-                    },
-                    child: AspectRatio(
-                      aspectRatio: controller.value.aspectRatio == 0
-                          ? 16 / 9
-                          : controller.value.aspectRatio,
-                      child: VideoPlayer(controller),
-                    ),
+          child: _error
+              ? Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                      OfflineMediaCache.isExpiredMedia(widget.message.createdAt)
+                          ? Icons.timer_off_outlined
+                          : Icons.error_outline_rounded,
+                      color: Colors.white54,
+                      size: 52),
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Text(
+                        OfflineMediaCache.isExpiredMedia(
+                                widget.message.createdAt)
+                            ? AppSettings.instance.t('mediaExpired')
+                            : OfflineMediaCache.videoNeedsConnectionMessage,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70)),
                   ),
+                ])
+              : (!_ready || controller == null)
+                  ? const CircularProgressIndicator(color: Colors.white)
+                  : GestureDetector(
+                      onTap: () {
+                        if (controller.value.isPlaying) {
+                          controller.pause();
+                        } else {
+                          controller.play();
+                        }
+                        setState(() {});
+                      },
+                      child: AspectRatio(
+                        aspectRatio: controller.value.aspectRatio == 0
+                            ? 16 / 9
+                            : controller.value.aspectRatio,
+                        child: VideoPlayer(controller),
+                      ),
+                    ),
         ),
       ),
     );

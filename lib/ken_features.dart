@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:image_picker/image_picker.dart';
@@ -21,7 +24,16 @@ class KenFeatures {
   KenFeatures._();
   static final KenFeatures instance = KenFeatures._();
   SupabaseClient get _c => Supabase.instance.client;
-  String? get _uid => _c.auth.currentUser?.id;
+  String? get _uid {
+    try {
+      return _c.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Id itilizatè konekte a (pou deside bouton A/B yo).
+  String? get currentUserId => _uid;
 
   Future<void> _sendKind(String conv, String kind, Map<String, dynamic> body,
       {String? mediaUrl}) async {
@@ -36,26 +48,44 @@ class KenFeatures {
 
   Future<void> sendScratch(String conv, String text) =>
       _sendKind(conv, 'scratch', {'text': text.trim()});
-  Future<void> sendScratchPhoto(String conv, String caption, List<int> bytes, String ext) async {
-    final uid = _uid; if (uid == null) throw StateError('notSignedIn');
-    final ref = await R2MediaService.instance.uploadBytes(kind: 'chat',
-      key: 'chat/$uid/scratch-${DateTime.now().millisecondsSinceEpoch}.$ext',
-      bytes: bytes, contentType: R2MediaService.contentTypeForExtension(ext), conversationId: conv);
+  Future<void> sendScratchPhoto(
+      String conv, String caption, List<int> bytes, String ext) async {
+    final uid = _uid;
+    if (uid == null) throw StateError('notSignedIn');
+    final ref = await R2MediaService.instance.uploadBytes(
+        kind: 'chat',
+        key: 'chat/$uid/scratch-${DateTime.now().millisecondsSinceEpoch}.$ext',
+        bytes: bytes,
+        contentType: R2MediaService.contentTypeForExtension(ext),
+        conversationId: conv);
     await _sendKind(conv, 'scratch', {'text': caption.trim()}, mediaUrl: ref);
   }
-  Future<void> sendLetter(String conv, String text, {String title = '', String template = 'secret'}) =>
-      _sendKind(conv, 'letter', {'text': text.trim(), 'title': title.trim(), 'template': template});
 
-  Future<void> sendPromise(String conv, String title, String detail, {DateTime? deadline}) async {
+  Future<void> sendLetter(String conv, String text,
+          {String title = '', String template = 'secret'}) =>
+      _sendKind(conv, 'letter',
+          {'text': text.trim(), 'title': title.trim(), 'template': template});
+
+  Future<void> sendPromise(String conv, String title, String detail,
+      {DateTime? deadline}) async {
     final row = await _c
         .from('promise_cards')
-        .insert({'conversation_id': conv, 'title': title.trim(), 'detail': detail.trim(), if (deadline != null) 'deadline_at': deadline.toUtc().toIso8601String()})
+        // SQL v2: kolòn nan rele due_at (deadline_at te bay
+        // PGRST204 — kolòn nan pa egziste sou promise_cards).
+        .insert({
+          'conversation_id': conv,
+          'title': title.trim(),
+          'detail': detail.trim(),
+          if (deadline != null) 'due_at': deadline.toUtc().toIso8601String()
+        })
         .select('id')
         .single();
-    await _sendKind(conv, 'promise', {'promise_id': row['id'], 'title': title.trim()});
+    await _sendKind(
+        conv, 'promise', {'promise_id': row['id'], 'title': title.trim()});
   }
 
-  Future<void> sendChecklist(String conv, String title, List<String> items) async {
+  Future<void> sendChecklist(
+      String conv, String title, List<String> items) async {
     final row = await _c
         .from('checklists')
         .insert({'conversation_id': conv, 'title': title.trim()})
@@ -66,7 +96,8 @@ class KenFeatures {
       await _c.from('checklist_items').insert(
           {'checklist_id': id, 'label': items[i].trim(), 'position': i});
     }
-    await _sendKind(conv, 'checklist', {'checklist_id': id, 'title': title.trim()});
+    await _sendKind(
+        conv, 'checklist', {'checklist_id': id, 'title': title.trim()});
   }
 
   Stream<Map<String, dynamic>?> promiseStream(String id) => _c
@@ -103,15 +134,18 @@ class KenFeatures {
   }
 
   Future<void> addChecklistItem(String checklistId, String label, int pos) =>
-      _c.from('checklist_items').insert(
-          {'checklist_id': checklistId, 'label': label.trim(), 'position': pos});
+      _c.from('checklist_items').insert({
+        'checklist_id': checklistId,
+        'label': label.trim(),
+        'position': pos
+      });
 
   Stream<List<Map<String, dynamic>>> pinsStream(String messageId) => _c
       .from('photo_pins')
-      .stream(primaryKey: ['id'])
-      .eq('message_id', messageId);
+      .stream(primaryKey: ['id']).eq('message_id', messageId);
 
-  Future<void> addPin(String conv, String messageId, double x, double y, String note) =>
+  Future<void> addPin(
+          String conv, String messageId, double x, double y, String note) =>
       _c.from('photo_pins').insert({
         'conversation_id': conv,
         'message_id': messageId,
@@ -123,20 +157,35 @@ class KenFeatures {
   Future<void> deletePin(String id) =>
       _c.from('photo_pins').delete().eq('id', id);
 
-  Stream<Set<String>> goldenStream(String conv) => _c
-      .from('golden_moments')
-      .stream(primaryKey: ['message_id'])
-      .eq('conversation_id', conv)
-      .map((rows) => rows.map((r) => r['message_id'].toString()).toSet());
+  Stream<Set<String>> goldenStream(String conv) {
+    try {
+      return _c
+          .from('golden_moments')
+          .stream(primaryKey: ['message_id'])
+          .eq('conversation_id', conv)
+          .map((rows) => rows.map((r) => r['message_id'].toString()).toSet());
+    } catch (_) {
+      // Supabase poko inisyalize (tès): eta vid, pa krash.
+      return Stream.value(<String>{});
+    }
+  }
 
   Future<void> toggleGolden(String conv, String messageId, bool on) async {
     if (on) {
-      await _c.from('golden_moments').upsert(
-          {'message_id': messageId, 'conversation_id': conv});
+      await _c
+          .from('golden_moments')
+          .upsert({'message_id': messageId, 'conversation_id': conv});
     } else {
       await _c.from('golden_moments').delete().eq('message_id', messageId);
     }
   }
+
+  /// Liy Moments Or yo nèt (pou fèy lis la: dat + ki moun).
+  Stream<List<Map<String, dynamic>>> goldenRowsStream(String conv) => _c
+      .from('golden_moments')
+      .stream(primaryKey: ['message_id'])
+      .eq('conversation_id', conv)
+      .order('marked_at', ascending: false);
 
   Stream<List<Map<String, dynamic>>> timelineStream(String conv) => _c
       .from('timeline_events')
@@ -144,9 +193,12 @@ class KenFeatures {
       .eq('conversation_id', conv)
       .order('event_at', ascending: false);
 
-  Future<void> addTimelineEvent(String conv, String title, String note, {DateTime? at}) =>
+  Future<void> addTimelineEvent(String conv, String title, String note,
+          {DateTime? at}) =>
       _c.from('timeline_events').insert({
-        'conversation_id': conv, 'title': title.trim(), 'note': note.trim(),
+        'conversation_id': conv,
+        'title': title.trim(),
+        'note': note.trim(),
         'event_at': (at ?? DateTime.now()).toUtc().toIso8601String(),
       });
 
@@ -163,16 +215,33 @@ class KenFeatures {
 
   Future<void> setAmbiance(String conv, String? ambianceId) async {
     if (ambianceId == null) {
-      await _c.from('conversation_ambiance').delete().eq('conversation_id', conv);
+      await _c
+          .from('conversation_ambiance')
+          .delete()
+          .eq('conversation_id', conv);
       return;
     }
     await _c.from('conversation_ambiance').upsert({
       'conversation_id': conv,
       'ambiance_id': ambianceId,
       'updated_by': _uid,
-      'expires_at':
-          DateTime.now().toUtc().add(const Duration(hours: 24)).toIso8601String(),
+      'expires_at': DateTime.now()
+          .toUtc()
+          .add(const Duration(hours: 24))
+          .toIso8601String(),
     });
+  }
+
+  Stream<Map<String, dynamic>?> anniversaryStream(String conv) {
+    try {
+      return _c
+          .from('conversation_anniversaries')
+          .stream(primaryKey: ['conversation_id'])
+          .eq('conversation_id', conv)
+          .map((r) => r.isEmpty ? null : r.first);
+    } catch (_) {
+      return Stream.value(null);
+    }
   }
 
   Future<void> setAnniversary(String conv, DateTime date) =>
@@ -197,8 +266,7 @@ class KenFeatures {
 
   Stream<List<Map<String, dynamic>>> badgesStream(String userId) => _c
       .from('user_badges')
-      .stream(primaryKey: ['user_id', 'badge_id'])
-      .eq('user_id', userId);
+      .stream(primaryKey: ['user_id', 'badge_id']).eq('user_id', userId);
 }
 
 Map<String, dynamic> kenDecodeBody(String body) {
@@ -225,7 +293,85 @@ String? kenKindPreview(String kind, String body) {
   return null;
 }
 
+/// Dat + lè échéance pwomès la, an lè lokal: « 12/01/2027 • 18h30 ».
+String kenFormatDue(DateTime due) {
+  final d = due.toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(d.day)}/${two(d.month)}/${d.year} • ${d.hour}h${two(d.minute)}';
+}
+
+/// Tan rete anbyans lan: « 23h40 », « 45 min », « 0 min » si ekspire.
+String kenAmbianceRemaining(DateTime expiresAt, DateTime now) {
+  final left = expiresAt.difference(now);
+  if (left.isNegative || left.inMinutes < 1) return '0 min';
+  if (left.inHours >= 1) {
+    return '${left.inHours}h${(left.inMinutes % 60).toString().padLeft(2, '0')}';
+  }
+  return '${left.inMinutes} min';
+}
+
+/// Jou ki rete anvan pwochen anivèsè a (0 = jodi a).
+int kenDaysUntilAnniversary(int day, int month, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  var next = DateTime(now.year, month, day);
+  if (next.isBefore(today)) next = DateTime(now.year + 1, month, day);
+  return next.difference(today).inDays;
+}
+
+/// Wotè kat lèt la selon longè tèks la: tèks la pa janm koupe
+/// anndan kat la (min 170 jan anvan, li grandi jous 430; pi long
+/// pase sa, bouton « Lire en entier » louvri fèy scroll la).
+double kenLetterHeight(String text, String title) {
+  final full = title.isEmpty ? text : '$title\n\n$text';
+  var lines = 1; // liy 💌 a
+  for (final part in full.split('\n')) {
+    lines += math.max(1, (part.length / 27).ceil());
+  }
+  return (44 + lines * 23.2).clamp(170.0, 430.0);
+}
+
+bool kenLetterIsLong(String text, String title) =>
+    kenLetterHeight(text, title) >= 430.0;
+
+/// Pwomès ekspire: due_at pase epi eta a poko rezoud
+/// (pending/accepted). Eta derive kliyan, pa yon status SQL:
+/// status SQL yo rete pending/accepted/kept/broken/cancelled.
+bool kenPromiseExpired(String status, DateTime? due, DateTime now) =>
+    due != null &&
+    (status == 'pending' || status == 'accepted') &&
+    due.isBefore(now);
+
+/// Mesaj erè klè pou itilizatè a (pa silans, pa kòd brit sèlman).
+String kenFeatureError(Object e) {
+  if (e is PostgrestException) {
+    final m = e.message.trim();
+    return m.isEmpty ? 'Erreur serveur (${e.code ?? '?'})' : 'Erreur : $m';
+  }
+  return 'Erreur : $e';
+}
+
 const _cardW = 250.0;
+
+/// Ti vibrasyon pandan grate a (chak ~140 ms mouvman), san
+/// bloke jès ScratchReveal la: Listener pa antre nan aren an.
+class KenScratchHaptics extends StatelessWidget {
+  const KenScratchHaptics({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    var last = DateTime.fromMillisecondsSinceEpoch(0);
+    return Listener(
+      onPointerMove: (_) {
+        final now = DateTime.now();
+        if (now.difference(last).inMilliseconds >= 140) {
+          last = now;
+          HapticFeedback.selectionClick();
+        }
+      },
+      child: RepaintBoundary(child: child),
+    );
+  }
+}
 
 class KenScratchCard extends StatelessWidget {
   const KenScratchCard({super.key, required this.body, required this.mine});
@@ -236,8 +382,11 @@ class KenScratchCard extends StatelessWidget {
     final text = kenDecodeBody(body)['text']?.toString() ?? '';
     return SizedBox(
       width: _cardW,
-      child: ScratchReveal(
+      child: KenScratchHaptics(
+          child: ScratchReveal(
         hint: 'Gratter pou wè ✨',
+        // Revele a 55% grate (lòd Kendy), pa 70% defò a.
+        threshold: 0.55,
         child: Container(
           width: _cardW,
           constraints: const BoxConstraints(minHeight: 110),
@@ -251,38 +400,120 @@ class KenScratchCard extends StatelessWidget {
             child: Text(text,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                    color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600)),
           ),
         ),
-      ),
+      )),
     );
   }
 }
 
 class KenLetterCard extends StatelessWidget {
-  const KenLetterCard({super.key, required this.body, required this.mine});
+  const KenLetterCard(
+      {super.key, required this.body, required this.mine, this.dark = false});
   final String body;
   final bool mine;
+  final bool dark;
   @override
   Widget build(BuildContext context) {
-    final m = kenDecodeBody(body); final text = m['text']?.toString() ?? ''; final title = m['title']?.toString() ?? '';
-    return BreathingLetter(
+    final m = kenDecodeBody(body);
+    final text = m['text']?.toString() ?? '';
+    final title = m['title']?.toString() ?? '';
+    final template = m['template']?.toString() ?? 'secret';
+    // Kat la rete klè ak tèks fonse nan Clair, Sombre ak OLED:
+    // lizib toupatou, zewo tèks nwa sou nwa.
+    final (bg, accent, emoji) = switch (template) {
+      'anniversaire' => (
+          const Color(0xFFFFF1F2),
+          const Color(0xFFDB2777),
+          '🎂'
+        ),
+      'desole' => (const Color(0xFFEFF6FF), const Color(0xFF2563EB), '🙏'),
+      'felicitations' => (
+          const Color(0xFFECFDF5),
+          const Color(0xFF059669),
+          '🎉'
+        ),
+      _ => (const Color(0xFFFFFBEB), const Color(0xFFB45309), '🤫'),
+    };
+    final long = kenLetterIsLong(text, title);
+    return SizedBox(
       width: _cardW,
-      height: 170,
-      child: Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFFBEB),
-          borderRadius: BorderRadius.circular(14),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        BreathingLetter(
+          width: _cardW,
+          height: kenLetterHeight(text, title),
+          child: Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(14),
+              border:
+                  Border.all(color: accent.withValues(alpha: .45), width: 1.2),
+            ),
+            child: SingleChildScrollView(
+              physics: const NeverScrollableScrollPhysics(),
+              child: Text(
+                  title.isEmpty ? '$emoji\n$text' : '$emoji $title\n\n$text',
+                  style: const TextStyle(
+                      color: Color(0xFF292524), fontSize: 16, height: 1.45)),
+            ),
+          ),
         ),
-        child: SingleChildScrollView(
-          child: Text(title.isEmpty ? '💌\n$text' : '💌 $title\n\n$text',
-              style: const TextStyle(
-                  color: Color(0xFF44403C), fontSize: 16, height: 1.45)),
-        ),
-      ),
+        if (long)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: FilledButton.tonalIcon(
+              onPressed: () =>
+                  _showLetterSheet(context, dark, title, text, emoji),
+              icon: const Icon(Icons.menu_book_rounded, size: 18),
+              label: Text(_tr('Lire en entier', 'Li l nèt', 'Read in full',
+                  'Leer completa')),
+            ),
+          ),
+      ]),
     );
   }
+}
+
+/// Fèy lekti lèt long la: scroll anime, fèy radius 28 tèm lan.
+Future<void> _showLetterSheet(BuildContext context, bool dark, String title,
+    String text, String emoji) async {
+  await _sheet<void>(
+      context,
+      dark,
+      (ctx) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _handle(dark),
+                    _cascade(
+                        0,
+                        _sheetTitle(
+                            title.isEmpty
+                                ? '$emoji ${_tr('Lettre', 'Lèt', 'Letter', 'Carta')}'
+                                : '$emoji $title',
+                            dark)),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: _cascade(
+                            1,
+                            Text(text,
+                                style: TextStyle(
+                                    color: _fg(dark),
+                                    fontSize: 16.5,
+                                    height: 1.55))),
+                      ),
+                    ),
+                  ]),
+            ),
+          ));
 }
 
 class KenPromiseCard extends StatelessWidget {
@@ -299,9 +530,15 @@ class KenPromiseCard extends StatelessWidget {
         stream: id.isEmpty ? null : KenFeatures.instance.promiseStream(id),
         builder: (context, snap) {
           final row = snap.data;
-          final title = row?['title']?.toString() ?? m['title']?.toString() ?? 'Pwomès';
+          final title =
+              row?['title']?.toString() ?? m['title']?.toString() ?? 'Pwomès';
           final detail = row?['detail']?.toString() ?? '';
           final status = row?['status']?.toString() ?? 'pending';
+          // SQL v2: due_at (pa deadline_at).
+          final due = DateTime.tryParse(row?['due_at']?.toString() ?? '');
+          final creatorId = row?['creator_id']?.toString();
+          final uid = KenFeatures.instance.currentUserId;
+          final isCreator = creatorId != null && creatorId == uid;
           final kept = status == 'kept';
           const labels = {
             'pending': 'En attente',
@@ -310,6 +547,17 @@ class KenPromiseCard extends StatelessWidget {
             'broken': 'Brisée 💔',
             'cancelled': 'Annulée',
           };
+          final expired = kenPromiseExpired(status, due, DateTime.now());
+          final fg = mine ? Colors.white : const Color(0xFF111114);
+          final sub = mine ? Colors.white70 : const Color(0xFF44444C);
+          Future<void> act(String s) async {
+            try {
+              await KenFeatures.instance.setPromiseStatus(id, s);
+            } catch (e) {
+              if (context.mounted) _snack(context, kenFeatureError(e));
+            }
+          }
+
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -317,30 +565,86 @@ class KenPromiseCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: const Color(0xFF22C55E), width: 1.4),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('🤝 Kat Pwomès',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: mine ? Colors.white70 : Colors.black54)),
-                PromiseCardCheck(
-                  title: title,
-                  subtitle: detail.isEmpty ? labels[status] : '$detail\n${labels[status]}',
-                  checked: kept,
-                  onChanged: (id.isEmpty || status == 'pending' || status == 'cancelled') ? null : (v) => KenFeatures.instance.setPromiseStatus(id, v ? 'kept' : 'accepted'),
-                ),
-                if (id.isNotEmpty && status != 'kept' && status != 'cancelled')
-                  Wrap(spacing: 6, children: [
-                    if (status == 'pending')
-                      FilledButton.tonal(onPressed: () => KenFeatures.instance.setPromiseStatus(id, 'accepted'), child: const Text('Accepter 🤝')),
-                    if (status == 'accepted')
-                      FilledButton(onPressed: () => KenFeatures.instance.setPromiseStatus(id, 'kept'), child: const Text('Marquer tenue ✅')),
-                    TextButton(onPressed: () => KenFeatures.instance.setPromiseStatus(id, 'cancelled'), child: const Text('Annuler')),
-                  ]),
-              ],
+            child: DefaultTextStyle.merge(
+              style: TextStyle(color: fg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('🤝 Kat Pwomès',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: sub)),
+                  PromiseCardCheck(
+                    title: title,
+                    checked: kept,
+                    // Koche a: A ak B toude ka make Tenue (RLS
+                    // patisipan), sèlman apre Acceptée.
+                    onChanged: (id.isEmpty || status != 'accepted')
+                        ? null
+                        : (v) => act(v ? 'kept' : 'accepted'),
+                  ),
+                  if (detail.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(detail,
+                          style: TextStyle(color: sub, fontSize: 13.5)),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Wrap(spacing: 10, runSpacing: 2, children: [
+                      Text(expired ? 'Expirée ⏰' : (labels[status] ?? status),
+                          style: TextStyle(
+                              color: expired ? const Color(0xFFF59E0B) : fg,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700)),
+                      if (due != null)
+                        Text('📅 ${kenFormatDue(due)}',
+                            style: TextStyle(
+                                color: expired ? const Color(0xFFF59E0B) : sub,
+                                fontSize: 13)),
+                    ]),
+                  ),
+                  // Bouton yo sèlman lè liy sèvè a chaje: anvan sa
+                  // nou pa konnen si se A oswa B.
+                  if (id.isNotEmpty &&
+                      row != null &&
+                      status != 'kept' &&
+                      status != 'cancelled' &&
+                      status != 'broken')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Wrap(spacing: 6, runSpacing: 4, children: [
+                        // Accepter: se B (pa kreyatè a) ki aksepte,
+                        // an tan reyèl sou kat A a tou.
+                        if (status == 'pending' && !isCreator)
+                          FilledButton(
+                              onPressed: () => act('accepted'),
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  foregroundColor: Colors.white),
+                              child: const Text('Accepter 🤝')),
+                        if (status == 'pending' && isCreator)
+                          Text(
+                              _tr('En attente de l’autre…',
+                                  'N ap tann lòt la…'),
+                              style: TextStyle(color: sub, fontSize: 12.5)),
+                        if (status == 'accepted')
+                          FilledButton(
+                              onPressed: () => act('kept'),
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  foregroundColor: Colors.white),
+                              child: const Text('Tenue ✅')),
+                        TextButton(
+                            onPressed: () => act('cancelled'),
+                            style: TextButton.styleFrom(foregroundColor: sub),
+                            child: const Text('Annuler')),
+                      ]),
+                    ),
+                ],
+              ),
             ),
           );
         },
@@ -350,9 +654,11 @@ class KenPromiseCard extends StatelessWidget {
 }
 
 class KenChecklistCard extends StatelessWidget {
-  const KenChecklistCard({super.key, required this.body, required this.mine});
+  const KenChecklistCard(
+      {super.key, required this.body, required this.mine, this.dark = false});
   final String body;
   final bool mine;
+  final bool dark;
   @override
   Widget build(BuildContext context) {
     final m = kenDecodeBody(body);
@@ -360,13 +666,17 @@ class KenChecklistCard extends StatelessWidget {
     return SizedBox(
       width: _cardW,
       child: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: id.isEmpty ? null : KenFeatures.instance.checklistItemsStream(id),
+        stream:
+            id.isEmpty ? null : KenFeatures.instance.checklistItemsStream(id),
         builder: (context, snap) {
           final rows = snap.data ?? const [];
+          final doneCount = rows.where((r) => r['is_done'] == true).length;
+          // Fon ble fonse pou A ak B toude: tèks atik BLAN,
+          // koche white70, chèk vèt, bare lè fini.
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: mine ? const Color(0xFF1E3A8A) : Colors.white,
+              color: const Color(0xFF1E3A8A),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
@@ -374,33 +684,63 @@ class KenChecklistCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text('✅ ${m['title'] ?? 'Lis a Koche'}',
-                    style: TextStyle(
+                    style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 16,
-                        color: mine ? Colors.white : Colors.black87)),
+                        color: Colors.white)),
+                if (rows.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text('$doneCount/${rows.length}',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12.5)),
+                  ),
                 const SizedBox(height: 6),
                 if (rows.isEmpty)
-                  Text(snap.connectionState == ConnectionState.waiting ? 'Chargement…' : 'Aucun élément — ajoute le premier ✨',
-                      style: TextStyle(color: mine ? Colors.white70 : Colors.black54))
+                  Text(
+                      snap.hasError
+                          ? kenFeatureError(snap.error!)
+                          : snap.connectionState == ConnectionState.waiting
+                              ? 'Chargement…'
+                              : 'Aucun élément — ajoute le premier ✨',
+                      style: const TextStyle(color: Colors.white70))
                 else
-                  LiveChecklist(
-                    items: rows
-                        .map((r) => KenChecklistItem(r['label'].toString(),
-                            done: r['is_done'] == true))
-                        .toList(),
-                    onToggle: (i, done) => KenFeatures.instance
-                        .toggleChecklistItem(rows[i]['id'].toString(), done),
-                  ),
+                  for (final r in rows)
+                    _KenCheckRow(
+                      label: r['label'].toString(),
+                      done: r['is_done'] == true,
+                      onTap: () async {
+                        try {
+                          await KenFeatures.instance.toggleChecklistItem(
+                              r['id'].toString(), r['is_done'] != true);
+                        } catch (e) {
+                          if (context.mounted) {
+                            _snack(context, kenFeatureError(e));
+                          }
+                        }
+                      },
+                    ),
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton.icon(
-                    onPressed: id.isEmpty ? null : () async {
-                      final label = await _askText(context, 'Ajouter', 'Nouvel élément', dark: Theme.of(context).brightness == Brightness.dark);
-                      if (label != null && label.trim().isNotEmpty) {
-                        await KenFeatures.instance
-                            .addChecklistItem(id, label, rows.length);
-                      }
-                    },
+                    onPressed: id.isEmpty
+                        ? null
+                        : () async {
+                            final label = await _askText(
+                                context, 'Ajouter', 'Nouvel élément',
+                                dark: dark);
+                            if (label != null && label.trim().isNotEmpty) {
+                              try {
+                                await KenFeatures.instance
+                                    .addChecklistItem(id, label, rows.length);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  _snack(context, kenFeatureError(e));
+                                }
+                              }
+                            }
+                          },
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Ajouter'),
                   ),
@@ -414,6 +754,72 @@ class KenChecklistCard extends StatelessWidget {
   }
 }
 
+/// Liy lis la: sèk white70, chèk vèt anime, tèks blan bare.
+class _KenCheckRow extends StatelessWidget {
+  const _KenCheckRow(
+      {required this.label, required this.done, required this.onTap});
+  final String label;
+  final bool done;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final disabled = kenAnimationsDisabled(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: done ? 1 : 0),
+            duration:
+                disabled ? Duration.zero : const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+            builder: (context, t, _) => Row(children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF22C55E).withValues(alpha: 0.25 * t),
+                  border: Border.all(
+                    color:
+                        Color.lerp(Colors.white70, const Color(0xFF22C55E), t)!,
+                    width: 1.8,
+                  ),
+                ),
+                child: t > 0.05
+                    ? Opacity(
+                        opacity: t,
+                        child: const Icon(Icons.check_rounded,
+                            size: 16, color: Color(0xFF4ADE80)))
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Stack(alignment: Alignment.centerLeft, children: [
+                  Text(label,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: Color.lerp(Colors.white, Colors.white70, t),
+                      )),
+                  FractionallySizedBox(
+                    widthFactor: t,
+                    child: Container(
+                        height: 2,
+                        color: const Color(0xFF4ADE80).withValues(alpha: 0.9)),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ---------- Refonte UI/UX Travay C (2026-12-31) ----------
 // Fèy blan awondi radius 28 an Clair, fonse pwòp an Sombre/OLED,
 // tit serif, ikòn won pastel, zewo dyalòg nwa fòse an Clair.
@@ -422,57 +828,94 @@ Color _fg(bool dark) => dark ? Colors.white : const Color(0xFF111114);
 Color _sub(bool dark) => dark ? Colors.white70 : const Color(0xFF5A5A63);
 const _blue = Color(0xFF2563EB);
 String get _lang => AppSettings.instance.language.value;
-String _tr(String fr, String ht, [String? en, String? es]) => switch (_lang) {
-      'ht' => ht, 'en' => en ?? fr, 'es' => es ?? fr, _ => fr };
+String _tr(String fr, String ht, [String? en, String? es]) =>
+    switch (_lang) { 'ht' => ht, 'en' => en ?? fr, 'es' => es ?? fr, _ => fr };
 
 Future<T?> _sheet<T>(BuildContext context, bool dark, WidgetBuilder builder) =>
     safeShowModalBottomSheet<T>(
-      context: context, isScrollControlled: true,
-      backgroundColor: _bg(dark),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.9),
-      builder: builder);
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: _bg(dark),
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.9),
+        builder: builder);
 
-Widget _handle(bool dark) => Center(child: Container(width: 42, height: 4.5,
-    margin: const EdgeInsets.only(top: 10, bottom: 14),
-    decoration: BoxDecoration(color: _sub(dark).withValues(alpha: .35),
-        borderRadius: BorderRadius.circular(99))));
-Widget _sheetTitle(String t, bool dark, [String? sub]) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(t, style: TextStyle(fontFamily: 'serif', fontSize: 21,
-          fontWeight: FontWeight.w800, color: _fg(dark))),
-      if (sub != null) Padding(padding: const EdgeInsets.only(top: 4),
-          child: Text(sub, style: TextStyle(color: _sub(dark), fontSize: 13.5))),
-      const SizedBox(height: 14)]);
+Widget _handle(bool dark) => Center(
+    child: Container(
+        width: 42,
+        height: 4.5,
+        margin: const EdgeInsets.only(top: 10, bottom: 14),
+        decoration: BoxDecoration(
+            color: _sub(dark).withValues(alpha: .35),
+            borderRadius: BorderRadius.circular(99))));
+Widget _sheetTitle(String t, bool dark, [String? sub]) =>
+    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(t,
+          style: TextStyle(
+              fontFamily: 'serif',
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              color: _fg(dark))),
+      if (sub != null)
+        Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child:
+                Text(sub, style: TextStyle(color: _sub(dark), fontSize: 13.5))),
+      const SizedBox(height: 14)
+    ]);
 
 InputDecoration _dec(String hint, bool dark) => InputDecoration(
-    hintText: hint, hintStyle: TextStyle(color: _sub(dark)),
-    filled: true, fillColor: dark ? const Color(0xFF232329) : const Color(0xFFF2F2F5),
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide.none),
-    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16),
+    hintText: hint,
+    hintStyle: TextStyle(color: _sub(dark)),
+    filled: true,
+    fillColor: dark ? const Color(0xFF232329) : const Color(0xFFF2F2F5),
+    border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+    focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
         borderSide: const BorderSide(color: _blue, width: 1.5)));
 
 Widget _field(TextEditingController c, String hint, bool dark,
         {int maxLines = 1, int? maxLength, bool autofocus = false}) =>
-    Padding(padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(controller: c, maxLines: maxLines, maxLength: maxLength,
-        autofocus: autofocus,
-        style: TextStyle(color: _fg(dark), fontSize: 15.5),
-        decoration: _dec(hint, dark)));
+    Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+            controller: c,
+            maxLines: maxLines,
+            maxLength: maxLength,
+            autofocus: autofocus,
+            style: TextStyle(color: _fg(dark), fontSize: 15.5),
+            decoration: _dec(hint, dark)));
 
-Widget _primary(String label, VoidCallback? onTap) => SizedBox(height: 52,
-    child: FilledButton(onPressed: onTap,
-      style: FilledButton.styleFrom(backgroundColor: _blue,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))));
+/// Bouton contour: koulè eksplisit (tèm app la toujou sombre,
+/// san sa tèks la ta blan sou fèy blan Clair la).
+ButtonStyle _outlineStyle(bool dark) => OutlinedButton.styleFrom(
+    foregroundColor: _fg(dark),
+    side: BorderSide(color: _sub(dark).withValues(alpha: .55)),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    padding: const EdgeInsets.symmetric(vertical: 14));
+
+Widget _primary(String label, VoidCallback? onTap) => SizedBox(
+    height: 52,
+    child: FilledButton(
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+            backgroundColor: _blue,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16))),
+        child: Text(label,
+            style:
+                const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))));
 
 Widget _cascade(int i, Widget child) => TweenAnimationBuilder<double>(
     tween: Tween(begin: 0, end: 1),
-    duration: Duration(milliseconds: 260 + i * 45), curve: Curves.easeOutCubic,
-    builder: (_, v, c) => Opacity(opacity: v,
+    duration: Duration(milliseconds: 260 + i * 45),
+    curve: Curves.easeOutCubic,
+    builder: (_, v, c) => Opacity(
+        opacity: v,
         child: Transform.translate(offset: Offset(0, 14 * (1 - v)), child: c)),
     child: child);
 
@@ -486,16 +929,25 @@ void _snack(BuildContext context, String msg) {
 Future<String?> _askText(BuildContext context, String title, String hint,
     {int maxLines = 3, bool dark = false}) async {
   final ctrl = TextEditingController();
-  final r = await _sheet<String>(context, dark, (ctx) => SafeArea(top: false,
-    child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-        MediaQuery.viewInsetsOf(ctx).bottom + 20),
-      child: Column(mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _handle(dark), _sheetTitle(title, dark),
-          _field(ctrl, hint, dark, maxLines: maxLines, autofocus: true),
-          _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'),
-              () => Navigator.pop(ctx, ctrl.text)),
-        ]))));
+  final r = await _sheet<String>(
+      context,
+      dark,
+      (ctx) => SafeArea(
+          top: false,
+          child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                  20, 0, 20, MediaQuery.viewInsetsOf(ctx).bottom + 20),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _handle(dark),
+                    _sheetTitle(title, dark),
+                    _field(ctrl, hint, dark,
+                        maxLines: maxLines, autofocus: true),
+                    _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'),
+                        () => Navigator.pop(ctx, ctrl.text)),
+                  ]))));
   ctrl.dispose();
   return r;
 }
@@ -504,489 +956,1783 @@ Future<String?> _askText(BuildContext context, String title, String hint,
 Future<({int day, int month})?> _pickDayMonth(BuildContext context, bool dark,
     {int? day, int? month, bool allowClear = false}) {
   var d = day ?? 1, m = month ?? 1;
-  const monthsFr = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet',
-    'Août','Septembre','Octobre','Novembre','Décembre'];
-  const monthsHt = ['Janvye','Fevriye','Mas','Avril','Me','Jen','Jiyè',
-    'Out','Septanm','Oktòb','Novanm','Desanm'];
-  int maxDay(int mm) => mm == 2 ? 29 : ([4,6,9,11].contains(mm) ? 30 : 31);
-  return _sheet<({int day, int month})>(context, dark, (ctx) =>
-    StatefulBuilder(builder: (ctx, setLocal) => SafeArea(top: false,
-      child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark),
-            _sheetTitle('🎂 ${_tr('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños')}', dark,
-                _tr('Jour et mois seulement, sans année', 'Jou ak mwa sèlman, san ane')),
-            Row(children: [
-              Expanded(child: DropdownButtonFormField<int>(
-                initialValue: d, dropdownColor: _bg(dark),
-                style: TextStyle(color: _fg(dark)),
-                decoration: _dec(_tr('Jour', 'Jou', 'Day', 'Día'), dark),
-                items: [for (var i = 1; i <= maxDay(m); i++)
-                  DropdownMenuItem(value: i, child: Text('$i'))],
-                onChanged: (v) => setLocal(() => d = v ?? d))),
-              const SizedBox(width: 12),
-              Expanded(child: DropdownButtonFormField<int>(
-                initialValue: m, dropdownColor: _bg(dark),
-                style: TextStyle(color: _fg(dark)),
-                decoration: _dec(_tr('Mois', 'Mwa', 'Month', 'Mes'), dark),
-                items: [for (var i = 1; i <= 12; i++)
-                  DropdownMenuItem(value: i,
-                      child: Text(_lang == 'ht' ? monthsHt[i-1] : monthsFr[i-1]))],
-                onChanged: (v) => setLocal(() { m = v ?? m;
-                    if (d > maxDay(m)) d = maxDay(m); }))),
-            ]),
-            const SizedBox(height: 16),
-            _primary(_tr('Enregistrer', 'Anrejistre', 'Save', 'Guardar'),
-                () => Navigator.pop(ctx, (day: d, month: m))),
-            if (allowClear)
-              TextButton(onPressed: () => Navigator.pop(ctx, (day: 0, month: 0)),
-                  child: Text(_tr('Effacer', 'Efase', 'Clear', 'Borrar'))),
-          ])))));
+  const monthsFr = [
+    'Janvier',
+    'Février',
+    'Mars',
+    'Avril',
+    'Mai',
+    'Juin',
+    'Juillet',
+    'Août',
+    'Septembre',
+    'Octobre',
+    'Novembre',
+    'Décembre'
+  ];
+  const monthsHt = [
+    'Janvye',
+    'Fevriye',
+    'Mas',
+    'Avril',
+    'Me',
+    'Jen',
+    'Jiyè',
+    'Out',
+    'Septanm',
+    'Oktòb',
+    'Novanm',
+    'Desanm'
+  ];
+  int maxDay(int mm) => mm == 2 ? 29 : ([4, 6, 9, 11].contains(mm) ? 30 : 31);
+  return _sheet<({int day, int month})>(
+      context,
+      dark,
+      (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => SafeArea(
+              top: false,
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _handle(dark),
+                        _sheetTitle(
+                            '🎂 ${_tr('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños')}',
+                            dark,
+                            _tr('Jour et mois seulement, sans année',
+                                'Jou ak mwa sèlman, san ane')),
+                        Row(children: [
+                          Expanded(
+                              child: DropdownButtonFormField<int>(
+                                  initialValue: d,
+                                  dropdownColor: _bg(dark),
+                                  style: TextStyle(color: _fg(dark)),
+                                  decoration: _dec(
+                                      _tr('Jour', 'Jou', 'Day', 'Día'), dark),
+                                  items: [
+                                    for (var i = 1; i <= maxDay(m); i++)
+                                      DropdownMenuItem(
+                                          value: i, child: Text('$i'))
+                                  ],
+                                  onChanged: (v) =>
+                                      setLocal(() => d = v ?? d))),
+                          const SizedBox(width: 12),
+                          Expanded(
+                              child: DropdownButtonFormField<int>(
+                                  initialValue: m,
+                                  dropdownColor: _bg(dark),
+                                  style: TextStyle(color: _fg(dark)),
+                                  decoration: _dec(
+                                      _tr('Mois', 'Mwa', 'Month', 'Mes'), dark),
+                                  items: [
+                                    for (var i = 1; i <= 12; i++)
+                                      DropdownMenuItem(
+                                          value: i,
+                                          child: Text(_lang == 'ht'
+                                              ? monthsHt[i - 1]
+                                              : monthsFr[i - 1]))
+                                  ],
+                                  onChanged: (v) => setLocal(() {
+                                        m = v ?? m;
+                                        if (d > maxDay(m)) d = maxDay(m);
+                                      }))),
+                        ]),
+                        const SizedBox(height: 16),
+                        _primary(
+                            _tr('Enregistrer', 'Anrejistre', 'Save', 'Guardar'),
+                            () => Navigator.pop(ctx, (day: d, month: m))),
+                        if (allowClear)
+                          TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(ctx, (day: 0, month: 0)),
+                              child: Text(
+                                  _tr('Effacer', 'Efase', 'Clear', 'Borrar'))),
+                      ])))));
 }
 
 /// Dat konplè wheels (échéance / souvenir), ane kounya..+5.
-Future<DateTime?> _pickDateWheels(BuildContext context, bool dark, String title) {
+Future<DateTime?> _pickDateWheels(BuildContext context, bool dark, String title,
+    {bool withTime = false}) {
   final now = DateTime.now();
   var d = now.day, m = now.month, y = now.year;
+  var hh = now.hour, mm = (now.minute ~/ 5) * 5;
   int maxDay(int mm, int yy) => DateTime(yy, mm + 1, 0).day;
-  return _sheet<DateTime>(context, dark, (ctx) =>
-    StatefulBuilder(builder: (ctx, setLocal) => SafeArea(top: false,
-      child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark), _sheetTitle(title, dark),
-            Row(children: [
-              for (final (vals, cur, set) in <(List<int>, int, void Function(int))>[
-                ([for (var i = 1; i <= maxDay(m, y); i++) i], d, (v) => d = v),
-                ([for (var i = 1; i <= 12; i++) i], m, (v) => m = v),
-                ([for (var i = now.year - 5; i <= now.year + 5; i++) i], y, (v) => y = v),
-              ]) ...[
-                Expanded(child: DropdownButtonFormField<int>(
-                  initialValue: cur, dropdownColor: _bg(dark),
-                  style: TextStyle(color: _fg(dark)), decoration: _dec('', dark),
-                  items: [for (final v in vals) DropdownMenuItem(value: v, child: Text('$v'))],
-                  onChanged: (v) => setLocal(() { set(v ?? cur);
-                      if (d > maxDay(m, y)) d = maxDay(m, y); }))),
-                const SizedBox(width: 8),
-              ],
-            ]),
-            const SizedBox(height: 16),
-            _primary(_tr('Enregistrer', 'Anrejistre', 'Save', 'Guardar'),
-                () => Navigator.pop(ctx, DateTime(y, m, d))),
-          ])))));
+  return _sheet<DateTime>(
+      context,
+      dark,
+      (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => SafeArea(
+              top: false,
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _handle(dark),
+                        _sheetTitle(title, dark),
+                        Row(children: [
+                          for (final (vals, cur, set)
+                              in <(List<int>, int, void Function(int))>[
+                            (
+                              [for (var i = 1; i <= maxDay(m, y); i++) i],
+                              d,
+                              (v) => d = v
+                            ),
+                            (
+                              [for (var i = 1; i <= 12; i++) i],
+                              m,
+                              (v) => m = v
+                            ),
+                            (
+                              [
+                                for (var i = now.year - 5;
+                                    i <= now.year + 5;
+                                    i++)
+                                  i
+                              ],
+                              y,
+                              (v) => y = v
+                            ),
+                          ]) ...[
+                            Expanded(
+                                child: DropdownButtonFormField<int>(
+                                    initialValue: cur,
+                                    dropdownColor: _bg(dark),
+                                    style: TextStyle(color: _fg(dark)),
+                                    decoration: _dec('', dark),
+                                    items: [
+                                      for (final v in vals)
+                                        DropdownMenuItem(
+                                            value: v, child: Text('$v'))
+                                    ],
+                                    onChanged: (v) => setLocal(() {
+                                          set(v ?? cur);
+                                          if (d > maxDay(m, y))
+                                            d = maxDay(m, y);
+                                        }))),
+                            const SizedBox(width: 8),
+                          ],
+                        ]),
+                        if (withTime) ...[
+                          const SizedBox(height: 12),
+                          Row(children: [
+                            Expanded(
+                                child: DropdownButtonFormField<int>(
+                                    initialValue: hh,
+                                    dropdownColor: _bg(dark),
+                                    style: TextStyle(color: _fg(dark)),
+                                    decoration: _dec(
+                                        _tr('Heure', 'Lè', 'Hour', 'Hora'),
+                                        dark),
+                                    items: [
+                                      for (var i = 0; i < 24; i++)
+                                        DropdownMenuItem(
+                                            value: i, child: Text('${i}h'))
+                                    ],
+                                    onChanged: (v) =>
+                                        setLocal(() => hh = v ?? hh))),
+                            const SizedBox(width: 8),
+                            Expanded(
+                                child: DropdownButtonFormField<int>(
+                                    initialValue: mm,
+                                    dropdownColor: _bg(dark),
+                                    style: TextStyle(color: _fg(dark)),
+                                    decoration: _dec('Minutes', dark),
+                                    items: [
+                                      for (var i = 0; i < 60; i += 5)
+                                        DropdownMenuItem(
+                                            value: i,
+                                            child: Text(
+                                                i.toString().padLeft(2, '0')))
+                                    ],
+                                    onChanged: (v) =>
+                                        setLocal(() => mm = v ?? mm))),
+                          ]),
+                        ],
+                        const SizedBox(height: 16),
+                        _primary(
+                            _tr('Enregistrer', 'Anrejistre', 'Save', 'Guardar'),
+                            () => Navigator.pop(
+                                ctx,
+                                DateTime(y, m, d, withTime ? hh : 0,
+                                    withTime ? mm : 0))),
+                      ])))));
 }
 
 Widget _tile(bool dark, int i, IconData icon, Color color, String title,
-    String sub, VoidCallback onTap) => _cascade(i, ListTile(
-      leading: CircleAvatar(backgroundColor: color.withValues(alpha: .16),
-          child: Icon(icon, color: color)),
-      title: Text(title, style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-      subtitle: Text(sub, style: TextStyle(color: _sub(dark))),
-      trailing: Icon(Icons.chevron_right, color: _sub(dark)), onTap: onTap));
+        String sub, VoidCallback onTap) =>
+    _cascade(
+        i,
+        ListTile(
+            leading: CircleAvatar(
+                backgroundColor: color.withValues(alpha: .16),
+                child: Icon(icon, color: color)),
+            title: Text(title,
+                style:
+                    TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
+            subtitle: Text(sub, style: TextStyle(color: _sub(dark))),
+            trailing: Icon(Icons.chevron_right, color: _sub(dark)),
+            onTap: onTap));
 
 /// Fèy « Moments & plus » lisib + vrais formulaires A↔B.
 Future<bool> showKenFeaturesSheet(BuildContext context,
-    {required String conversationId, required bool dark}) async {
+    {required String conversationId,
+    required bool dark,
+    void Function(String messageId)? onJumpToMessage,
+    void Function(DateTime? date)? onJumpToDate,
+    Map<String, String> messagePreviews = const {}}) async {
   var sent = false;
   Future<void> run(BuildContext ctx, Future<void> Function() f) async {
-    try { await f(); sent = true;
+    try {
+      await f();
+      sent = true;
       if (ctx.mounted) Navigator.pop(ctx);
-    } catch (e) { if (ctx.mounted) _snack(ctx, 'Erreur : $e'); }
+    } catch (e) {
+      if (ctx.mounted) _snack(ctx, kenFeatureError(e));
+    }
   }
-  await _sheet<void>(context, dark, (sheetCtx) => SafeArea(top: false,
-    child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      _handle(dark),
-      Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-          child: Align(alignment: Alignment.centerLeft,
-              child: _sheetTitle('✨ Moments & plus', dark,
-                  _tr('Des moments à vivre à deux', 'Moman pou viv a de')))),
-      _tile(dark, 0, Icons.auto_awesome, const Color(0xFFDB2777), 'Gratter pou wè',
-          _tr('Texte ou photo secrète à gratter', 'Tèks oswa foto sekrè pou grate'),
-          () async {
-            final r = await _scratchForm(sheetCtx, dark);
-            if (r != null && sheetCtx.mounted) {
-              await run(sheetCtx, () async {
-                if (r.bytes != null) {
-                  await KenFeatures.instance.sendScratchPhoto(
-                      conversationId, r.text, r.bytes!, r.ext);
-                } else {
-                  await KenFeatures.instance.sendScratch(conversationId, r.text);
-                }});
-            }}),
-      _tile(dark, 1, Icons.mail_rounded, const Color(0xFF2563EB), 'Lèt ki Respire',
-          _tr('Lettre dans une enveloppe animée', 'Lèt nan anvlòp anime'),
-          () async {
-            final r = await _letterForm(sheetCtx, dark);
-            if (r != null && sheetCtx.mounted) {
-              await run(sheetCtx, () => KenFeatures.instance.sendLetter(
-                  conversationId, r.text, title: r.title, template: r.template));
-            }}),
-      _tile(dark, 2, Icons.handshake_rounded, const Color(0xFF22C55E), 'Kat Pwomès',
-          _tr('Promesse partagée à tenir', 'Pwomès pataje pou kenbe'),
-          () async {
-            final r = await _promiseForm(sheetCtx, dark);
-            if (r != null && sheetCtx.mounted) {
-              await run(sheetCtx, () => KenFeatures.instance.sendPromise(
-                  conversationId, r.title, r.detail, deadline: r.deadline));
-            }}),
-      _tile(dark, 3, Icons.checklist_rounded, const Color(0xFF0EA5E9),
-          'Lis a Koche Live', _tr('Liste partagée en temps réel', 'Lis pataje an tan reyèl'),
-          () async {
-            final r = await _checklistForm(sheetCtx, dark);
-            if (r != null && sheetCtx.mounted) {
-              await run(sheetCtx, () => KenFeatures.instance
-                  .sendChecklist(conversationId, r.title, r.items));
-            }}),
-      _tile(dark, 4, Icons.timeline_rounded, const Color(0xFFF59E0B), 'Chronologie',
-          _tr('Vos souvenirs, événement par événement', 'Souvenir nou yo'),
-          () => showKenTimelineSheet(sheetCtx, conversationId: conversationId, dark: dark)),
-      _tile(dark, 5, Icons.cloud_rounded, const Color(0xFF8B7CF0), 'Anbyans 24h',
-          _tr('Pluie, étoiles ou confettis pendant 24h', 'Lapli, zetwal oswa konfeti 24h'),
-          () => showKenAmbianceSheet(sheetCtx, conversationId: conversationId, dark: dark)),
-      _tile(dark, 6, Icons.cake_rounded, const Color(0xFFF472B6), 'Anivèsè',
-          _tr('Date anniversaire de la discussion', 'Dat anivèsè diskisyon an'),
-          () async {
-            final r = await _pickDayMonth(sheetCtx, dark);
-            if (r != null && sheetCtx.mounted) {
-              await run(sheetCtx, () => KenFeatures.instance.setAnniversary(
-                  conversationId, DateTime(2000, r.month, r.day)));
-              if (sheetCtx.mounted) _snack(sheetCtx, '🎂 Anivèsè enregistré !');
-            }}),
-      _tile(dark, 7, Icons.star_rounded, const Color(0xFFF5B841), 'Moments Or',
-          _tr('Appui long sur un message → Moment Or', 'Peze lontan sou mesaj → Moment Or'),
-          () => _snack(sheetCtx, '⭐ Appui long sur un message, puis « Moment Or »')),
-      _tile(dark, 8, Icons.pin_drop_rounded, const Color(0xFFEF4444), 'Pin sur Photo',
-          _tr('Appui long sur une photo → Pin', 'Peze lontan sou foto → Pin'),
-          () => _snack(sheetCtx, '📍 Appui long sur une photo, puis « Pin »')),
-      const SizedBox(height: 16),
-    ]))));
+
+  await _sheet<void>(
+      context,
+      dark,
+      (sheetCtx) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            _handle(dark),
+            Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _sheetTitle(
+                        '✨ Moments & plus',
+                        dark,
+                        _tr('Des moments à vivre à deux',
+                            'Moman pou viv a de')))),
+            _tile(
+                dark,
+                0,
+                Icons.auto_awesome,
+                const Color(0xFFDB2777),
+                'Gratter pou wè',
+                _tr('Texte ou photo secrète à gratter',
+                    'Tèks oswa foto sekrè pou grate'), () async {
+              final r = await _scratchForm(sheetCtx, dark);
+              if (r != null && sheetCtx.mounted) {
+                await run(sheetCtx, () async {
+                  if (r.bytes != null) {
+                    await KenFeatures.instance.sendScratchPhoto(
+                        conversationId, r.text, r.bytes!, r.ext);
+                  } else {
+                    await KenFeatures.instance
+                        .sendScratch(conversationId, r.text);
+                  }
+                });
+              }
+            }),
+            _tile(
+                dark,
+                1,
+                Icons.mail_rounded,
+                const Color(0xFF2563EB),
+                'Lèt ki Respire',
+                _tr('Lettre dans une enveloppe animée', 'Lèt nan anvlòp anime'),
+                () async {
+              final r = await _letterForm(sheetCtx, dark);
+              if (r != null && sheetCtx.mounted) {
+                await run(
+                    sheetCtx,
+                    () => KenFeatures.instance.sendLetter(
+                        conversationId, r.text,
+                        title: r.title, template: r.template));
+              }
+            }),
+            _tile(
+                dark,
+                2,
+                Icons.handshake_rounded,
+                const Color(0xFF22C55E),
+                'Kat Pwomès',
+                _tr('Promesse partagée à tenir', 'Pwomès pataje pou kenbe'),
+                () async {
+              final r = await _promiseForm(sheetCtx, dark);
+              if (r != null && sheetCtx.mounted) {
+                await run(
+                    sheetCtx,
+                    () => KenFeatures.instance.sendPromise(
+                        conversationId, r.title, r.detail,
+                        deadline: r.deadline));
+              }
+            }),
+            _tile(
+                dark,
+                3,
+                Icons.checklist_rounded,
+                const Color(0xFF0EA5E9),
+                'Lis a Koche Live',
+                _tr('Liste partagée en temps réel', 'Lis pataje an tan reyèl'),
+                () async {
+              final r = await _checklistForm(sheetCtx, dark);
+              if (r != null && sheetCtx.mounted) {
+                await run(
+                    sheetCtx,
+                    () => KenFeatures.instance
+                        .sendChecklist(conversationId, r.title, r.items));
+              }
+            }),
+            _tile(
+                dark,
+                4,
+                Icons.timeline_rounded,
+                const Color(0xFFF59E0B),
+                'Chronologie',
+                _tr('Vos souvenirs, événement par événement',
+                    'Souvenir nou yo'),
+                () => showKenTimelineSheet(sheetCtx,
+                    conversationId: conversationId,
+                    dark: dark,
+                    onJumpToMessage: onJumpToMessage == null
+                        ? null
+                        : (id) {
+                            if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+                            onJumpToMessage(id);
+                          },
+                    onJumpToDate: onJumpToDate == null
+                        ? null
+                        : (d) {
+                            if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+                            onJumpToDate(d);
+                          })),
+            _tile(
+                dark,
+                5,
+                Icons.cloud_rounded,
+                const Color(0xFF8B7CF0),
+                'Anbyans 24h',
+                _tr('Pluie, étoiles ou confettis pendant 24h',
+                    'Lapli, zetwal oswa konfeti 24h'),
+                () => showKenAmbianceSheet(sheetCtx,
+                    conversationId: conversationId, dark: dark)),
+            StreamBuilder<Map<String, dynamic>?>(
+              stream: KenFeatures.instance.anniversaryStream(conversationId),
+              builder: (context, snap) {
+                final date = DateTime.tryParse(
+                    snap.data?['anniversary_date']?.toString() ?? '');
+                return _tile(
+                    dark,
+                    6,
+                    Icons.cake_rounded,
+                    const Color(0xFFF472B6),
+                    'Anivèsè',
+                    date == null
+                        ? _tr('Date anniversaire de la discussion',
+                            'Dat anivèsè diskisyon an')
+                        : '🎂 ${kenAnniversaryLabel(date.day, date.month)} • '
+                            '${_tr('Modifier', 'Modifye', 'Edit', 'Editar')}',
+                    () async {
+                  final r = await _pickDayMonth(sheetCtx, dark,
+                      day: date?.day, month: date?.month);
+                  if (r == null || !sheetCtx.mounted) return;
+                  try {
+                    await KenFeatures.instance.setAnniversary(
+                        conversationId, DateTime(2000, r.month, r.day));
+                    if (sheetCtx.mounted) {
+                      _snack(sheetCtx, '🎂 Anivèsè enregistré !');
+                    }
+                  } catch (e) {
+                    if (sheetCtx.mounted) {
+                      _snack(sheetCtx, kenFeatureError(e));
+                    }
+                  }
+                });
+              },
+            ),
+            _tile(
+                dark,
+                7,
+                Icons.star_rounded,
+                const Color(0xFFF5B841),
+                'Moments Or',
+                _tr('Tes messages en or, appui long pour marquer',
+                    'Mesaj lò w yo, peze lontan pou make'),
+                () => showKenGoldenSheet(sheetCtx,
+                    conversationId: conversationId,
+                    dark: dark,
+                    messagePreviews: messagePreviews,
+                    onJumpToMessage: onJumpToMessage == null
+                        ? null
+                        : (id) {
+                            if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+                            onJumpToMessage(id);
+                          })),
+            _tile(
+                dark,
+                8,
+                Icons.pin_drop_rounded,
+                const Color(0xFFEF4444),
+                'Pin sur Photo',
+                _tr('Appui long sur une photo → Pin',
+                    'Peze lontan sou foto → Pin'),
+                () => _snack(
+                    sheetCtx, '📍 Appui long sur une photo, puis « Pin »')),
+            const SizedBox(height: 16),
+          ]))));
   return sent;
 }
 
 Future<({String text, List<int>? bytes, String ext})?> _scratchForm(
     BuildContext context, bool dark) {
   final ctrl = TextEditingController();
-  List<int>? bytes; var ext = 'jpg'; var photo = false;
-  return _sheet(context, dark, (ctx) => StatefulBuilder(
-    builder: (ctx, setLocal) => SafeArea(top: false,
-      child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-          MediaQuery.viewInsetsOf(ctx).bottom + 20),
-        child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark),
-            _sheetTitle('✨ Gratter pou wè', dark,
-                _tr('Aperçu avant envoi, voile à gratter chez l’autre',
-                    'Aperçu anvan voye, lòt la grate l')),
-            SegmentedButton<bool>(
-              segments: [
-                ButtonSegment(value: false, icon: const Icon(Icons.text_fields),
-                    label: Text(_tr('Texte secret', 'Tèks sekrè'))),
-                ButtonSegment(value: true, icon: const Icon(Icons.photo_rounded),
-                    label: Text(_tr('Photo secrète', 'Foto sekrè'))),
-              ],
-              selected: {photo},
-              onSelectionChanged: (s) => setLocal(() => photo = s.first)),
-            const SizedBox(height: 14),
-            if (photo) ...[
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await ImagePicker().pickImage(
-                      source: ImageSource.gallery, maxWidth: 1200, imageQuality: 85);
-                  if (picked == null) return;
-                  bytes = await picked.readAsBytes();
-                  ext = picked.path.split('.').last.toLowerCase() == 'png' ? 'png' : 'jpg';
-                  setLocal(() {});
-                },
-                icon: const Icon(Icons.photo_library_rounded),
-                label: Text(bytes == null
-                    ? _tr('Choisir la photo', 'Chwazi foto a')
-                    : _tr('Photo choisie ✓ — changer', 'Foto chwazi ✓ — chanje'))),
-              const SizedBox(height: 12),
-            ],
-            _field(ctrl, photo
-                ? _tr('Légende (optionnel)', 'Lejand (opsyonèl)')
-                : _tr('Ton message secret…', 'Mesaj sekrè w la…'), dark, maxLines: 3),
-            // Aperçu A
-            ScratchReveal(hint: 'Gratter pou wè ✨',
-              child: Container(width: double.infinity, height: 90,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(16),
-                  gradient: const LinearGradient(
-                      colors: [Color(0xFF7C3AED), Color(0xFFDB2777)])),
-                child: Center(child: Text(photo ? '🖼️' : '✨',
-                    style: const TextStyle(fontSize: 28))))),
-            const SizedBox(height: 14),
-            _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
-              if (photo && bytes == null) { _snack(ctx, 'Choisis une photo'); return; }
-              if (!photo && ctrl.text.trim().isEmpty) return;
-              Navigator.pop(ctx, (text: ctrl.text, bytes: photo ? bytes : null, ext: ext));
-            }),
-          ])))));
+  List<int>? bytes;
+  var ext = 'jpg';
+  var photo = false;
+  return _sheet(
+      context,
+      dark,
+      (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => SafeArea(
+              top: false,
+              child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      20, 0, 20, MediaQuery.viewInsetsOf(ctx).bottom + 20),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _handle(dark),
+                        _sheetTitle(
+                            '✨ Gratter pou wè',
+                            dark,
+                            _tr('Aperçu avant envoi, voile à gratter chez l’autre',
+                                'Aperçu anvan voye, lòt la grate l')),
+                        SegmentedButton<bool>(
+                            segments: [
+                              ButtonSegment(
+                                  value: false,
+                                  icon: const Icon(Icons.text_fields),
+                                  label:
+                                      Text(_tr('Texte secret', 'Tèks sekrè'))),
+                              ButtonSegment(
+                                  value: true,
+                                  icon: const Icon(Icons.photo_rounded),
+                                  label:
+                                      Text(_tr('Photo secrète', 'Foto sekrè'))),
+                            ],
+                            selected: {
+                              photo
+                            },
+                            style: SegmentedButton.styleFrom(
+                              backgroundColor: dark
+                                  ? const Color(0xFF232329)
+                                  : const Color(0xFFF2F2F5),
+                              foregroundColor: _fg(dark),
+                              selectedBackgroundColor: _blue,
+                              selectedForegroundColor: Colors.white,
+                              side: BorderSide(
+                                  color: _sub(dark).withValues(alpha: .45)),
+                            ),
+                            onSelectionChanged: (s) =>
+                                setLocal(() => photo = s.first)),
+                        const SizedBox(height: 14),
+                        if (photo) ...[
+                          OutlinedButton.icon(
+                              style: _outlineStyle(dark),
+                              onPressed: () async {
+                                final picked = await ImagePicker().pickImage(
+                                    source: ImageSource.gallery,
+                                    maxWidth: 1200,
+                                    imageQuality: 85);
+                                if (picked == null) return;
+                                bytes = await picked.readAsBytes();
+                                ext =
+                                    picked.path.split('.').last.toLowerCase() ==
+                                            'png'
+                                        ? 'png'
+                                        : 'jpg';
+                                setLocal(() {});
+                              },
+                              icon: const Icon(Icons.photo_library_rounded),
+                              label: Text(bytes == null
+                                  ? _tr('Choisir la photo', 'Chwazi foto a')
+                                  : _tr('Photo choisie ✓ — changer',
+                                      'Foto chwazi ✓ — chanje'))),
+                          const SizedBox(height: 12),
+                        ],
+                        _field(
+                            ctrl,
+                            photo
+                                ? _tr(
+                                    'Légende (optionnel)', 'Lejand (opsyonèl)')
+                                : _tr(
+                                    'Ton message secret…', 'Mesaj sekrè w la…'),
+                            dark,
+                            maxLines: 3),
+                        // Aperçu A
+                        KenScratchHaptics(
+                            child: ScratchReveal(
+                                hint: 'Gratter pou wè ✨',
+                                // Revele a 55% grate (lòd Kendy), pa 70% defò a.
+                                threshold: 0.55,
+                                child: Container(
+                                    width: double.infinity,
+                                    height: 90,
+                                    decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(16),
+                                        gradient: const LinearGradient(colors: [
+                                          Color(0xFF7C3AED),
+                                          Color(0xFFDB2777)
+                                        ])),
+                                    child: Center(
+                                        child: Text(photo ? '🖼️' : '✨',
+                                            style: const TextStyle(
+                                                fontSize: 28)))))),
+                        const SizedBox(height: 14),
+                        _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
+                          if (photo && bytes == null) {
+                            _snack(ctx, 'Choisis une photo');
+                            return;
+                          }
+                          if (!photo && ctrl.text.trim().isEmpty) return;
+                          Navigator.pop(ctx, (
+                            text: ctrl.text,
+                            bytes: photo ? bytes : null,
+                            ext: ext
+                          ));
+                        }),
+                      ])))));
 }
 
 Future<({String title, String text, String template})?> _letterForm(
     BuildContext context, bool dark) {
   final title = TextEditingController(), text = TextEditingController();
   var template = 'secret';
-  const models = [('anniversaire', '🎂 Anniversaire'), ('desole', '🙏 Désolé'),
-    ('felicitations', '🎉 Félicitations'), ('secret', '🤫 Secret')];
-  return _sheet(context, dark, (ctx) => StatefulBuilder(
-    builder: (ctx, setLocal) => SafeArea(top: false,
-      child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-          MediaQuery.viewInsetsOf(ctx).bottom + 20),
-        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark), _sheetTitle('💌 Lèt ki Respire', dark),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final (id, label) in models)
-                ChoiceChip(label: Text(label), selected: template == id,
-                    selectedColor: _blue.withValues(alpha: .18),
-                    labelStyle: TextStyle(color: _fg(dark)),
-                    onSelected: (_) => setLocal(() => template = id)),
-            ]),
-            const SizedBox(height: 14),
-            _field(title, _tr('Titre', 'Tit', 'Title', 'Título'), dark),
-            _field(text, _tr('Écris ta lettre…', 'Ekri lèt ou a…'), dark, maxLines: 6),
-            _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
-              if (text.text.trim().isEmpty) return;
-              Navigator.pop(ctx, (title: title.text, text: text.text, template: template));
-            }),
-          ]))))));
+  const models = [
+    ('anniversaire', '🎂 Anniversaire'),
+    ('desole', '🙏 Désolé'),
+    ('felicitations', '🎉 Félicitations'),
+    ('secret', '🤫 Secret')
+  ];
+  return _sheet(
+      context,
+      dark,
+      (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => SafeArea(
+              top: false,
+              child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      20, 0, 20, MediaQuery.viewInsetsOf(ctx).bottom + 20),
+                  child: SingleChildScrollView(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        _handle(dark),
+                        _sheetTitle('💌 Lèt ki Respire', dark),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          for (final (id, label) in models)
+                            ChoiceChip(
+                                label: Text(label),
+                                selected: template == id,
+                                backgroundColor: dark
+                                    ? const Color(0xFF232329)
+                                    : const Color(0xFFF2F2F5),
+                                selectedColor: _blue,
+                                checkmarkColor: Colors.white,
+                                side: BorderSide(
+                                    color: template == id
+                                        ? _blue
+                                        : _sub(dark).withValues(alpha: .45)),
+                                labelStyle: TextStyle(
+                                    color: template == id
+                                        ? Colors.white
+                                        : _fg(dark),
+                                    fontWeight: FontWeight.w600),
+                                onSelected: (_) =>
+                                    setLocal(() => template = id)),
+                        ]),
+                        const SizedBox(height: 14),
+                        _field(title, _tr('Titre', 'Tit', 'Title', 'Título'),
+                            dark),
+                        _field(text, _tr('Écris ta lettre…', 'Ekri lèt ou a…'),
+                            dark,
+                            maxLines: 6),
+                        _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
+                          if (text.text.trim().isEmpty) return;
+                          Navigator.pop(ctx, (
+                            title: title.text,
+                            text: text.text,
+                            template: template
+                          ));
+                        }),
+                      ]))))));
 }
 
 Future<({String title, String detail, DateTime? deadline})?> _promiseForm(
     BuildContext context, bool dark) {
   final title = TextEditingController(), detail = TextEditingController();
   DateTime? deadline;
-  return _sheet(context, dark, (ctx) => StatefulBuilder(
-    builder: (ctx, setLocal) => SafeArea(top: false,
-      child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-          MediaQuery.viewInsetsOf(ctx).bottom + 20),
-        child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark), _sheetTitle('🤝 Kat Pwomès', dark),
-            _field(title, _tr('Titre / Promesse', 'Tit / Pwomès'), dark, autofocus: true),
-            _field(detail, _tr('Détails (optionnel)', 'Detay (opsyonèl)'), dark, maxLines: 3),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final d = await _pickDateWheels(ctx, dark, '📅 Échéance');
-                if (d != null) setLocal(() => deadline = d);
-              },
-              icon: const Icon(Icons.calendar_month_rounded),
-              label: Text(deadline == null
-                  ? _tr('Échéance (optionnel)', 'Dat limit (opsyonèl)')
-                  : '${deadline!.day}/${deadline!.month}/${deadline!.year}')),
-            const SizedBox(height: 14),
-            _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
-              if (title.text.trim().isEmpty) return;
-              Navigator.pop(ctx, (title: title.text, detail: detail.text, deadline: deadline));
-            }),
-          ])))));
+  return _sheet(
+      context,
+      dark,
+      (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => SafeArea(
+              top: false,
+              child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      20, 0, 20, MediaQuery.viewInsetsOf(ctx).bottom + 20),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _handle(dark),
+                        _sheetTitle('🤝 Kat Pwomès', dark),
+                        _field(title, _tr('Titre / Promesse', 'Tit / Pwomès'),
+                            dark,
+                            autofocus: true),
+                        _field(
+                            detail,
+                            _tr('Détails (optionnel)', 'Detay (opsyonèl)'),
+                            dark,
+                            maxLines: 3),
+                        OutlinedButton.icon(
+                            style: _outlineStyle(dark),
+                            onPressed: () async {
+                              final d = await _pickDateWheels(
+                                  ctx, dark, '📅 Échéance',
+                                  withTime: true);
+                              if (d != null) setLocal(() => deadline = d);
+                            },
+                            icon: const Icon(Icons.calendar_month_rounded),
+                            label: Text(deadline == null
+                                ? _tr('Échéance (optionnel)',
+                                    'Dat limit (opsyonèl)')
+                                : kenFormatDue(deadline!))),
+                        const SizedBox(height: 14),
+                        _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
+                          if (title.text.trim().isEmpty) return;
+                          Navigator.pop(ctx, (
+                            title: title.text,
+                            detail: detail.text,
+                            deadline: deadline
+                          ));
+                        }),
+                      ])))));
 }
 
 Future<({String title, List<String> items})?> _checklistForm(
     BuildContext context, bool dark) {
   final title = TextEditingController();
   final items = [TextEditingController(), TextEditingController()];
-  return _sheet(context, dark, (ctx) => StatefulBuilder(
-    builder: (ctx, setLocal) => SafeArea(top: false,
-      child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-          MediaQuery.viewInsetsOf(ctx).bottom + 20),
-        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark), _sheetTitle('✅ Lis a Koche Live', dark),
-            _field(title, _tr('Titre', 'Tit', 'Title', 'Título'), dark, autofocus: true),
-            for (var i = 0; i < items.length; i++)
-              Row(children: [
-                Expanded(child: _field(items[i],
-                    '${_tr('Élément', 'Eleman')} ${i + 1}', dark)),
-                IconButton(
-                  icon: Icon(Icons.remove_circle_outline, color: _sub(dark)),
-                  onPressed: items.length <= 1 ? null
-                      : () => setLocal(() => items.removeAt(i).dispose())),
-              ]),
-            TextButton.icon(
-              onPressed: () => setLocal(() => items.add(TextEditingController())),
-              icon: const Icon(Icons.add), label: Text(
-                  _tr('+ Ajouter un élément', '+ Ajoute yon eleman'))),
-            const SizedBox(height: 8),
-            _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
-              final list = items.map((c) => c.text.trim())
-                  .where((t) => t.isNotEmpty).toList();
-              if (title.text.trim().isEmpty || list.isEmpty) return;
-              Navigator.pop(ctx, (title: title.text, items: list));
-            }),
-          ]))))));
+  return _sheet(
+      context,
+      dark,
+      (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => SafeArea(
+              top: false,
+              child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      20, 0, 20, MediaQuery.viewInsetsOf(ctx).bottom + 20),
+                  child: SingleChildScrollView(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        _handle(dark),
+                        _sheetTitle('✅ Lis a Koche Live', dark),
+                        _field(
+                            title, _tr('Titre', 'Tit', 'Title', 'Título'), dark,
+                            autofocus: true),
+                        for (var i = 0; i < items.length; i++)
+                          Row(children: [
+                            Expanded(
+                                child: _field(
+                                    items[i],
+                                    '${_tr('Élément', 'Eleman')} ${i + 1}',
+                                    dark)),
+                            IconButton(
+                                icon: Icon(Icons.remove_circle_outline,
+                                    color: _sub(dark)),
+                                onPressed: items.length <= 1
+                                    ? null
+                                    : () => setLocal(
+                                        () => items.removeAt(i).dispose())),
+                          ]),
+                        TextButton.icon(
+                            onPressed: () => setLocal(
+                                () => items.add(TextEditingController())),
+                            style: TextButton.styleFrom(foregroundColor: _blue),
+                            icon: const Icon(Icons.add),
+                            label: Text(_tr(
+                                'Ajouter un élément',
+                                'Ajoute yon eleman',
+                                'Add an item',
+                                'Añadir un elemento'))),
+                        const SizedBox(height: 8),
+                        _primary(_tr('Envoyer', 'Voye', 'Send', 'Enviar'), () {
+                          final list = items
+                              .map((c) => c.text.trim())
+                              .where((t) => t.isNotEmpty)
+                              .toList();
+                          if (title.text.trim().isEmpty || list.isEmpty) return;
+                          Navigator.pop(ctx, (title: title.text, items: list));
+                        }),
+                      ]))))));
 }
 
-Future<void> showKenTimelineSheet(BuildContext context,
-    {required String conversationId, required bool dark}) async {
-  await _sheet<void>(context, dark, (sheetCtx) => SafeArea(top: false,
-    child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      child: Column(mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _handle(dark),
-          Row(children: [
-            Expanded(child: _sheetTitle('🕰️ Chronologie', dark)),
-            IconButton(icon: const Icon(Icons.add_circle, size: 30, color: _blue),
-              onPressed: () async {
-                final title = TextEditingController(), note = TextEditingController();
-                DateTime? at;
-                final ok = await _sheet<bool>(sheetCtx, dark, (ctx) =>
-                  StatefulBuilder(builder: (ctx, setLocal) => SafeArea(top: false,
-                    child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-                        MediaQuery.viewInsetsOf(ctx).bottom + 20),
-                      child: Column(mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          _handle(dark), _sheetTitle('✨ Nouveau souvenir', dark),
-                          _field(title, 'Titre du souvenir', dark, autofocus: true),
-                          _field(note, 'Note (optionnel)', dark, maxLines: 2),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final d = await _pickDateWheels(ctx, dark, '📅 Date');
-                              if (d != null) setLocal(() => at = d);
-                            },
-                            icon: const Icon(Icons.calendar_month_rounded),
-                            label: Text(at == null ? 'Date (aujourd’hui)'
-                                : '${at!.day}/${at!.month}/${at!.year}')),
-                          const SizedBox(height: 14),
-                          _primary('Ajouter', () {
-                            if (title.text.trim().isEmpty) return;
-                            Navigator.pop(ctx, true);
-                          }),
-                        ])))));
-                if (ok == true) {
-                  await KenFeatures.instance.addTimelineEvent(
-                      conversationId, title.text, note.text, at: at);
-                }
-              }),
-          ]),
-          Flexible(child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: KenFeatures.instance.timelineStream(conversationId),
-            builder: (context, snap) {
-              final rows = snap.data ?? const [];
-              if (rows.isEmpty) {
-                return Padding(padding: const EdgeInsets.all(24),
-                  child: Text('Aucun souvenir pour le moment.\nAppuie sur + pour ajouter le premier ✨',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: _sub(dark))));
-              }
-              return ListView.builder(shrinkWrap: true, itemCount: rows.length,
-                itemBuilder: (context, i) {
-                  final r = rows[i];
-                  final d = DateTime.tryParse(r['event_at']?.toString() ?? '');
-                  return ChronologyGlow(glowOnMount: i == 0,
-                    child: ListTile(
-                      leading: const Icon(Icons.star_rounded, color: Color(0xFFF5B841)),
-                      title: Text(r['title'].toString(),
-                          style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w600)),
-                      subtitle: Text([
-                        if (d != null) '${d.day}/${d.month}/${d.year}',
-                        if ((r['note']?.toString() ?? '').isNotEmpty) r['note'].toString(),
-                      ].join(' • '), style: TextStyle(color: _sub(dark))),
-                    ));
-                });
-            })),
-        ]))));
-}
-
-Future<void> showKenAmbianceSheet(BuildContext context,
-    {required String conversationId, required bool dark}) async {
-  const options = <(String?, String, String, List<Color>)>[
-    ('pluie', '🌧️ Pluie', 'Pluie douce', [Color(0xFF3B82F6), Color(0xFF1E3A8A)]),
-    ('nuit_etoilee', '✨ Étoiles', 'Nuit étoilée', [Color(0xFF312E81), Color(0xFF0F172A)]),
-    ('fete', '🎉 Confettis', 'Fête', [Color(0xFFDB2777), Color(0xFFF59E0B)]),
-    ('golden_hour', '🌅 Golden Hour', 'Lumière dorée', [Color(0xFFF59E0B), Color(0xFFDB2777)]),
-    ('rose', '🌸 Rose', 'Pétales roses', [Color(0xFFF9A8D4), Color(0xFFDB2777)]),
-    ('neige', '❄️ Neige', 'Neige douce', [Color(0xFFBAE6FD), Color(0xFF60A5FA)]),
-    ('ocean', '🌊 Océan', 'Vagues', [Color(0xFF06B6D4), Color(0xFF1D4ED8)]),
-    ('foret', '🌿 Forêt', 'Feuilles', [Color(0xFF34D399), Color(0xFF065F46)]),
-    (null, '🚫 Retirer', 'Retirer l’ambiance', [Color(0xFF9CA3AF), Color(0xFF4B5563)]),
+/// « 24 décembre » selon lang app la.
+String kenAnniversaryLabel(int day, int month) {
+  const fr = [
+    'janvier',
+    'février',
+    'mars',
+    'avril',
+    'mai',
+    'juin',
+    'juillet',
+    'août',
+    'septembre',
+    'octobre',
+    'novembre',
+    'décembre'
   ];
-  await _sheet<void>(context, dark, (sheetCtx) => SafeArea(top: false,
-    child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      _handle(dark),
-      Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-          child: Align(alignment: Alignment.centerLeft,
-              child: _sheetTitle('🌦️ Anbyans 24h', dark))),
-      for (var i = 0; i < options.length; i++)
-        _cascade(i, ListTile(
-          leading: Container(width: 48, height: 48,
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14),
-                gradient: LinearGradient(colors: options[i].$4)),
-            child: Center(child: Text(options[i].$2.split(' ').first,
-                style: const TextStyle(fontSize: 20)))),
-          title: Text(options[i].$2,
-              style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-          subtitle: Text(options[i].$3, style: TextStyle(color: _sub(dark))),
-          onTap: () async {
-            await KenFeatures.instance.setAmbiance(conversationId, options[i].$1);
-            if (sheetCtx.mounted) Navigator.pop(sheetCtx);
-          })),
-      const SizedBox(height: 16),
-    ]))));
+  const ht = [
+    'janvye',
+    'fevriye',
+    'mas',
+    'avril',
+    'me',
+    'jen',
+    'jiyè',
+    'out',
+    'septanm',
+    'oktòb',
+    'novanm',
+    'desanm'
+  ];
+  const en = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December'
+  ];
+  const es = [
+    'enero',
+    'febrero',
+    'marzo',
+    'abril',
+    'mayo',
+    'junio',
+    'julio',
+    'agosto',
+    'septiembre',
+    'octubre',
+    'noviembre',
+    'diciembre'
+  ];
+  final months = switch (_lang) { 'ht' => ht, 'en' => en, 'es' => es, _ => fr };
+  final m = months[(month - 1).clamp(0, 11)];
+  return _lang == 'en' ? '$m $day' : '$day $m';
 }
 
-/// Overlay anbyans 24h sou diskisyon an (pa bloke touche yo).
-class KenAmbianceOverlay extends StatelessWidget {
-  const KenAmbianceOverlay({super.key, required this.conversationId});
+/// Bannèt anivèsè diskisyon an: dat pataje A+B an tan reyèl,
+/// dekont jou yo, bouton Modifier (picker tèm Clair/Sombre/OLED).
+class KenAnniversaryBanner extends StatelessWidget {
+  const KenAnniversaryBanner(
+      {super.key, required this.conversationId, required this.dark});
   final String conversationId;
+  final bool dark;
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<Map<String, dynamic>?>(
-      stream: KenFeatures.instance.ambianceStream(conversationId),
+      stream: KenFeatures.instance.anniversaryStream(conversationId),
       builder: (context, snap) {
-        final id = snap.data?['ambiance_id']?.toString();
-        if (id == null) return const SizedBox.shrink();
-        final ambiance = switch (id) {
-          'pluie' || 'ocean' || 'neige' => KenAmbiance.pluie,
-          'fete' || 'rose' => KenAmbiance.confettis,
-          _ => KenAmbiance.etoiles,
-        };
-        return IgnorePointer(child: Ambiance24h(ambiance: ambiance));
+        final date =
+            DateTime.tryParse(snap.data?['anniversary_date']?.toString() ?? '');
+        if (date == null) return const SizedBox.shrink();
+        final days =
+            kenDaysUntilAnniversary(date.day, date.month, DateTime.now());
+        final when = days == 0
+            ? _tr('Aujourd’hui 🎉', 'Jodi a 🎉', 'Today 🎉', 'Hoy 🎉')
+            : _tr('dans $days jour${days > 1 ? 's' : ''}', 'nan $days jou',
+                'in $days days', 'en $days días');
+        return Container(
+          margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+          padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF472B6).withValues(alpha: dark ? .18 : .14),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+                color: const Color(0xFFF472B6).withValues(alpha: .45)),
+          ),
+          child: Row(children: [
+            const Text('🎂', style: TextStyle(fontSize: 18)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${kenAnniversaryLabel(date.day, date.month)} • $when',
+                style: TextStyle(
+                    color: _fg(dark),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5),
+              ),
+            ),
+            TextButton(
+              onPressed: () async {
+                final r = await _pickDayMonth(context, dark,
+                    day: date.day, month: date.month);
+                if (r == null || !context.mounted) return;
+                try {
+                  await KenFeatures.instance.setAnniversary(
+                      conversationId, DateTime(2000, r.month, r.day));
+                } catch (e) {
+                  if (context.mounted) _snack(context, kenFeatureError(e));
+                }
+              },
+              style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFDB2777)),
+              child: Text(_tr('Modifier', 'Modifye', 'Edit', 'Editar')),
+            ),
+          ]),
+        );
       },
     );
   }
 }
 
-/// Pin sou foto: tape foto a pou mete pin, wè pin lòt moun yo.
+/// Fèy Moments Or: lis mesaj lò yo, tap sote sou mesaj la.
+Future<void> showKenGoldenSheet(BuildContext context,
+    {required String conversationId,
+    required bool dark,
+    Map<String, String> messagePreviews = const {},
+    void Function(String messageId)? onJumpToMessage}) async {
+  await _sheet<void>(
+      context,
+      dark,
+      (sheetCtx) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _handle(dark),
+                    _sheetTitle(
+                        '⭐ Moments Or',
+                        dark,
+                        _tr('Appui long sur un message pour le marquer en or',
+                            'Peze lontan sou yon mesaj pou make l an lò')),
+                    Flexible(
+                      child: StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: KenFeatures.instance
+                            .goldenRowsStream(conversationId),
+                        builder: (context, snap) {
+                          final rows = snap.data ?? const [];
+                          if (rows.isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                  _tr('Aucun Moment Or pour le moment.\nAppui long sur un message → « Moment Or » ⭐',
+                                      'Poko gen Moment Or.\nPeze lontan sou yon mesaj → « Moment Or » ⭐'),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: _sub(dark))),
+                            );
+                          }
+                          return ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: rows.length,
+                            itemBuilder: (context, i) {
+                              final r = rows[i];
+                              final id = r['message_id'].toString();
+                              final marked = DateTime.tryParse(
+                                  r['marked_at']?.toString() ?? '');
+                              return _cascade(
+                                  i,
+                                  ListTile(
+                                    leading: Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: const Color(0xFFF5B841)
+                                            .withValues(alpha: .18),
+                                        border: Border.all(
+                                            color: const Color(0xFFF5B841),
+                                            width: 1.4),
+                                      ),
+                                      child: const Icon(Icons.star_rounded,
+                                          color: Color(0xFFF5B841)),
+                                    ),
+                                    title: Text(
+                                        messagePreviews[id] ??
+                                            _tr(
+                                                'Message en or',
+                                                'Mesaj lò',
+                                                'Golden message',
+                                                'Mensaje de oro'),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            color: _fg(dark),
+                                            fontWeight: FontWeight.w600)),
+                                    subtitle: marked == null
+                                        ? null
+                                        : Text(
+                                            '${marked.day}/${marked.month}/${marked.year}',
+                                            style:
+                                                TextStyle(color: _sub(dark))),
+                                    trailing: Icon(Icons.north_east_rounded,
+                                        color: _sub(dark), size: 18),
+                                    onTap: onJumpToMessage == null
+                                        ? null
+                                        : () {
+                                            Navigator.pop(sheetCtx);
+                                            onJumpToMessage(id);
+                                          },
+                                  ));
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ]),
+            ),
+          ));
+}
+
+Future<void> showKenTimelineSheet(BuildContext context,
+    {required String conversationId,
+    required bool dark,
+    void Function(String messageId)? onJumpToMessage,
+    void Function(DateTime? date)? onJumpToDate}) async {
+  void jumpDate(DateTime? d, BuildContext sheetCtx) {
+    if (onJumpToDate == null) {
+      _snack(
+          sheetCtx,
+          _tr('Ouvre la discussion pour sauter',
+              'Louvri diskisyon an pou sote'));
+      return;
+    }
+    Navigator.pop(sheetCtx);
+    onJumpToDate(d);
+  }
+
+  await _sheet<void>(
+      context,
+      dark,
+      (sheetCtx) => SafeArea(
+          top: false,
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _handle(dark),
+                    Row(children: [
+                      Expanded(child: _sheetTitle('🕰️ Chronologie', dark)),
+                      IconButton(
+                          icon: const Icon(Icons.add_circle,
+                              size: 30, color: _blue),
+                          onPressed: () async {
+                            final title = TextEditingController(),
+                                note = TextEditingController();
+                            DateTime? at;
+                            final ok = await _sheet<bool>(
+                                sheetCtx,
+                                dark,
+                                (ctx) => StatefulBuilder(
+                                    builder: (ctx, setLocal) => SafeArea(
+                                        top: false,
+                                        child: Padding(
+                                            padding: EdgeInsets.fromLTRB(
+                                                20,
+                                                0,
+                                                20,
+                                                MediaQuery.viewInsetsOf(ctx)
+                                                        .bottom +
+                                                    20),
+                                            child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.stretch,
+                                                children: [
+                                                  _handle(dark),
+                                                  _sheetTitle(
+                                                      '✨ Nouveau souvenir',
+                                                      dark),
+                                                  _field(title,
+                                                      'Titre du souvenir', dark,
+                                                      autofocus: true),
+                                                  _field(note,
+                                                      'Note (optionnel)', dark,
+                                                      maxLines: 2),
+                                                  OutlinedButton.icon(
+                                                      style:
+                                                          _outlineStyle(dark),
+                                                      onPressed: () async {
+                                                        final d =
+                                                            await _pickDateWheels(
+                                                                ctx,
+                                                                dark,
+                                                                '📅 Date');
+                                                        if (d != null)
+                                                          setLocal(
+                                                              () => at = d);
+                                                      },
+                                                      icon: const Icon(Icons
+                                                          .calendar_month_rounded),
+                                                      label: Text(at == null
+                                                          ? 'Date (aujourd’hui)'
+                                                          : '${at!.day}/${at!.month}/${at!.year}')),
+                                                  const SizedBox(height: 14),
+                                                  _primary('Ajouter', () {
+                                                    if (title.text
+                                                        .trim()
+                                                        .isEmpty) return;
+                                                    Navigator.pop(ctx, true);
+                                                  }),
+                                                ])))));
+                            if (ok == true) {
+                              try {
+                                await KenFeatures.instance.addTimelineEvent(
+                                    conversationId, title.text, note.text,
+                                    at: at);
+                              } catch (e) {
+                                if (sheetCtx.mounted) {
+                                  _snack(sheetCtx, kenFeatureError(e));
+                                }
+                              }
+                            }
+                            title.dispose();
+                            note.dispose();
+                          }),
+                    ]),
+                    // Bouton sote: 1er message / 1 mois / 6 mois / 1 an.
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      for (final (label, date) in <(String, DateTime?)>[
+                        (
+                          _tr('1er message', '1ye mesaj', '1st message',
+                              '1er mensaje'),
+                          null
+                        ),
+                        (
+                          _tr('1 mois', '1 mwa', '1 month', '1 mes'),
+                          DateTime.now().subtract(const Duration(days: 30))
+                        ),
+                        (
+                          _tr('6 mois', '6 mwa', '6 months', '6 meses'),
+                          DateTime.now().subtract(const Duration(days: 182))
+                        ),
+                        (
+                          _tr('1 an', '1 an', '1 year', '1 año'),
+                          DateTime.now().subtract(const Duration(days: 365))
+                        ),
+                      ])
+                        ActionChip(
+                          label: Text(label),
+                          backgroundColor: dark
+                              ? const Color(0xFF232329)
+                              : const Color(0xFFF2F2F5),
+                          side: BorderSide(
+                              color: _sub(dark).withValues(alpha: .45)),
+                          labelStyle: TextStyle(
+                              color: _fg(dark), fontWeight: FontWeight.w600),
+                          avatar: Icon(Icons.history_rounded,
+                              size: 16, color: _fg(dark)),
+                          onPressed: () => jumpDate(date, sheetCtx),
+                        ),
+                    ]),
+                    const SizedBox(height: 10),
+                    Flexible(
+                        child: StreamBuilder<List<Map<String, dynamic>>>(
+                            stream: KenFeatures.instance
+                                .timelineStream(conversationId),
+                            builder: (context, snap) {
+                              final rows = snap.data ?? const [];
+                              if (rows.isEmpty) {
+                                return Padding(
+                                    padding: const EdgeInsets.all(24),
+                                    child: Text(
+                                        'Aucun souvenir pour le moment.\nAppuie sur + pour ajouter le premier ✨',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(color: _sub(dark))));
+                              }
+                              return ListView.builder(
+                                  shrinkWrap: true,
+                                  itemCount: rows.length,
+                                  itemBuilder: (context, i) {
+                                    final r = rows[i];
+                                    final d = DateTime.tryParse(
+                                        r['event_at']?.toString() ?? '');
+                                    final photoId =
+                                        r['photo_message_id']?.toString();
+                                    return ChronologyGlow(
+                                        glowOnMount: i == 0,
+                                        child: ListTile(
+                                          leading: const Icon(
+                                              Icons.star_rounded,
+                                              color: Color(0xFFF5B841)),
+                                          title: Text(r['title'].toString(),
+                                              style: TextStyle(
+                                                  color: _fg(dark),
+                                                  fontWeight: FontWeight.w600)),
+                                          subtitle: Text(
+                                              [
+                                                if (d != null)
+                                                  '${d.day}/${d.month}/${d.year}',
+                                                if ((r['note']?.toString() ??
+                                                        '')
+                                                    .isNotEmpty)
+                                                  r['note'].toString(),
+                                              ].join(' • '),
+                                              style:
+                                                  TextStyle(color: _sub(dark))),
+                                          trailing: Icon(
+                                              Icons.north_east_rounded,
+                                              color: _sub(dark),
+                                              size: 18),
+                                          // Tap: fèmen fèy la, scroll sou mesaj/dat la,
+                                          // mesaj la briye (flash nan chat_page).
+                                          onTap: () {
+                                            if (photoId != null &&
+                                                photoId.isNotEmpty &&
+                                                onJumpToMessage != null) {
+                                              Navigator.pop(sheetCtx);
+                                              onJumpToMessage(photoId);
+                                            } else {
+                                              jumpDate(d, sheetCtx);
+                                            }
+                                          },
+                                        ));
+                                  });
+                            })),
+                  ]))));
+}
+
+Future<void> showKenAmbianceSheet(BuildContext context,
+    {required String conversationId, required bool dark}) async {
+  await _sheet<void>(
+      context,
+      dark,
+      (sheetCtx) =>
+          _KenAmbianceSheetBody(conversationId: conversationId, dark: dark));
+}
+
+/// Kò fèy anbyans lan: badj « Actif » + koche + dekont tan rete,
+/// mete ajou chak 30 segond; tap aplike san fèmen fèy la.
+class _KenAmbianceSheetBody extends StatefulWidget {
+  const _KenAmbianceSheetBody(
+      {required this.conversationId, required this.dark});
+  final String conversationId;
+  final bool dark;
+  @override
+  State<_KenAmbianceSheetBody> createState() => _KenAmbianceSheetBodyState();
+}
+
+class _KenAmbianceSheetBodyState extends State<_KenAmbianceSheetBody> {
+  Timer? _tick;
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = widget.dark;
+    const options = <(String?, String, String, List<Color>)>[
+      (
+        'pluie',
+        '🌧️ Pluie',
+        'Pluie douce',
+        [Color(0xFF3B82F6), Color(0xFF1E3A8A)]
+      ),
+      (
+        'nuit_etoilee',
+        '✨ Étoiles',
+        'Nuit étoilée',
+        [Color(0xFF312E81), Color(0xFF0F172A)]
+      ),
+      ('fete', '🎉 Confettis', 'Fête', [Color(0xFFDB2777), Color(0xFFF59E0B)]),
+      (
+        'golden_hour',
+        '🌅 Golden Hour',
+        'Lumière dorée',
+        [Color(0xFFF59E0B), Color(0xFFDB2777)]
+      ),
+      (
+        'rose',
+        '🌸 Rose',
+        'Pétales roses',
+        [Color(0xFFF9A8D4), Color(0xFFDB2777)]
+      ),
+      (
+        'neige',
+        '❄️ Neige',
+        'Neige douce',
+        [Color(0xFFBAE6FD), Color(0xFF60A5FA)]
+      ),
+      ('ocean', '🌊 Océan', 'Vagues', [Color(0xFF06B6D4), Color(0xFF1D4ED8)]),
+      ('foret', '🌿 Forêt', 'Feuilles', [Color(0xFF34D399), Color(0xFF065F46)]),
+      (
+        null,
+        '🚫 Retirer',
+        'Retirer l’ambiance',
+        [Color(0xFF9CA3AF), Color(0xFF4B5563)]
+      ),
+    ];
+    return SafeArea(
+      top: false,
+      child: StreamBuilder<Map<String, dynamic>?>(
+        stream: KenFeatures.instance.ambianceStream(widget.conversationId),
+        builder: (context, snap) {
+          final activeId = snap.data?['ambiance_id']?.toString();
+          final expires =
+              DateTime.tryParse(snap.data?['expires_at']?.toString() ?? '');
+          return SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              _handle(dark),
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                  child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _sheetTitle(
+                          '🌦️ Anbyans 24h',
+                          dark,
+                          activeId == null || expires == null
+                              ? _tr('Partagée avec l’autre pendant 24h',
+                                  'Pataje ak lòt la pandan 24h')
+                              : '${_tr('Active', 'Aktif', 'Active', 'Activa')} • '
+                                  '${_tr('reste', 'rete', 'left', 'quedan')} '
+                                  '${kenAmbianceRemaining(expires, DateTime.now())}'))),
+              for (var i = 0; i < options.length; i++)
+                _cascade(
+                    i,
+                    ListTile(
+                      leading: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              gradient: LinearGradient(colors: options[i].$4)),
+                          child: Center(
+                              child: Text(options[i].$2.split(' ').first,
+                                  style: const TextStyle(fontSize: 20)))),
+                      title: Row(children: [
+                        Flexible(
+                          child: Text(options[i].$2,
+                              style: TextStyle(
+                                  color: _fg(dark),
+                                  fontWeight: FontWeight.w700)),
+                        ),
+                        if (options[i].$1 != null &&
+                            options[i].$1 == activeId) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF22C55E),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                                _tr('Actif', 'Aktif', 'Active', 'Activa'),
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800)),
+                          ),
+                        ],
+                      ]),
+                      subtitle: Text(
+                          options[i].$1 != null && options[i].$1 == activeId
+                              ? '${options[i].$3} • '
+                                  '${expires == null ? '' : kenAmbianceRemaining(expires, DateTime.now())}'
+                              : options[i].$3,
+                          style: TextStyle(color: _sub(dark))),
+                      trailing:
+                          options[i].$1 != null && options[i].$1 == activeId
+                              ? const Icon(Icons.check_circle_rounded,
+                                  color: Color(0xFF22C55E))
+                              : null,
+                      onTap: () async {
+                        try {
+                          await KenFeatures.instance.setAmbiance(
+                              widget.conversationId, options[i].$1);
+                          if (mounted) setState(() {});
+                        } catch (e) {
+                          if (context.mounted) {
+                            _snack(context, kenFeatureError(e));
+                          }
+                        }
+                      },
+                    )),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: _primary(_tr('Fermer', 'Fèmen', 'Close', 'Cerrar'),
+                    () => Navigator.pop(context)),
+              ),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Overlay anbyans 24h ANDAN diskisyon an (IgnorePointer, patikil
+/// CustomPainter, disparèt egzakteman lè 24h yo fini oswa lè yo
+/// koupe l — realtime A+B).
+class KenAmbianceOverlay extends StatefulWidget {
+  const KenAmbianceOverlay({super.key, required this.conversationId});
+  final String conversationId;
+  @override
+  State<KenAmbianceOverlay> createState() => _KenAmbianceOverlayState();
+}
+
+class _KenAmbianceOverlayState extends State<KenAmbianceOverlay> {
+  StreamSubscription<Map<String, dynamic>?>? _sub;
+  Timer? _expiry;
+  Map<String, dynamic>? _row;
+
+  void _listen() {
+    _sub?.cancel();
+    _sub = KenFeatures.instance.ambianceStream(widget.conversationId).listen(
+        (row) {
+      if (!mounted) return;
+      _expiry?.cancel();
+      setState(() => _row = row);
+      final exp = DateTime.tryParse(row?['expires_at']?.toString() ?? '');
+      if (exp != null) {
+        final left = exp.difference(DateTime.now().toUtc());
+        if (!left.isNegative) {
+          _expiry = Timer(left, () {
+            if (mounted) setState(() => _row = null);
+          });
+        }
+      }
+    }, onError: (_) {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(KenAmbianceOverlay old) {
+    super.didUpdateWidget(old);
+    if (old.conversationId != widget.conversationId) {
+      _row = null;
+      _listen();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _expiry?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final id = _row?['ambiance_id']?.toString();
+    if (id == null) return const SizedBox.shrink();
+    return IgnorePointer(child: KenAmbianceParticles(ambianceId: id));
+  }
+}
+
+/// Patikil anbyans yo: 26 patikil, CustomPainter, lejè arm32,
+/// disableAnimations = imaj fiks.
+class KenAmbianceParticles extends StatefulWidget {
+  const KenAmbianceParticles({super.key, required this.ambianceId});
+  final String ambianceId;
+  @override
+  State<KenAmbianceParticles> createState() => _KenAmbianceParticlesState();
+}
+
+class _KenAmbianceParticlesState extends State<KenAmbianceParticles>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Duration get _duration => switch (widget.ambianceId) {
+        'pluie' => const Duration(milliseconds: 2400),
+        'fete' => const Duration(milliseconds: 4200),
+        'neige' || 'rose' || 'foret' => const Duration(milliseconds: 7000),
+        _ => const Duration(milliseconds: 6000),
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: _duration);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (kenAnimationsDisabled(context)) {
+      _ctrl.stop();
+    } else if (!_ctrl.isAnimating) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(KenAmbianceParticles old) {
+    super.didUpdateWidget(old);
+    if (old.ambianceId != widget.ambianceId) {
+      _ctrl.duration = _duration;
+      if (!kenAnimationsDisabled(context)) _ctrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = kenAnimationsDisabled(context);
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) => CustomPaint(
+          size: Size.infinite,
+          painter: _KenAmbiancePainter(
+            ambianceId: widget.ambianceId,
+            t: disabled ? 0.35 : _ctrl.value,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _KenAmbiancePainter extends CustomPainter {
+  _KenAmbiancePainter({required this.ambianceId, required this.t});
+  final String ambianceId;
+  final double t;
+
+  // Patikil detèminist (menm desen A ak B, pa gen Random chak frame).
+  static final _seeds = () {
+    final r = math.Random(509);
+    return [
+      for (var i = 0; i < 26; i++)
+        (r.nextDouble(), r.nextDouble(), 0.5 + r.nextDouble())
+    ];
+  }();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    const confetti = [
+      Color(0xFFDB2777),
+      Color(0xFFF59E0B),
+      Color(0xFF2563EB),
+      Color(0xFF22C55E),
+      Color(0xFF8B7CF0),
+    ];
+    for (var i = 0; i < _seeds.length; i++) {
+      final (sx, sy, sp) = _seeds[i];
+      final fall = (sy + t * sp) % 1.0;
+      final sway = math.sin((t * 2 + sx) * math.pi * 2) * 14;
+      switch (ambianceId) {
+        case 'pluie':
+          final x = sx * size.width;
+          final y = fall * (size.height + 30) - 15;
+          canvas.drawLine(
+              Offset(x, y),
+              Offset(x - 3, y + 14),
+              Paint()
+                ..color = const Color(0xFF60A5FA).withValues(alpha: .55)
+                ..strokeWidth = 1.6
+                ..strokeCap = StrokeCap.round);
+        case 'neige':
+          canvas.drawCircle(Offset(sx * size.width + sway, fall * size.height),
+              2.2 * sp, Paint()..color = Colors.white.withValues(alpha: .8));
+        case 'fete':
+          canvas.save();
+          canvas.translate(sx * size.width + sway, fall * size.height);
+          canvas.rotate((t * 4 + sx) * math.pi);
+          canvas.drawRect(
+              Rect.fromCenter(center: Offset.zero, width: 7, height: 4),
+              Paint()
+                ..color = confetti[i % confetti.length].withValues(alpha: .85));
+          canvas.restore();
+        case 'rose':
+          canvas.save();
+          canvas.translate(sx * size.width + sway, fall * size.height);
+          canvas.rotate(math.sin((t + sx) * math.pi * 2) * .8);
+          canvas.drawOval(
+              Rect.fromCenter(center: Offset.zero, width: 10, height: 6),
+              Paint()..color = const Color(0xFFF472B6).withValues(alpha: .7));
+          canvas.restore();
+        case 'foret':
+          canvas.save();
+          canvas.translate(sx * size.width + sway, fall * size.height);
+          canvas.rotate(math.sin((t + sx) * math.pi * 2) * .9);
+          canvas.drawOval(
+              Rect.fromCenter(center: Offset.zero, width: 11, height: 5),
+              Paint()..color = const Color(0xFF34D399).withValues(alpha: .65));
+          canvas.restore();
+        case 'ocean':
+          final rise = 1 - fall;
+          canvas.drawCircle(
+              Offset(sx * size.width + sway * .5, rise * size.height),
+              2.6 * sp,
+              Paint()
+                ..color = const Color(0xFF22D3EE).withValues(alpha: .5)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.2);
+        case 'golden_hour':
+          final tw = .35 +
+              .65 * (0.5 + 0.5 * math.sin((t * 3 + sx * 7) * math.pi * 2));
+          canvas.drawCircle(
+              Offset(sx * size.width + sway * .4, fall * size.height),
+              3 * sp,
+              Paint()
+                ..color = const Color(0xFFF5B841).withValues(alpha: .55 * tw));
+        default: // nuit_etoilee
+          final tw =
+              .3 + .7 * (0.5 + 0.5 * math.sin((t * 2 + sx * 9) * math.pi * 2));
+          final c = Offset(sx * size.width, sy * size.height);
+          final paint = Paint()
+            ..color = const Color(0xFFFDE68A).withValues(alpha: .85 * tw)
+            ..strokeWidth = 1.4
+            ..strokeCap = StrokeCap.round;
+          final r = 3.2 * sp;
+          canvas.drawLine(c - Offset(r, 0), c + Offset(r, 0), paint);
+          canvas.drawLine(c - Offset(0, r), c + Offset(0, r), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_KenAmbiancePainter old) =>
+      old.t != t || old.ambianceId != ambianceId;
+}
+
+/// Pin sou foto: long-press foto → « Pin » → tape kote a → bwat
+/// nòt ANVAN anrejistre; tap yon pin → kat otè + nòt + efase
+/// pwòp pin ou; erè Supabase = mesaj klè, pa silans.
 Future<void> showKenPhotoPins(BuildContext context,
-    {required ChatMessage message, required bool dark}) async {
-  await _sheet<void>(context, dark, (sheetCtx) => SafeArea(top: false,
-    child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        _handle(dark),
-        _sheetTitle('📍 Pin sur Photo', dark, 'Touche la photo pour poser un pin'),
-        StreamBuilder<List<Map<String, dynamic>>>(
-          stream: KenFeatures.instance.pinsStream(message.id),
-          builder: (context, snap) {
-            final pins = snap.data ?? const [];
-            return LayoutBuilder(builder: (context, cons) {
-              final w = cons.maxWidth; const h = 320.0;
-              return GestureDetector(
-                onTapDown: (details) async {
-                  final note = await _askText(sheetCtx, '📍 Pin',
-                      'Ton commentaire…', maxLines: 2, dark: dark);
-                  if (note == null) return;
-                  await KenFeatures.instance.addPin(message.conversationId,
-                      message.id, details.localPosition.dx / w,
-                      details.localPosition.dy / h, note);
-                },
-                child: SizedBox(width: w, height: h, child: Stack(children: [
-                  Positioned.fill(child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: message.mediaUrl == null
-                          ? const ColoredBox(color: Colors.black12)
-                          : CachedNetImage(url: message.mediaUrl!, fit: BoxFit.cover))),
-                  for (final p in pins)
-                    Positioned(
-                      left: ((p['x'] as num?)?.toDouble() ?? 0) * w - 22,
-                      top: ((p['y'] as num?)?.toDouble() ?? 0) * h - 22,
-                      child: PhotoPin(child: Text(p['note']?.toString() ?? '📍'))),
-                ])));
-            });
-          }),
-      ]))));
+    {required ChatMessage message,
+    required bool dark,
+    String? myId,
+    String otherName = ''}) async {
+  final uid = myId ?? KenFeatures.instance.currentUserId;
+  await _sheet<void>(
+      context,
+      dark,
+      (sheetCtx) => SafeArea(
+          top: false,
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                _handle(dark),
+                _sheetTitle(
+                    '📍 Pin sur Photo',
+                    dark,
+                    _tr('Touche la photo pour poser un pin, touche un pin pour le lire',
+                        'Tape foto a pou mete pin, tape yon pin pou li l')),
+                StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: KenFeatures.instance.pinsStream(message.id),
+                    builder: (context, snap) {
+                      if (snap.hasError) {
+                        return Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text(kenFeatureError(snap.error!),
+                              style: TextStyle(color: _sub(dark))),
+                        );
+                      }
+                      final pins = snap.data ?? const [];
+                      return Column(mainAxisSize: MainAxisSize.min, children: [
+                        LayoutBuilder(builder: (context, cons) {
+                          final w = cons.maxWidth;
+                          const h = 320.0;
+                          return GestureDetector(
+                              onTapDown: (details) async {
+                                final dx = details.localPosition.dx / w;
+                                final dy = details.localPosition.dy / h;
+                                final note = await _askText(sheetCtx, '📍 Pin',
+                                    _tr('Ton commentaire…', 'Kòmantè w la…'),
+                                    maxLines: 2, dark: dark);
+                                if (note == null) return;
+                                try {
+                                  await KenFeatures.instance.addPin(
+                                      message.conversationId,
+                                      message.id,
+                                      dx,
+                                      dy,
+                                      note);
+                                } catch (e) {
+                                  if (sheetCtx.mounted) {
+                                    _snack(sheetCtx, kenFeatureError(e));
+                                  }
+                                }
+                              },
+                              child: SizedBox(
+                                  width: w,
+                                  height: h,
+                                  child: Stack(children: [
+                                    Positioned.fill(
+                                        child: ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            child: message.mediaUrl == null
+                                                ? const ColoredBox(
+                                                    color: Colors.black12)
+                                                : CachedNetImage(
+                                                    url: message.mediaUrl!,
+                                                    fit: BoxFit.cover))),
+                                    for (final p in pins)
+                                      Positioned(
+                                        left: (((p['x'] as num?)?.toDouble() ??
+                                                        0) *
+                                                    w -
+                                                22)
+                                            .clamp(0.0, w - 44),
+                                        top: (((p['y'] as num?)?.toDouble() ??
+                                                        0) *
+                                                    h -
+                                                22)
+                                            .clamp(0.0, h - 44),
+                                        child: PhotoPin(
+                                          child: const Icon(Icons.place_rounded,
+                                              color: Colors.white, size: 20),
+                                          onToggled: (open) {
+                                            if (open) {
+                                              _showPinDetail(sheetCtx, dark, p,
+                                                  mine: p['author_id']
+                                                          ?.toString() ==
+                                                      uid,
+                                                  otherName: otherName);
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                  ])));
+                        }),
+                        if (pins.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                                _tr('Aucun pin pour le moment — touche la photo pour poser le premier 📍',
+                                    'Poko gen pin — tape foto a pou mete premye a 📍'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: _sub(dark))),
+                          ),
+                      ]);
+                    }),
+              ]))));
+}
+
+/// Kat yon pin: non otè a + nòt la + efase si se pwòp pin ou.
+Future<void> _showPinDetail(
+    BuildContext context, bool dark, Map<String, dynamic> pin,
+    {required bool mine, required String otherName}) async {
+  final note = pin['note']?.toString().trim() ?? '';
+  final created = DateTime.tryParse(pin['created_at']?.toString() ?? '');
+  await _sheet<void>(
+      context,
+      dark,
+      (ctx) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _handle(dark),
+                    Row(children: [
+                      CircleAvatar(
+                        backgroundColor:
+                            const Color(0xFFEF4444).withValues(alpha: .16),
+                        child: const Icon(Icons.place_rounded,
+                            color: Color(0xFFEF4444)),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                  mine
+                                      ? _tr('Vous', 'Ou menm', 'You', 'Tú')
+                                      : (otherName.isEmpty ? '—' : otherName),
+                                  style: TextStyle(
+                                      color: _fg(dark),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16)),
+                              if (created != null)
+                                Text(
+                                    '${created.day}/${created.month}/${created.year} • ${created.hour}h${created.minute.toString().padLeft(2, '0')}',
+                                    style: TextStyle(
+                                        color: _sub(dark), fontSize: 12.5)),
+                            ]),
+                      ),
+                    ]),
+                    const SizedBox(height: 14),
+                    Text(
+                        note.isEmpty
+                            ? _tr('Sans note', 'San nòt', 'No note', 'Sin nota')
+                            : note,
+                        style: TextStyle(
+                            color: _fg(dark), fontSize: 16, height: 1.45)),
+                    if (mine) ...[
+                      const SizedBox(height: 18),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFEF4444),
+                            side: const BorderSide(color: Color(0xFFEF4444)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16)),
+                            padding: const EdgeInsets.symmetric(vertical: 14)),
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        label: Text(_tr(
+                            'Supprimer mon pin',
+                            'Efase pin mwen an',
+                            'Delete my pin',
+                            'Eliminar mi pin')),
+                        onPressed: () async {
+                          try {
+                            await KenFeatures.instance
+                                .deletePin(pin['id'].toString());
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } catch (e) {
+                            if (ctx.mounted) _snack(ctx, kenFeatureError(e));
+                          }
+                        },
+                      ),
+                    ],
+                  ]),
+            ),
+          ));
 }
 
 // ---------- Profil: carrousel, bio, aura, badges ----------
@@ -1001,7 +2747,8 @@ const kenAuraColors = <String, List<Color>>{
 };
 String kenAuraLabel(String? id) => switch (id) {
       'gold' => _tr('Or', 'Lò', 'Gold', 'Oro'),
-      'rose' => 'Rose', 'violet' => 'Violet',
+      'rose' => 'Rose',
+      'violet' => 'Violet',
       'bleu' => _tr('Bleu', 'Ble', 'Blue', 'Azul'),
       'emeraude' => _tr('Émeraude', 'Emwòd', 'Emerald', 'Esmeralda'),
       'corail' => _tr('Corail', 'Koray', 'Coral', 'Coral'),
@@ -1011,65 +2758,99 @@ String kenAuraLabel(String? id) => switch (id) {
 
 class KenBioText extends StatelessWidget {
   const KenBioText({super.key, required this.bio, required this.dark});
-  final String bio; final bool dark;
+  final String bio;
+  final bool dark;
   @override
   Widget build(BuildContext context) {
     if (bio.trim().isEmpty) return const SizedBox.shrink();
-    return BioFadeSlide(child: Text(bio, textAlign: TextAlign.center,
-        style: TextStyle(color: _fg(dark), fontSize: 15.5, height: 1.35)));
+    return BioFadeSlide(
+        child: Text(bio,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _fg(dark), fontSize: 15.5, height: 1.35)));
   }
 }
 
 class KenPhotoCarousel extends StatefulWidget {
   const KenPhotoCarousel({super.key, required this.urls, required this.dark});
-  final List<String> urls; final bool dark;
+  final List<String> urls;
+  final bool dark;
   @override
   State<KenPhotoCarousel> createState() => _KenPhotoCarouselState();
 }
+
 class _KenPhotoCarouselState extends State<KenPhotoCarousel> {
   final _ctrl = PageController();
   int _page = 0;
   @override
-  void dispose() { _ctrl.dispose(); super.dispose(); }
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final urls = widget.urls.where((u) => u.isNotEmpty).take(3).toList();
     if (urls.isEmpty) return const SizedBox.shrink();
     return Column(children: [
-      SizedBox(height: 210, child: PageView.builder(
-        controller: _ctrl, itemCount: urls.length,
-        onPageChanged: (i) => setState(() => _page = i),
-        itemBuilder: (context, i) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: GestureDetector(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => Scaffold(backgroundColor: Colors.black,
-                appBar: AppBar(backgroundColor: Colors.black,
-                    foregroundColor: Colors.white),
-                body: Center(child: Hero(tag: 'ken-photo-${urls[i]}',
-                    child: CachedNetImage(url: urls[i], fit: BoxFit.contain)))))),
-            child: Hero(tag: 'ken-photo-${urls[i]}',
-              child: ClipRRect(borderRadius: BorderRadius.circular(20),
-                  child: CachedNetImage(url: urls[i], fit: BoxFit.cover,
-                      width: double.infinity, height: 210))))),
-      )),
+      SizedBox(
+          height: 210,
+          child: PageView.builder(
+            controller: _ctrl,
+            itemCount: urls.length,
+            onPageChanged: (i) => setState(() => _page = i),
+            itemBuilder: (context, i) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: GestureDetector(
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => Scaffold(
+                            backgroundColor: Colors.black,
+                            appBar: AppBar(
+                                backgroundColor: Colors.black,
+                                foregroundColor: Colors.white),
+                            body: Center(
+                                child: Hero(
+                                    tag: 'ken-photo-${urls[i]}',
+                                    child: CachedNetImage(
+                                        url: urls[i], fit: BoxFit.contain)))))),
+                    child: Hero(
+                        tag: 'ken-photo-${urls[i]}',
+                        child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: CachedNetImage(url: urls[i], fit: BoxFit.cover, width: double.infinity, height: 210))))),
+          )),
       if (urls.length > 1)
-        Padding(padding: const EdgeInsets.only(top: 8),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            for (var i = 0; i < urls.length; i++)
-              AnimatedContainer(duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOutCubic, margin: const EdgeInsets.symmetric(horizontal: 3),
-                width: i == _page ? 18 : 7, height: 7,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(99),
-                    color: i == _page ? _blue : _sub(widget.dark).withValues(alpha: .4))),
-          ])),
+        Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var i = 0; i < urls.length; i++)
+                AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    width: i == _page ? 18 : 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(99),
+                        color: i == _page
+                            ? _blue
+                            : _sub(widget.dark).withValues(alpha: .4))),
+            ])),
     ]);
   }
 }
 
 /// Seksyon « ✨ Mon univers » compacte (max 4 liy) + jesyon nan fèy.
+/// Fèy Badges piblik (Profil A): menm fèy ak ansyen Mon univers.
+Future<void> showKenBadgesSheet(
+  BuildContext context, {
+  required bool dark,
+  required Map<String, dynamic>? profile,
+}) =>
+    KenUniverseSection(dark: dark, profile: profile)._badgesSheet(context);
+
 class KenUniverseSection extends StatelessWidget {
-  const KenUniverseSection({super.key, required this.dark, required this.profile});
+  const KenUniverseSection(
+      {super.key, required this.dark, required this.profile});
   final bool dark;
   final Map<String, dynamic>? profile;
 
@@ -1077,52 +2858,71 @@ class KenUniverseSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final bio = profile?['bio']?.toString() ?? '';
     final triptych = ((profile?['triptych_urls'] as List?) ?? const [])
-        .map((e) => e.toString()).toList();
+        .map((e) => e.toString())
+        .toList();
     final bDay = (profile?['birthday_day'] as num?)?.toInt();
     final bMonth = (profile?['birthday_month'] as num?)?.toInt();
     final soon = _birthdaySoon(bDay, bMonth);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
-        child: Text('✨ Mon univers', style: TextStyle(fontFamily: 'serif',
-            fontSize: 17, fontWeight: FontWeight.w800, color: _fg(dark)))),
+      Padding(
+          padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
+          child: Text('✨ Mon univers',
+              style: TextStyle(
+                  fontFamily: 'serif',
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: _fg(dark)))),
       if (triptych.isNotEmpty) ...[
         KenPhotoCarousel(urls: triptych, dark: dark),
         const SizedBox(height: 12),
       ],
       Container(
-        decoration: BoxDecoration(color: dark ? const Color(0xFF17171B) : Colors.white,
-            borderRadius: BorderRadius.circular(24)),
-        child: Material(type: MaterialType.transparency,
-          child: Column(children: [
-            if (bio.isNotEmpty)
-              Padding(padding: const EdgeInsets.fromLTRB(18, 16, 18, 4),
-                  child: KenBioText(bio: bio, dark: dark)),
-            ListTile(
-              leading: CircleAvatar(backgroundColor: _blue.withValues(alpha: .16),
-                  child: const Icon(Icons.auto_awesome_rounded, color: _blue)),
-              title: Text(_tr('Gérer mon univers', 'Jere inivè m'),
-                  style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-              subtitle: Text('Bio • Aura • Photos • Anivèsè',
-                  style: TextStyle(color: _sub(dark))),
-              trailing: Icon(Icons.chevron_right, color: _sub(dark)),
-              onTap: () => _manageUniverse(context)),
-            ListTile(
-              leading: CircleAvatar(
-                  backgroundColor: const Color(0xFFF59E0B).withValues(alpha: .16),
-                  child: const Icon(Icons.emoji_events_rounded, color: Color(0xFFF59E0B))),
-              title: Text('Badges',
-                  style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-              subtitle: Text(_tr('Ta collection', 'Koleksyon w'),
-                  style: TextStyle(color: _sub(dark))),
-              trailing: Icon(Icons.chevron_right, color: _sub(dark)),
-              onTap: () => _badgesSheet(context)),
-            if (soon)
-              ListTile(
-                leading: const BirthdaySparkle(child: Text('🎂', style: TextStyle(fontSize: 22))),
-                title: Text(_tr('Anniversaire bientôt !', 'Anivèsè prèt !'),
-                    style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-                subtitle: Text('$bDay/$bMonth', style: TextStyle(color: _sub(dark)))),
-          ]))),
+          decoration: BoxDecoration(
+              color: dark ? const Color(0xFF17171B) : Colors.white,
+              borderRadius: BorderRadius.circular(24)),
+          child: Material(
+              type: MaterialType.transparency,
+              child: Column(children: [
+                if (bio.isNotEmpty)
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 4),
+                      child: KenBioText(bio: bio, dark: dark)),
+                ListTile(
+                    leading: CircleAvatar(
+                        backgroundColor: _blue.withValues(alpha: .16),
+                        child: const Icon(Icons.auto_awesome_rounded,
+                            color: _blue)),
+                    title: Text(_tr('Gérer mon univers', 'Jere inivè m'),
+                        style: TextStyle(
+                            color: _fg(dark), fontWeight: FontWeight.w700)),
+                    subtitle: Text('Bio • Aura • Photos • Anivèsè',
+                        style: TextStyle(color: _sub(dark))),
+                    trailing: Icon(Icons.chevron_right, color: _sub(dark)),
+                    onTap: () => _manageUniverse(context)),
+                ListTile(
+                    leading: CircleAvatar(
+                        backgroundColor:
+                            const Color(0xFFF59E0B).withValues(alpha: .16),
+                        child: const Icon(Icons.emoji_events_rounded,
+                            color: Color(0xFFF59E0B))),
+                    title: Text('Badges',
+                        style: TextStyle(
+                            color: _fg(dark), fontWeight: FontWeight.w700)),
+                    subtitle: Text(_tr('Ta collection', 'Koleksyon w'),
+                        style: TextStyle(color: _sub(dark))),
+                    trailing: Icon(Icons.chevron_right, color: _sub(dark)),
+                    onTap: () => _badgesSheet(context)),
+                if (soon)
+                  ListTile(
+                      leading: const BirthdaySparkle(
+                          child: Text('🎂', style: TextStyle(fontSize: 22))),
+                      title: Text(
+                          _tr('Anniversaire bientôt !', 'Anivèsè prèt !'),
+                          style: TextStyle(
+                              color: _fg(dark), fontWeight: FontWeight.w700)),
+                      subtitle: Text('$bDay/$bMonth',
+                          style: TextStyle(color: _sub(dark)))),
+              ]))),
     ]);
   }
 
@@ -1140,99 +2940,160 @@ class KenUniverseSection extends StatelessWidget {
     final bio = profile?['bio']?.toString() ?? '';
     final aura = profile?['aura_id']?.toString();
     final triptych = ((profile?['triptych_urls'] as List?) ?? const [])
-        .map((e) => e.toString()).toList();
-    await _sheet<void>(context, dark, (ctx) => SafeArea(top: false,
-      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        _handle(dark),
-        Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-            child: Align(alignment: Alignment.centerLeft,
-                child: _sheetTitle('✨ Mon univers', dark))),
-        _tile(dark, 0, Icons.edit_note_rounded, _blue, 'Bio',
-            bio.isEmpty ? _tr('Ajouter une bio', 'Ajoute yon bio') : bio, () async {
-              final ctrl = TextEditingController(text: bio);
-              final ok = await _sheet<bool>(ctx, dark, (c2) => SafeArea(top: false,
-                child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20,
-                    MediaQuery.viewInsetsOf(c2).bottom + 20),
-                  child: Column(mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      _handle(dark), _sheetTitle('Bio', dark, '160 caractères max'),
-                      _field(ctrl, _tr('Dis quelque chose de toi…', 'Di yon bagay sou ou…'),
-                          dark, maxLines: 3, maxLength: 160, autofocus: true),
-                      _primary(_tr('Enregistrer', 'Anrejistre'),
-                          () => Navigator.pop(c2, true)),
-                    ]))));
-              if (ok == true) {
-                await KenFeatures.instance.updateProfile(
-                    {'bio': ctrl.text.trim().isEmpty ? null : ctrl.text.trim()});
+        .map((e) => e.toString())
+        .toList();
+    await _sheet<void>(
+        context,
+        dark,
+        (ctx) => SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+              _handle(dark),
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                  child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _sheetTitle('✨ Mon univers', dark))),
+              _tile(dark, 0, Icons.edit_note_rounded, _blue, 'Bio',
+                  bio.isEmpty ? _tr('Ajouter une bio', 'Ajoute yon bio') : bio,
+                  () async {
+                final ctrl = TextEditingController(text: bio);
+                final ok = await _sheet<bool>(
+                    ctx,
+                    dark,
+                    (c2) => SafeArea(
+                        top: false,
+                        child: Padding(
+                            padding: EdgeInsets.fromLTRB(20, 0, 20,
+                                MediaQuery.viewInsetsOf(c2).bottom + 20),
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _handle(dark),
+                                  _sheetTitle(
+                                      'Bio', dark, '160 caractères max'),
+                                  _field(
+                                      ctrl,
+                                      _tr('Dis quelque chose de toi…',
+                                          'Di yon bagay sou ou…'),
+                                      dark,
+                                      maxLines: 3,
+                                      maxLength: 160,
+                                      autofocus: true),
+                                  _primary(_tr('Enregistrer', 'Anrejistre'),
+                                      () => Navigator.pop(c2, true)),
+                                ]))));
+                if (ok == true) {
+                  await KenFeatures.instance.updateProfile({
+                    'bio': ctrl.text.trim().isEmpty ? null : ctrl.text.trim()
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx);
+                }
+              }),
+              _tile(dark, 1, Icons.circle_outlined, const Color(0xFFF5B841),
+                  'Bag Aura', kenAuraLabel(aura), () async {
+                final choice = await _sheet<String>(
+                    ctx,
+                    dark,
+                    (c2) => SafeArea(
+                        top: false,
+                        child: SingleChildScrollView(
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                              _handle(dark),
+                              Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                                  child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: _sheetTitle('✨ Bag Aura', dark))),
+                              for (final e in kenAuraColors.entries)
+                                ListTile(
+                                    leading: Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            gradient: LinearGradient(
+                                                colors: e.value)),
+                                        child: aura == e.key
+                                            ? const Icon(Icons.check,
+                                                color: Colors.white)
+                                            : null),
+                                    title: Text(kenAuraLabel(e.key),
+                                        style: TextStyle(
+                                            color: _fg(dark),
+                                            fontWeight: FontWeight.w700)),
+                                    onTap: () => Navigator.pop(c2, e.key)),
+                              const SizedBox(height: 16),
+                            ]))));
+                if (choice != null) {
+                  await KenFeatures.instance.updateProfile({'aura_id': choice});
+                  if (ctx.mounted) Navigator.pop(ctx);
+                }
+              }),
+              _tile(
+                  dark,
+                  2,
+                  Icons.photo_library_rounded,
+                  const Color(0xFFDB2777),
+                  _tr('Photos de profil', 'Foto pwofil'),
+                  '${triptych.length}/3', () async {
+                if (triptych.length >= 3) {
+                  // Retire dènye a pou ranplase
+                  await KenFeatures.instance
+                      .updateProfile({'triptych_urls': triptych.sublist(0, 2)});
+                  if (ctx.mounted)
+                    _snack(ctx, 'Photo retirée — ajoute-en une nouvelle');
+                  return;
+                }
+                final picked = await ImagePicker().pickImage(
+                    source: ImageSource.gallery,
+                    maxWidth: 1000,
+                    imageQuality: 85);
+                if (picked == null) return;
+                final bytes = await picked.readAsBytes();
+                final ext = picked.path.split('.').last.toLowerCase() == 'png'
+                    ? 'png'
+                    : 'jpg';
+                final uid = profile?['id']?.toString() ?? 'me';
+                final ref = await R2MediaService.instance.uploadBytes(
+                    kind: 'avatar',
+                    key:
+                        'avatar/$uid/triptych-${DateTime.now().millisecondsSinceEpoch}.$ext',
+                    bytes: bytes,
+                    contentType: R2MediaService.contentTypeForExtension(ext));
+                await KenFeatures.instance.updateProfile({
+                  'triptych_urls': [...triptych, ref]
+                });
                 if (ctx.mounted) Navigator.pop(ctx);
-              }
-            }),
-        _tile(dark, 1, Icons.circle_outlined, const Color(0xFFF5B841), 'Bag Aura',
-            kenAuraLabel(aura), () async {
-              final choice = await _sheet<String>(ctx, dark, (c2) =>
-                SafeArea(top: false, child: SingleChildScrollView(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    _handle(dark),
-                    Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                        child: Align(alignment: Alignment.centerLeft,
-                            child: _sheetTitle('✨ Bag Aura', dark))),
-                    for (final e in kenAuraColors.entries)
-                      ListTile(
-                        leading: Container(width: 40, height: 40,
-                          decoration: BoxDecoration(shape: BoxShape.circle,
-                              gradient: LinearGradient(colors: e.value)),
-                          child: aura == e.key
-                              ? const Icon(Icons.check, color: Colors.white) : null),
-                        title: Text(kenAuraLabel(e.key),
-                            style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-                        onTap: () => Navigator.pop(c2, e.key)),
-                    const SizedBox(height: 16),
-                  ]))));
-              if (choice != null) {
-                await KenFeatures.instance.updateProfile({'aura_id': choice});
-                if (ctx.mounted) Navigator.pop(ctx);
-              }
-            }),
-        _tile(dark, 2, Icons.photo_library_rounded, const Color(0xFFDB2777),
-            _tr('Photos de profil', 'Foto pwofil'), '${triptych.length}/3', () async {
-              if (triptych.length >= 3) {
-                // Retire dènye a pou ranplase
-                await KenFeatures.instance.updateProfile(
-                    {'triptych_urls': triptych.sublist(0, 2)});
-                if (ctx.mounted) _snack(ctx, 'Photo retirée — ajoute-en une nouvelle');
-                return;
-              }
-              final picked = await ImagePicker().pickImage(
-                  source: ImageSource.gallery, maxWidth: 1000, imageQuality: 85);
-              if (picked == null) return;
-              final bytes = await picked.readAsBytes();
-              final ext = picked.path.split('.').last.toLowerCase() == 'png' ? 'png' : 'jpg';
-              final uid = profile?['id']?.toString() ?? 'me';
-              final ref = await R2MediaService.instance.uploadBytes(kind: 'avatar',
-                  key: 'avatar/$uid/triptych-${DateTime.now().millisecondsSinceEpoch}.$ext',
-                  bytes: bytes,
-                  contentType: R2MediaService.contentTypeForExtension(ext));
-              await KenFeatures.instance
-                  .updateProfile({'triptych_urls': [...triptych, ref]});
-              if (ctx.mounted) Navigator.pop(ctx);
-            }),
-        _tile(dark, 3, Icons.cake_rounded, const Color(0xFFF472B6), 'Anivèsè',
-            profile?['birthday_day'] == null
-                ? _tr('Jour et mois de naissance', 'Jou ak mwa nesans')
-                : '${profile?['birthday_day']}/${profile?['birthday_month']}', () async {
-              final r = await _pickDayMonth(ctx, dark,
-                  day: (profile?['birthday_day'] as num?)?.toInt(),
-                  month: (profile?['birthday_month'] as num?)?.toInt(),
-                  allowClear: true);
-              if (r != null) {
-                await KenFeatures.instance.updateProfile(r.day == 0
-                    ? {'birthday_day': null, 'birthday_month': null}
-                    : {'birthday_day': r.day, 'birthday_month': r.month});
-                if (ctx.mounted) Navigator.pop(ctx);
-              }
-            }),
-        const SizedBox(height: 16),
-      ]))));
+              }),
+              _tile(
+                  dark,
+                  3,
+                  Icons.cake_rounded,
+                  const Color(0xFFF472B6),
+                  'Anivèsè',
+                  profile?['birthday_day'] == null
+                      ? _tr('Jour et mois de naissance', 'Jou ak mwa nesans')
+                      : '${profile?['birthday_day']}/${profile?['birthday_month']}',
+                  () async {
+                final r = await _pickDayMonth(ctx, dark,
+                    day: (profile?['birthday_day'] as num?)?.toInt(),
+                    month: (profile?['birthday_month'] as num?)?.toInt(),
+                    allowClear: true);
+                if (r != null) {
+                  await KenFeatures.instance.updateProfile(r.day == 0
+                      ? {'birthday_day': null, 'birthday_month': null}
+                      : {'birthday_day': r.day, 'birthday_month': r.month});
+                  if (ctx.mounted) Navigator.pop(ctx);
+                }
+              }),
+              const SizedBox(height: 16),
+            ]))));
   }
 
   Future<void> _badgesSheet(BuildContext context) async {
@@ -1240,36 +3101,54 @@ class KenUniverseSection extends StatelessWidget {
     const catalog = <String, (String, String)>{
       'premier_moment': ('✨ Premier moment', 'Envoyer ton premier Moment'),
       'lettre': ('💌 Lettre', 'Envoyer une Lèt ki Respire'),
-      'promesse': ('🤝 Promesse tenue', 'Tenir une Kat Pwomès'),
+      'promesse_tenue': ('🤝 Promesse tenue', 'Tenir une Kat Pwomès'),
       'streak_7': ('🔥 7 jours', '7 jours de suite avec un ami'),
-      'golden': ('⭐ Moment Or', 'Marquer un Moment Or'),
+      'moment_or': ('⭐ Moment Or', 'Marquer un Moment Or'),
     };
-    await _sheet<void>(context, dark, (ctx) => SafeArea(top: false,
-      child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _handle(dark), _sheetTitle('🏆 Badges', dark),
-            StreamBuilder<List<Map<String, dynamic>>>(
-              stream: uid.isEmpty ? null : KenFeatures.instance.badgesStream(uid),
-              builder: (context, snap) {
-                final owned = (snap.data ?? const [])
-                    .map((r) => r['badge_id'].toString()).toSet();
-                return Column(children: [
-                  for (final e in catalog.entries)
-                    ListTile(
-                      leading: CircleAvatar(
-                          backgroundColor: (owned.contains(e.key)
-                                  ? const Color(0xFFF59E0B) : _sub(dark))
-                              .withValues(alpha: .18),
-                          child: Text(e.value.$1.split(' ').first)),
-                      title: Text(e.value.$1,
-                          style: TextStyle(color: _fg(dark), fontWeight: FontWeight.w700)),
-                      subtitle: Text(e.value.$2, style: TextStyle(color: _sub(dark))),
-                      trailing: owned.contains(e.key)
-                          ? const Icon(Icons.check_circle, color: Color(0xFF22C55E))
-                          : Icon(Icons.lock_outline, color: _sub(dark))),
-                ]);
-              }),
-          ]))));
+    await _sheet<void>(
+        context,
+        dark,
+        (ctx) => SafeArea(
+            top: false,
+            child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _handle(dark),
+                      _sheetTitle('🏆 Badges', dark),
+                      StreamBuilder<List<Map<String, dynamic>>>(
+                          stream: uid.isEmpty
+                              ? null
+                              : KenFeatures.instance.badgesStream(uid),
+                          builder: (context, snap) {
+                            final owned = (snap.data ?? const [])
+                                .map((r) => r['badge_id'].toString())
+                                .toSet();
+                            return Column(children: [
+                              for (final e in catalog.entries)
+                                ListTile(
+                                    leading: CircleAvatar(
+                                        backgroundColor: (owned.contains(e.key)
+                                                ? const Color(0xFFF59E0B)
+                                                : _sub(dark))
+                                            .withValues(alpha: .18),
+                                        child:
+                                            Text(e.value.$1.split(' ').first)),
+                                    title: Text(e.value.$1,
+                                        style: TextStyle(
+                                            color: _fg(dark),
+                                            fontWeight: FontWeight.w700)),
+                                    subtitle: Text(e.value.$2,
+                                        style: TextStyle(color: _sub(dark))),
+                                    trailing: owned.contains(e.key)
+                                        ? const Icon(Icons.check_circle,
+                                            color: Color(0xFF22C55E))
+                                        : Icon(Icons.lock_outline,
+                                            color: _sub(dark))),
+                            ]);
+                          }),
+                    ]))));
   }
 }
