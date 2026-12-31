@@ -301,6 +301,45 @@ void main() {
     expect(cap2.apply(raw(2)).ammoO['fire'], 2);
   });
 
+  test('polling adaptatif: 450ms aktif, 2,8s kalm, poz aryèplan', () {
+    bool poll(int lastMs, int actMs,
+            {bool flight = false, bool fg = true, bool active = true}) =>
+        KatapiltPollPolicy.shouldPoll(
+          sinceLastPoll: Duration(milliseconds: lastMs),
+          sinceActivity: Duration(milliseconds: actMs),
+          inFlight: flight,
+          foreground: fg,
+          active: active,
+        );
+    // Echanj aktif: 450 ms ase, 449 pa ase.
+    expect(poll(450, 1000), isTrue);
+    expect(poll(449, 1000), isFalse);
+    // Boulet nan lè a: aktif menm si dènye aktivite a lwen.
+    expect(poll(450, 60000, flight: true), isTrue);
+    // Kalm: tann 2,8 s (Egress).
+    expect(poll(1200, 60000), isFalse);
+    expect(poll(2800, 60000), isTrue);
+    // Aryèplan / pati fini: pa janm poll.
+    expect(poll(99999, 0, fg: false), isFalse);
+    expect(poll(99999, 0, active: false), isFalse);
+  });
+
+  test('egalite 2%: kliyan pa deklare defèt, sèvè a deside nul', () {
+    List<double> low(double total) {
+      final hp = List<double>.filled(37, 0);
+      hp[36] = total;
+      return hp;
+    }
+    // Tou de a 30 HP (anba 38,08) egal: defeatSide null,
+    // kat egalite a depann sou sèvè a fini pati a (SQL v4).
+    final egal = katState(hpX: low(30), hpO: low(30));
+    expect(egal.defeatSide, isNull);
+    expect(egal.isEffectivelyFinished, isFalse);
+    // Inegal anba papòt la: pi ba a pèdi.
+    expect(katState(hpX: low(30), hpO: low(20)).defeatSide, isFalse);
+    expect(katState(hpX: low(20), hpO: low(30)).defeatSide, isTrue);
+  });
+
   group('Katapilt Kay ekran batay la', () {
     Future<void> pumpBattle(WidgetTester tester,
         {KatapiltState? state,

@@ -68,6 +68,57 @@ class CallToneSynthesizer {
     return _encodeWavPcm16(samples, sampleRate);
   }
 
+  /// Frekans DTMF estanda (ranje × kolòn) pou chak touche.
+  static const Map<String, (double, double)> dtmfFrequencies = {
+    '1': (697, 1209),
+    '2': (697, 1336),
+    '3': (697, 1477),
+    '4': (770, 1209),
+    '5': (770, 1336),
+    '6': (770, 1477),
+    '7': (852, 1209),
+    '8': (852, 1336),
+    '9': (852, 1477),
+    '*': (941, 1209),
+    '0': (941, 1336),
+    '#': (941, 1477),
+  };
+
+  /// Ti son DTMF 120 ms pou konpoze nimewo: 2 frekans estanda,
+  /// san asset, san nouvo package (menm sentetizè PCM la).
+  static Uint8List buildDtmfWav(String key) {
+    final freq = dtmfFrequencies[key] ?? dtmfFrequencies['0']!;
+    const durationSec = 0.12;
+    final totalSamples = (sampleRate * durationSec).round();
+    final samples = Int16List(totalSamples);
+    for (var i = 0; i < totalSamples; i++) {
+      final t = i / sampleRate;
+      final env = _envelope(t, durationSec, 0.008, 0.03);
+      final amp = env *
+          0.5 *
+          (math.sin(2 * math.pi * freq.$1 * t) +
+              math.sin(2 * math.pi * freq.$2 * t));
+      samples[i] = (amp * 0.5 * 32767).round().clamp(-32767, 32767);
+    }
+    return _encodeWavPcm16(samples, sampleRate);
+  }
+
+  /// Ti son dous anvoi mesaj (tankou WhatsApp): 2 nòt kout
+  /// ki monte, 110 ms, volim ba. San asset/package.
+  static Uint8List buildSendPopWav() {
+    const durationSec = 0.11;
+    final totalSamples = (sampleRate * durationSec).round();
+    final samples = Int16List(totalSamples);
+    for (var i = 0; i < totalSamples; i++) {
+      final t = i / sampleRate;
+      final env = _envelope(t, durationSec, 0.006, 0.05);
+      final freq = t < 0.045 ? 880.0 : 1318.5;
+      final amp = env * math.sin(2 * math.pi * freq * t);
+      samples[i] = (amp * 0.32 * 32767).round().clamp(-32767, 32767);
+    }
+    return _encodeWavPcm16(samples, sampleRate);
+  }
+
   static double _envelope(
     double t,
     double total,
@@ -265,5 +316,78 @@ class CallTonePlayer {
     try {
       await _player.dispose();
     } catch (_) {}
+  }
+}
+
+
+/// Son touche konpozisyon nimewo (DTMF lejè): yon sèl player
+/// apa, kach WAV pa touche, volim dous. Li pa manyen lojik
+/// apèl/sonri jele a (CallTonePlayer rete jan l ye a).
+class DtmfTonePlayer {
+  DtmfTonePlayer._();
+  static final DtmfTonePlayer instance = DtmfTonePlayer._();
+
+  final AudioPlayer _player = AudioPlayer();
+  final Map<String, Uint8List> _cache = {};
+  bool _configured = false;
+
+  Future<void> playKey(String key) async {
+    final normalized = key == '+' ? '0' : key;
+    if (!CallToneSynthesizer.dtmfFrequencies.containsKey(normalized)) {
+      return;
+    }
+    try {
+      if (!_configured) {
+        _configured = true;
+        await _player.setAudioContext(
+          AudioContext(
+            android: AudioContextAndroid(
+              contentType: AndroidContentType.sonification,
+              usageType: AndroidUsageType.assistanceSonification,
+              audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+            ),
+          ),
+        );
+        await _player.setReleaseMode(ReleaseMode.stop);
+        await _player.setVolume(0.55);
+      }
+      final bytes = _cache.putIfAbsent(
+        normalized,
+        () => CallToneSynthesizer.buildDtmfWav(normalized),
+      );
+      await _player.stop();
+      await _player.play(BytesSource(bytes));
+    } catch (_) {
+      // Son an pa janm bloke konpozisyon nimewo a.
+    }
+  }
+
+  Uint8List? _sendPopBytes;
+
+  /// Ti son dous lè mesaj la pati epi tik la parèt. Menm
+  /// kanal sonification an: mòd silansye telefòn lan respekte,
+  /// volim ba pou l pa deranje.
+  Future<void> playSendPop() async {
+    try {
+      if (!_configured) {
+        _configured = true;
+        await _player.setAudioContext(
+          AudioContext(
+            android: AudioContextAndroid(
+              contentType: AndroidContentType.sonification,
+              usageType: AndroidUsageType.assistanceSonification,
+              audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+            ),
+          ),
+        );
+        await _player.setReleaseMode(ReleaseMode.stop);
+        await _player.setVolume(0.55);
+      }
+      _sendPopBytes ??= CallToneSynthesizer.buildSendPopWav();
+      await _player.stop();
+      await _player.play(BytesSource(_sendPopBytes!));
+    } catch (_) {
+      // Son an pa janm bloke anvoi mesaj la.
+    }
   }
 }

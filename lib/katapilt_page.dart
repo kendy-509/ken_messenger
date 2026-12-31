@@ -181,6 +181,9 @@ class _KatapiltTableState extends State<KatapiltTable>
   String? _lastSig;
   StreamSubscription<GameSession?>? _sessionSub;
   Timer? _pollTimer;
+  DateTime _lastPollAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastActivityAt = DateTime.now();
+  bool _foreground = true;
   StreamSubscription<void>? _screenshotSub;
   Timer? _toastTimer;
   String? _toast;
@@ -276,11 +279,25 @@ class _KatapiltTableState extends State<KatapiltTable>
       _debugSub = widget.debugStateUpdates?.listen(_applyState);
     } else {
       _refresh();
-      // Polling sekou ~1,2 s pandan batay la aktif: si yon
-      // evènman realtime pèdi, advèsè a wè kanmenm boulet la,
-      // enpak la, HP/minisyon yo chanje (seq la deside).
-      _pollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
-        if (mounted && (_state == null || _state!.isActive)) _refresh();
+      // Polling sekou adaptatif (KatapiltPollPolicy): realtime
+      // la rete prensipal (sessionStream anba a), polling la
+      // 450 ms pandan echanj aktif la pou enpak advèsè a pa
+      // rete tann 1,2 s, 2,8 s lè pati a kalm (Egress), poz
+      // an aryèplan. Si yon evènman realtime pèdi, advèsè a
+      // wè kanmenm boulet la (seq la deside).
+      _pollTimer = Timer.periodic(KatapiltPollPolicy.tick, (_) {
+        if (!mounted) return;
+        final now = DateTime.now();
+        if (KatapiltPollPolicy.shouldPoll(
+          sinceLastPoll: now.difference(_lastPollAt),
+          sinceActivity: now.difference(_lastActivityAt),
+          inFlight: _inFlight,
+          foreground: _foreground,
+          active: _state == null || _state!.isActive,
+        )) {
+          _lastPollAt = now;
+          _refresh();
+        }
       });
       // Capture d'écran pandan batay la: ti toast diskre nan
       // kwen anlè a sèlman, pa gwo kat nan mitan teren an.
@@ -318,7 +335,9 @@ class _KatapiltTableState extends State<KatapiltTable>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.initialState == null) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.initialState == null) {
+      _lastActivityAt = DateTime.now();
       _refresh();
     }
   }
@@ -483,6 +502,7 @@ class _KatapiltTableState extends State<KatapiltTable>
 
   void _applyState(KatapiltState raw) {
     if (raw.seq < _appliedSeq) return;
+    if (raw.seq > _appliedSeq) _lastActivityAt = DateTime.now();
     _appliedSeq = raw.seq;
     // Dife max 3 menm si sèvè a voye 4 (depase a sonje).
     final st = _ammoCap.apply(raw);
@@ -618,6 +638,7 @@ class _KatapiltTableState extends State<KatapiltTable>
       return;
     }
     _lastMyShot = DateTime.now();
+    _lastActivityAt = _lastMyShot;
     final kind = _selected;
     // Animasyon touswit, sèvè a valide an paralèl.
     _projectiles.add(

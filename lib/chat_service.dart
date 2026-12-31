@@ -4187,6 +4187,108 @@ class ChatService {
     }
   }
 
+  /// Fond pataje ant toude moun yo (tankou tèm nan): tab
+  /// `conversation_wallpapers` (conversation_id PK, wallpaper,
+  /// updated_by, updated_at). SQL la prepare apa, poko kouri:
+  /// si tab la pa la ankò, stream lan pa bay anyen epi fond
+  /// pèsonèl `chat_settings` la kontinye mache jan l ye a.
+  Stream<String> sharedWallpaperStream(String conversationId) {
+    late StreamController<String> controller;
+    RealtimeChannel? channel;
+    var closed = false;
+    String? last;
+    void emit(Object? value) {
+      if (closed || value == null) return;
+      final v = value.toString();
+      if (v.isEmpty || v == last) return;
+      last = v;
+      _cachedWallpaperByConv[conversationId] = v;
+      controller.add(v);
+    }
+
+    controller = StreamController<String>(
+      onListen: () async {
+        try {
+          final row = await _client
+              .from('conversation_wallpapers')
+              .select('wallpaper')
+              .eq('conversation_id', conversationId)
+              .maybeSingle()
+              .timeout(const Duration(seconds: 15));
+          emit(row?['wallpaper']);
+        } catch (error) {
+          logError('sharedWallpaperFetch', error);
+        }
+        if (closed) return;
+        try {
+          channel = _client.channel(
+            'ken-wallpaper-$conversationId-'
+            '${DateTime.now().microsecondsSinceEpoch}',
+          );
+          channel!.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'conversation_wallpapers',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'conversation_id',
+              value: conversationId,
+            ),
+            callback: (payload) {
+              if (payload.eventType != PostgresChangeEvent.delete) {
+                emit(payload.newRecord['wallpaper']);
+              }
+            },
+          );
+          channel!.subscribe();
+        } catch (error) {
+          logError('sharedWallpaperRealtime', error);
+        }
+      },
+      onCancel: () async {
+        closed = true;
+        final ch = channel;
+        channel = null;
+        if (ch != null) {
+          try {
+            await _client.removeChannel(ch);
+          } catch (error) {
+            logError('sharedWallpaperClose', error);
+          }
+        }
+      },
+    );
+    return controller.stream;
+  }
+
+  /// Mete fond pataje a pou toude moun yo. Retounen false si
+  /// tab la poko kreye sou sèvè a (SQL annatant apwobasyon):
+  /// moun k ap rele a tonbe sou fond pèsonèl la.
+  Future<bool> setSharedWallpaper(
+    String conversationId,
+    String value,
+  ) async {
+    final uid = myId;
+    if (uid == null) return false;
+    try {
+      await _client.from('conversation_wallpapers').upsert(
+        {
+          'conversation_id': conversationId,
+          'wallpaper': value,
+          'updated_by': uid,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        onConflict: 'conversation_id',
+      ).timeout(const Duration(seconds: 15));
+      _cachedWallpaperByConv[conversationId] = value;
+      _persistSoon();
+      return true;
+    } catch (error) {
+      logError('sharedWallpaperSet', error);
+      return false;
+    }
+  }
+
   Future<void> _setChatFlag(
     String conversationId,
     Map<String, dynamic> values,

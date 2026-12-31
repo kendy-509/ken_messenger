@@ -1,6 +1,7 @@
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 
 import 'app_settings.dart';
@@ -8,6 +9,7 @@ import 'call_models.dart';
 import 'call_service.dart';
 import 'ken_avatar.dart';
 import 'contacts_page.dart';
+import 'ui_polish.dart';
 
 /// Écran unique pour appel entrant, appel sortant et appel vocal/vidéo actif.
 class CallPage extends StatelessWidget {
@@ -262,7 +264,9 @@ class _CallScaffold extends StatelessWidget {
     final showLocalPip = videoActive && !snap.cameraOff && localTrack != null;
     final headerLayout = showRemoteVideo || screenActive;
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: kenSystemUiStyle(dark: darkUi, background: bg),
+      child: Scaffold(
       backgroundColor: bg,
       body: Stack(
         fit: StackFit.expand,
@@ -430,10 +434,17 @@ class _CallScaffold extends StatelessWidget {
                     else
                       const SizedBox(height: 28),
                     const Spacer(),
-                    PersonAvatar(
-                      name: peerName,
-                      radius: 64,
-                      photoUrl: peerPhoto,
+                    KenPulseRings(
+                      active: snap.phase == CallPhase.ringingOutgoing ||
+                          snap.phase == CallPhase.ringingIncoming,
+                      child: Hero(
+                        tag: 'ken-avatar-${snap.peer?.id ?? peerPhone}',
+                        child: PersonAvatar(
+                          name: peerName,
+                          radius: 64,
+                          photoUrl: peerPhoto,
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 22),
                     Text(
@@ -486,6 +497,7 @@ class _CallScaffold extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -749,7 +761,7 @@ class _ControlsArea extends StatelessWidget {
             _ActionCircle(
               icon: snap.speakerOn
                   ? Icons.volume_up_rounded
-                  : Icons.hearing_rounded,
+                  : Icons.volume_down_rounded,
               label: t('speaker'),
               background: snap.speakerOn ? activeBg : neutralBg,
               foreground: snap.speakerOn ? activeFg : neutralFg,

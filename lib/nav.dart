@@ -120,6 +120,7 @@ Future<T?> safeShowModalBottomSheet<T>({
   bool isScrollControlled = false,
   ShapeBorder? shape,
   Object? guardKey,
+  BoxConstraints? constraints,
 }) {
   return _guarded<T>(
     context,
@@ -130,6 +131,10 @@ Future<T?> safeShowModalBottomSheet<T>({
       backgroundColor: backgroundColor,
       isScrollControlled: isScrollControlled,
       shape: shape,
+      // Fèy la toujou anndan ekran an, anlè ba navigasyon
+      // sistèm lan / tab bar la, janm deyò.
+      useSafeArea: true,
+      constraints: constraints,
     ),
   );
 }

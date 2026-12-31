@@ -11,6 +11,7 @@ import 'app_settings.dart';
 import 'cached_image.dart';
 import 'ken_avatar.dart';
 import 'streak_service.dart';
+import 'ui_polish.dart';
 import 'voice_player_service.dart';
 
 /// Vag 2 #9 — Badj streak + paj Kat Souvni.
@@ -234,7 +235,9 @@ class _SouvenirPageState extends State<SouvenirPage> {
 
   Widget _buildPage(BuildContext context, _Palette p) {
     final t = AppSettings.instance.t;
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: kenSystemUiStyle(dark: p.dark, background: p.bg),
+      child: Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(
         backgroundColor: p.bg,
@@ -255,22 +258,33 @@ class _SouvenirPageState extends State<SouvenirPage> {
           const SizedBox(height: 16),
           SizedBox(
             height: 52,
-            child: ElevatedButton.icon(
+            child: KenPressScale(
+              scale: 0.96,
+              durationMs: 120,
+              haptic: !(_loading || _sharing),
+              child: ElevatedButton.icon(
               onPressed: _loading || _sharing ? null : _shareCard,
-              style: ElevatedButton.styleFrom(
+                style: ElevatedButton.styleFrom(
                 backgroundColor: _blue,
                 foregroundColor: Colors.white,
+                disabledBackgroundColor: p.dark
+                    ? const Color(0xFF23232A)
+                    : const Color(0xFFE2E8F0),
+                disabledForegroundColor: p.dark
+                    ? const Color(0xFF8A8A93)
+                    : const Color(0xFF94A3B8),
                 minimumSize: const Size(0, 52),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              icon: const Icon(Icons.share_rounded, size: 20),
-              label: Text(
-                t('souvenirShare'),
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
+                icon: const Icon(Icons.share_rounded, size: 20),
+                label: Text(
+                  t('souvenirShare'),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
                 ),
               ),
             ),
@@ -302,6 +316,7 @@ class _SouvenirPageState extends State<SouvenirPage> {
             ],
           ],
         ],
+      ),
       ),
     );
   }
@@ -415,7 +430,9 @@ class _SouvenirPageState extends State<SouvenirPage> {
                 child: Text(
                   _loading
                       ? '…'
-                      : t('streakDays')
+                      : t(displayCount <= 1
+                              ? 'streakDayOne'
+                              : 'streakDays')
                           .replaceAll('{count}', '$displayCount'),
                   style: TextStyle(
                     color: p.fg,
@@ -438,7 +455,7 @@ class _SouvenirPageState extends State<SouvenirPage> {
             children: [
               _Stat(
                 palette: p,
-                icon: '💬',
+                icon: Icons.chat_bubble_rounded,
                 value: _loading
                     ? null
                     : StreakLogic.formatCount(memories?.totalMessages ?? 0),
@@ -446,7 +463,7 @@ class _SouvenirPageState extends State<SouvenirPage> {
               ),
               _Stat(
                 palette: p,
-                icon: '🎙️',
+                icon: Icons.mic_rounded,
                 value: _loading
                     ? null
                     : StreakLogic.formatCount(memories?.totalVoice ?? 0),
@@ -454,7 +471,7 @@ class _SouvenirPageState extends State<SouvenirPage> {
               ),
               _Stat(
                 palette: p,
-                icon: '📷',
+                icon: Icons.photo_camera_rounded,
                 value: _loading
                     ? null
                     : StreakLogic.formatCount(memories?.totalPhotos ?? 0),
@@ -570,7 +587,7 @@ class _Stat extends StatelessWidget {
   });
 
   final _Palette palette;
-  final String icon;
+  final IconData icon;
 
   /// Null pandan chajman an: skeleton nan plas chif la.
   final String? value;
@@ -588,7 +605,15 @@ class _Stat extends StatelessWidget {
         ),
         child: Column(
           children: [
-            Text(icon, style: const TextStyle(fontSize: 18)),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: KenDesign.accent.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 18, color: KenDesign.accent),
+            ),
             const SizedBox(height: 6),
             if (value == null)
               _SkeletonLine(palette: palette, width: 36)

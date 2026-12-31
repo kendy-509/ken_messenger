@@ -18,6 +18,7 @@ import 'chat_page.dart';
 import 'chat_service.dart';
 import 'nav.dart';
 import 'r2_media_service.dart';
+import 'ui_polish.dart';
 import 'vag3_service.dart';
 
 String _t(String k) => AppSettings.instance.t(k);
@@ -1358,7 +1359,11 @@ class _IntroSheetState extends State<_IntroSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Tèm reyèl app la (Clair/Sombre), pa ThemeData global la
+    // ki toujou dark: sheet la pa nwa lè tèm lan Clair ankò.
+    final dark = AppSettings.instance.dark.value;
+    final fg = dark ? Colors.white : const Color(0xFF111114);
+    final sub = dark ? const Color(0xFF9A9AA2) : const Color(0xFF72727D);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
@@ -1370,12 +1375,12 @@ class _IntroSheetState extends State<_IntroSheet> {
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(_t('introTitle'),
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                style: TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.w800, color: fg)),
             const SizedBox(height: 6),
             Text(_t('introSub'),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13.5)),
+                style: TextStyle(fontSize: 13.5, color: sub)),
             const SizedBox(height: 18),
             SizedBox(
               width: 76,
@@ -1387,6 +1392,7 @@ class _IntroSheetState extends State<_IntroSheet> {
                 ),
                 IconButton(
                   iconSize: 34,
+                  color: fg,
                   icon:
                       Icon(_recording ? Icons.stop_rounded : Icons.mic_rounded),
                   onPressed: _busy ? null : _toggleRecord,
@@ -1394,7 +1400,8 @@ class _IntroSheetState extends State<_IntroSheet> {
               ]),
             ),
             const SizedBox(height: 8),
-            Text('0:0${(_durationMs / 1000).floor()} / 0:05'),
+            Text('0:0${(_durationMs / 1000).floor()} / 0:05',
+                style: TextStyle(color: fg)),
             const SizedBox(height: 16),
             Row(children: [
               if (_path != null && !_recording)
@@ -1407,7 +1414,21 @@ class _IntroSheetState extends State<_IntroSheet> {
                 ),
               if (_path != null && !_recording) const SizedBox(width: 10),
               Expanded(
-                child: FilledButton(
+                child: KenPressScale(
+                  scale: 0.96,
+                  durationMs: 120,
+                  haptic: !(_path == null || _recording || _busy),
+                  child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: KenDesign.accent,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: dark
+                        ? const Color(0xFF23232A)
+                        : const Color(0xFFE2E8F0),
+                    disabledForegroundColor: dark
+                        ? const Color(0xFF8A8A93)
+                        : const Color(0xFF94A3B8),
+                  ),
                   onPressed: (_path == null || _recording || _busy)
                       ? null
                       : () async {
@@ -1425,6 +1446,7 @@ class _IntroSheetState extends State<_IntroSheet> {
                           }
                         },
                   child: Text(_t('save')),
+                  ),
                 ),
               ),
             ]),

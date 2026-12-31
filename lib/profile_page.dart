@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'admin_page.dart';
@@ -58,7 +59,9 @@ class _ProfilePageState extends State<ProfilePage> {
     final card = dark ? const Color(0xFF17171B) : Colors.white;
     // Stream pataje a (yon sèl abònman pa kont, C27), kreye yon
     // sèl fwa nan _profileStream (pa nan build).
-    return Stack(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: kenSystemUiStyle(dark: dark),
+      child: Stack(
       fit: StackFit.expand,
       children: [
         // Background jewometrik blan an, dèyè kat paramèt yo.
@@ -460,6 +463,7 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ),
       ],
+      ),
     );
   }
 

@@ -13,12 +13,14 @@ import 'app_settings.dart';
 import 'auth_service.dart';
 import 'call_models.dart';
 import 'call_service.dart';
+import 'call_tone_player.dart';
 import 'cached_image.dart';
 import 'ken_avatar.dart';
 import 'vag3_service.dart';
 import 'vag3_widgets.dart';
 import 'skeleton.dart';
 import 'chat_page.dart';
+import 'chat_service.dart';
 import 'contact_display.dart';
 import 'country_picker.dart';
 import 'nav.dart';
@@ -463,6 +465,8 @@ class PersonTile extends StatelessWidget {
     this.grouped = false,
     this.compactActions = false,
     this.discussionRow = false,
+    this.heroTag,
+    this.tickState,
   });
 
   final bool dark;
@@ -503,6 +507,15 @@ class PersonTile extends StatelessWidget {
   /// rete adwat, epi non/aperçu a respire. Lis kontak/rechèch la
   /// kenbe toude bouton yo jan yo te ye a.
   final bool discussionRow;
+
+  /// Tag Hero avatar la (Akèy -> Chat -> Apèl), opt-in sèlman
+  /// pou pa janm gen 2 menm tag nan yon sèl ekran.
+  final String? heroTag;
+
+  /// Coches dènye mesaj pa mwen an sou Akèy la (✓ gri voye,
+  /// ✓✓ gri resevwa, ✓✓ ble li), menm lojik ak chat la.
+  /// Null = dènye mesaj la pa pou mwen, pa gen coches.
+  final TickState? tickState;
 
   @override
   Widget build(BuildContext context) {
@@ -569,28 +582,68 @@ class PersonTile extends StatelessWidget {
                   ),
                 ),
               ),
-              child: PersonAvatar(
-                name: cleanName,
-                radius: 27,
-                photoUrl: photoUrl,
-                openOnTap: true,
-                showPersonIcon: isSameAsPhone,
-              ),
+              child: heroTag == null
+                  ? PersonAvatar(
+                      name: cleanName,
+                      radius: 27,
+                      photoUrl: photoUrl,
+                      openOnTap: true,
+                      showPersonIcon: isSameAsPhone,
+                    )
+                  : Hero(
+                      tag: heroTag!,
+                      child: PersonAvatar(
+                        name: cleanName,
+                        radius: 27,
+                        photoUrl: photoUrl,
+                        openOnTap: true,
+                        showPersonIcon: isSameAsPhone,
+                      ),
+                    ),
             ),
             SizedBox(width: discussionRow ? 16 : 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AdminNameRow(
-                    name: cleanName,
-                    isAdmin: isAdmin,
-                    style: TextStyle(
-                      fontFamily: 'Roboto',
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w800,
-                      color: p.fg,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AdminNameRow(
+                          name: cleanName,
+                          isAdmin: isAdmin,
+                          style: TextStyle(
+                            fontFamily: 'Roboto',
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: p.fg,
+                          ),
+                        ),
+                      ),
+                      if (discussionRow && pinned) ...[
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.push_pin_rounded,
+                          size: 15,
+                          color: KenDesign.accent,
+                        ),
+                      ],
+                      if (discussionRow && trailingTime != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          trailingTime!,
+                          style: TextStyle(
+                            fontFamily: KenDesign.sans,
+                            fontSize: 12,
+                            fontWeight: badgeCount > 0
+                                ? FontWeight.w700
+                                : FontWeight.normal,
+                            color:
+                                badgeCount > 0 ? KenDesign.accent : p.sub,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   SizedBox(height: discussionRow ? 5 : 2),
                   if (subtitleMasked)
@@ -630,24 +683,91 @@ class PersonTile extends StatelessWidget {
                       ],
                     )
                   else
-                    Text(
-                      effectiveSubtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: KenDesign.sans,
-                        fontSize: discussionRow ? 14 : 13.5,
-                        height: 1.25,
-                        fontWeight: badgeCount > 0
-                            ? FontWeight.w700
-                            : FontWeight.normal,
-                        color: badgeCount > 0 ? p.fg : p.sub,
-                      ),
+                    Row(
+                      children: [
+                        if (discussionRow && tickState != null) ...[
+                          _DiscussionTicks(
+                            state: tickState!,
+                            grey: p.sub,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
+                          child: Text(
+                            effectiveSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: KenDesign.sans,
+                              fontSize: discussionRow ? 14 : 13.5,
+                              height: 1.25,
+                              fontWeight: badgeCount > 0
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                              color: badgeCount > 0 ? p.fg : p.sub,
+                            ),
+                          ),
+                        ),
+                        if (discussionRow)
+                          AnimatedSwitcher(
+                            duration: kenMotionDuration(context, 200),
+                            switchInCurve: Curves.easeOutBack,
+                            transitionBuilder: (child, animation) =>
+                                ScaleTransition(
+                              scale: animation,
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            ),
+                            child: badgeCount > 0
+                                ? Container(
+                                    key: ValueKey('unread-$badgeCount'),
+                                    margin: const EdgeInsets.only(left: 8),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 23,
+                                      minHeight: 23,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: KenDesign.accentGradient,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: KenDesign.accent
+                                              .withValues(alpha: 0.45),
+                                          blurRadius: 10,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        badgeCount > 99
+                                            ? '99+'
+                                            : '$badgeCount',
+                                        style: const TextStyle(
+                                          fontFamily: KenDesign.sans,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('unread-0'),
+                                  ),
+                          ),
+                      ],
                     ),
                 ],
               ),
             ),
-            if (trailingTime != null || badgeCount > 0) ...[
+            if (!discussionRow &&
+                (trailingTime != null || badgeCount > 0)) ...[
               const SizedBox(width: 8),
               Column(
                 mainAxisSize: MainAxisSize.min,
@@ -737,7 +857,10 @@ class PersonTile extends StatelessWidget {
             // Apèl la: diskre nan Discussions (san sèk blan, vèt
             // apèl la sèlman), bouton won nòmal lòt kote.
             if (discussionRow)
-              IconButton(
+              KenPressScale(
+                scale: 0.96,
+                durationMs: 120,
+                child: IconButton(
                 key: const ValueKey('discussion-call'),
                 onPressed: () => CallService.instance.startCall(
                   context: context,
@@ -757,7 +880,8 @@ class PersonTile extends StatelessWidget {
                   width: 38,
                   height: 38,
                 ),
-                padding: EdgeInsets.zero,
+                  padding: EdgeInsets.zero,
+                ),
               )
             else
               _RoundIcon(
@@ -2927,6 +3051,8 @@ class _DialerPageState extends State<DialerPage> {
       return;
     }
     if (_number.length >= 16) return;
+    // Ti son DTMF lejè chak touche (san asset/package).
+    unawaited(DtmfTonePlayer.instance.playKey(key));
     _setNumber(_number + key);
   }
 
@@ -3358,6 +3484,53 @@ class _DialKeyState extends State<_DialKey> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+/// Coches 14px sou ranje Discussions la, menm lojik onèt ak
+/// chat la: revèy an atant, ✓ gri voye, ✓✓ gri resevwa,
+/// ✓✓ ble li, ! wouj echwe. Wotè liy lan pa chanje.
+class _DiscussionTicks extends StatelessWidget {
+  const _DiscussionTicks({required this.state, required this.grey});
+
+  final TickState state;
+  final Color grey;
+
+  @override
+  Widget build(BuildContext context) {
+    if (state == TickState.failed) {
+      return const Icon(
+        Icons.error_rounded,
+        size: 14,
+        color: Color(0xFFE5484D),
+      );
+    }
+    if (state == TickState.pending) {
+      return Icon(Icons.schedule_rounded, size: 14, color: grey);
+    }
+    final color = state == TickState.read
+        ? const Color(0xFF2F7CF6)
+        : grey;
+    if (state == TickState.sent) {
+      return Icon(Icons.check_rounded, size: 14, color: color);
+    }
+    return SizedBox(
+      width: 20,
+      height: 14,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            child: Icon(Icons.check_rounded, size: 14, color: color),
+          ),
+          Positioned(
+            left: 6,
+            child: Icon(Icons.check_rounded, size: 14, color: color),
+          ),
+        ],
       ),
     );
   }

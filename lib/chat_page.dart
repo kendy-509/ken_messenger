@@ -18,6 +18,7 @@ import 'auth_service.dart';
 import 'cached_image.dart';
 import 'call_models.dart';
 import 'call_service.dart';
+import 'call_tone_player.dart';
 import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'game_page.dart';
@@ -300,6 +301,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   // Pwen 2: kaptire ekran 1-1 (Android 14+), debounce 5 segond.
   StreamSubscription<void>? _screenshotSub;
+  StreamSubscription<String>? _sharedWallpaperSub;
   final ScreenshotDebouncer _screenshotDebouncer = ScreenshotDebouncer();
 
   void _onScreenshotCaptured() {
@@ -601,6 +603,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _conversationId = convId;
       PushService.pushActiveConversation(convId);
       _messagesStream ??= ChatService.instance.messagesStream(convId);
+      // Fond pataje a an tan reyèl (tankou tèm nan): si lòt
+      // moun lan chanje l, li chanje isit la touswit. Si tab
+      // sèvè a poko la, stream lan rete an silans.
+      _sharedWallpaperSub ??= ChatService.instance
+          .sharedWallpaperStream(convId)
+          .listen((value) {
+        if (mounted && value != _wallpaper) {
+          setState(() => _wallpaper = value);
+        }
+      });
 
       // Kadna a verifye AN PREMYE sou sèvè a (erè = eta enkoni, pa
       // « pa gen kadna »), pandan paramèt yo + pwofil la chaje an
@@ -703,6 +715,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     _screenshotSub?.cancel();
+    _sharedWallpaperSub?.cancel();
     _streak3Timer?.cancel();
     _streak3Entry?.remove();
     _streak3Entry = null;
@@ -861,6 +874,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _presence?.setTyping(_myId, false);
     try {
       await ChatService.instance.sendText(convId, body, replyToId: replyTo?.id);
+      // Ti son dous anvoi a, lè tik la parèt (silansye respekte).
+      unawaited(DtmfTonePlayer.instance.playSendPop());
       if (shouldBurst(body)) _burst.burst(singleEmojiOf(body)!);
       _scrollToBottom();
     } catch (e) {
@@ -1906,9 +1921,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     safeShowModalBottomSheet<void>(
       context: context,
       guardKey: 'wallpaper-picker',
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        top: false,
+        minimum: const EdgeInsets.only(bottom: 14),
+        child: SingleChildScrollView(
+          child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
           child: Container(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
@@ -1965,10 +1987,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                   ),
                             shape: BoxShape.circle,
                             border: Border.all(
+                              // Rond klè yo gen yon ti bordi gri
+                              // pou yo parèt sou fond blan an.
                               color: _wallpaper == 'preset:${preset.key}'
                                   ? _blue
-                                  : Colors.transparent,
-                              width: 3,
+                                  : const Color(0xFFD8DCE6),
+                              width:
+                                  _wallpaper == 'preset:${preset.key}'
+                                      ? 3
+                                      : 1,
                             ),
                           ),
                           child: _wallpaper == 'preset:${preset.key}'
@@ -2032,6 +2059,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ],
             ),
           ),
+          ),
         ),
       ),
     );
@@ -2043,7 +2071,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final previous = _wallpaper;
     setState(() => _wallpaper = value);
     try {
-      await ChatService.instance.setWallpaper(convId, value);
+      // Pataje ant toude moun yo an premye; si tab sèvè a poko
+      // kreye (SQL annatant), fond pèsonèl la pran relè a.
+      final shared =
+          await ChatService.instance.setSharedWallpaper(convId, value);
+      if (!shared) {
+        await ChatService.instance.setWallpaper(convId, value);
+      }
       return true;
     } catch (_) {
       // Sèvè a pa konfime: ansyen fond la retounen, pa manti.
@@ -3122,11 +3156,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ),
         child: Row(
           children: [
-            PersonAvatar(
-              name: _displayName,
-              radius: 21,
-              photoUrl: _otherPhotoUrl ?? widget.photoUrl,
-              openOnTap: true,
+            Hero(
+              tag: 'ken-avatar-${widget.otherId}',
+              child: PersonAvatar(
+                name: _displayName,
+                radius: 21,
+                photoUrl: _otherPhotoUrl ?? widget.photoUrl,
+                openOnTap: true,
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -4049,11 +4086,15 @@ class ChatBubble extends StatelessWidget {
     final bareCapsule = !deleted && message.kind == 'capsule';
     // Sou wallpaper a (gwo emoji san bul), lè/tik yo chita sou
     // yon ti pil nwa dous pou yo rete lizib sou nenpòt fond.
+    // Polish: lè/coches lizib sou tèm fonse yo (Noir Classic):
+    // pa m blan 70%, lòt la swiv koulè tèks tèm lan.
     final metaColor = bigEmoji
         ? Colors.white.withValues(alpha: 0.92)
         : mine
-            ? Colors.white.withValues(alpha: 0.65)
-            : const Color(0xFF8A8A93);
+            ? Colors.white70
+            : themed
+                ? textColor.withValues(alpha: 0.65)
+                : const Color(0xFF8A8A93);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -4083,7 +4124,9 @@ class ChatBubble extends StatelessWidget {
                 GestureDetector(
                   onTap: onTap,
                   onLongPress: onLongPress,
-                  child: Container(
+                  child: AnimatedContainer(
+                    duration: kenMotionDuration(context, 250),
+                    curve: Curves.easeOutCubic,
                     constraints: BoxConstraints(maxWidth: maxWidth),
                     padding: bareCapsule
                         ? EdgeInsets.zero
@@ -4247,6 +4290,12 @@ class ChatBubble extends StatelessWidget {
                                     otherOnline: otherOnline,
                                   ),
                                   metaColor: metaColor,
+                                  // Coches lu blan sou bul ble tèm
+                                  // fonse yo (ble sou ble = envizib).
+                                  readColor: themed &&
+                                          chatTheme.isDarkBackground
+                                      ? Colors.white
+                                      : _blue,
                                 ),
                               ],
                             ],
@@ -4429,6 +4478,7 @@ class ChatBubble extends StatelessWidget {
           message: message,
           mine: mine,
           dark: dark,
+          textColor: textColor,
           otherId: otherId,
           otherName: otherName,
           otherPhone: otherPhone,
@@ -4804,13 +4854,18 @@ class _ExpiredMediaCard extends StatelessWidget {
 }
 
 class _Ticks extends StatelessWidget {
-  const _Ticks({required this.state, required this.metaColor});
+  const _Ticks({
+    required this.state,
+    required this.metaColor,
+    this.readColor = _blue,
+  });
   final TickState state;
   final Color metaColor;
+  final Color readColor;
 
   @override
   Widget build(BuildContext context) {
-    final color = state == TickState.read ? _blue : metaColor;
+    final color = state == TickState.read ? readColor : metaColor;
     if (state == TickState.failed) {
       // Sèvè a refize l: ! wouj, peze bul la pou re-eseye.
       return const Icon(
@@ -6730,6 +6785,14 @@ const wallpaperPresets = <WallpaperPreset>[
   WallpaperPreset('rose', [Color(0xFFFFE3EC), Color(0xFFFFC2D4)]),
   WallpaperPreset('sand', [Color(0xFFF6EBDD), Color(0xFFEAD9BE)]),
   WallpaperPreset('dark', [Color(0xFF17171B), Color(0xFF232329)]),
+  WallpaperPreset('ocean', [Color(0xFFD6F0FF), Color(0xFF8FD0F2)]),
+  WallpaperPreset('sunset', [Color(0xFFFFE3C2), Color(0xFFFFB3A7)]),
+  WallpaperPreset('mint', [Color(0xFFE2FFF2), Color(0xFFB2F2D8)]),
+  WallpaperPreset('peach', [Color(0xFFFFEFE6), Color(0xFFFFD9C4)]),
+  WallpaperPreset('lavande', [Color(0xFFEDE7FF), Color(0xFFC9B8FF)]),
+  WallpaperPreset('berry', [Color(0xFFFFE0F0), Color(0xFFF2A7C3)]),
+  WallpaperPreset('graphite', [Color(0xFF2A2D34), Color(0xFF17191F)]),
+  WallpaperPreset('nuit-bleue', [Color(0xFF16264D), Color(0xFF0B1226)]),
   WallpaperPreset(
       'photo1',
       [
@@ -7544,6 +7607,7 @@ class _MissedCallCard extends StatelessWidget {
     required this.message,
     required this.mine,
     required this.dark,
+    required this.textColor,
     required this.otherId,
     required this.otherName,
     required this.otherPhone,
@@ -7552,6 +7616,10 @@ class _MissedCallCard extends StatelessWidget {
   final ChatMessage message;
   final bool mine;
   final bool dark;
+
+  /// Koulè tèks bul la (tèm lan): Appel manqué a rete lizib
+  /// sou Noir Classic ak lòt tèm fonse yo.
+  final Color textColor;
   final String otherId;
   final String otherName;
   final String otherPhone;
@@ -7561,7 +7629,7 @@ class _MissedCallCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
     final video = missedCallIsVideo(message.body);
-    final fg = mine ? Colors.white : _Palette(dark).otherText;
+    final fg = textColor;
     return SizedBox(
       width: 232,
       child: Row(
@@ -7570,7 +7638,7 @@ class _MissedCallCard extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+              color: const Color(0xFFEF4444).withValues(alpha: 0.22),
               shape: BoxShape.circle,
             ),
             child: Icon(

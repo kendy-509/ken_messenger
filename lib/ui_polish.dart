@@ -18,6 +18,25 @@ Duration kenMotionDuration(BuildContext context, [int milliseconds = 220]) =>
         ? Duration(milliseconds: milliseconds)
         : Duration.zero;
 
+/// Polish 2026-12-31: style ba sistèm lan swiv fond ekran an.
+/// Ekran klè = ikon nwa; ekran fonse = ikon blan + ba navigasyon
+/// Android la menm koulè ak fond la (pa gri/blan ki flache).
+SystemUiOverlayStyle kenSystemUiStyle({
+  required bool dark,
+  Color? background,
+}) {
+  final brightness = dark ? Brightness.light : Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: brightness,
+    statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+    systemNavigationBarColor: background ??
+        (dark ? const Color(0xFF0B0B0D) : Colors.white),
+    systemNavigationBarIconBrightness: brightness,
+    systemNavigationBarDividerColor: Colors.transparent,
+  );
+}
+
 /// Upgrade 10/10 pati C — yon sèl sistèm koulè/tipografi:
 /// aksan prensipal #4361EE → #6366F1, vèt #16C47F sèlman pou
 /// apèl/salon aktif, wouj #EF4444 sèlman pou danje. Tit/brand
@@ -248,11 +267,13 @@ class KenPressScale extends StatefulWidget {
     required this.child,
     this.haptic = true,
     this.scale = 0.97,
+    this.durationMs = 200,
   });
 
   final Widget child;
   final bool haptic;
   final double scale;
+  final int durationMs;
 
   @override
   State<KenPressScale> createState() => _KenPressScaleState();
@@ -277,7 +298,7 @@ class _KenPressScaleState extends State<KenPressScale> {
       },
       child: AnimatedScale(
         scale: enabled && _down ? widget.scale : 1,
-        duration: kenMotionDuration(context, 200),
+        duration: kenMotionDuration(context, widget.durationMs),
         curve: Curves.easeOutCubic,
         child: widget.child,
       ),
@@ -308,6 +329,98 @@ class KenFadeSlideSwitcher extends StatelessWidget {
         ),
       ),
       child: child,
+    );
+  }
+}
+
+/// Anneaux concentriques dous dèyè avatar la pandan sonri a
+/// (« En train de sonner... »): 2 sèk ki grandi + fonn, GPU
+/// transform/opacity sèlman, koupe sou Rezo fèb/disableAnimations.
+class KenPulseRings extends StatefulWidget {
+  const KenPulseRings({
+    super.key,
+    required this.child,
+    this.active = true,
+    this.color = KenDesign.accent,
+  });
+
+  final Widget child;
+  final bool active;
+  final Color color;
+
+  @override
+  State<KenPulseRings> createState() => _KenPulseRingsState();
+}
+
+class _KenPulseRingsState extends State<KenPulseRings>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(KenPulseRings old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    final run = widget.active && kenMotionEnabled(context);
+    if (run && !_c.isAnimating) {
+      _c.repeat();
+    } else if (!run && _c.isAnimating) {
+      _c.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.active || !kenMotionEnabled(context)) return widget.child;
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, child) {
+        Widget ring(double phase) {
+          final t = (_c.value + phase) % 1.0;
+          return IgnorePointer(
+            child: Transform.scale(
+              scale: 1 + 0.55 * t,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.color.withValues(alpha: 0.35 * (1 - t)),
+                    width: 2,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: ring(0)),
+            Positioned.fill(child: ring(0.5)),
+            child!,
+          ],
+        );
+      },
+      child: widget.child,
     );
   }
 }

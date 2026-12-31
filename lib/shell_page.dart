@@ -626,7 +626,8 @@ class _TabBarState extends State<_TabBar> {
                   ),
                 ),
                 KenPressScale(
-                  scale: 0.94,
+                  scale: 0.96,
+                  durationMs: 120,
                   child: SizedBox(
                     width: 168,
                     height: 52,
@@ -1204,7 +1205,7 @@ class _HomeTabState extends State<_HomeTab> {
     // Background Akèy la, epi kontak sove yo parèt la menm:
     // Akèy la se lis kontak/diskisyon an.
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      value: kenSystemUiStyle(dark: dark),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -1260,7 +1261,7 @@ class _HomeTabState extends State<_HomeTab> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   _HomeRise(index: 0, child: _sectionTitle(t('status'), fg)),
                   const SizedBox(height: 2),
                   StatusRow(dark: dark),
@@ -1353,6 +1354,10 @@ class _HomeTabState extends State<_HomeTab> {
                             final summaries = all
                                 .where((s) => !s.archived && !s.deleted)
                                 .toList();
+                            // Tri defansif: epingle anlè, apre
+                            // lastMessageAt DESC (9h14 pa janm
+                            // anba 9h10 san epinglaj).
+                            sortSummaries(summaries);
                             _visibleSummaries = summaries;
                             final archived = all
                                 .where((s) => s.archived && !s.deleted)
@@ -1391,10 +1396,11 @@ class _HomeTabState extends State<_HomeTab> {
                                 // Fade dou 20 px anlè lis la, anba tit
                                 // Discussions la: kat yo fonn dousman
                                 // lè yo defile monte anba tit la.
-                                return ListTopFade(
-                                  height: 20,
-                                  child: ListView.builder(
-                                    padding: const EdgeInsets.only(bottom: 104),
+                                return ListView.builder(
+                                    padding: const EdgeInsets.only(
+                                      top: 2,
+                                      bottom: 118,
+                                    ),
                                     itemCount: archivedCount +
                                         summaries.length +
                                         otherContacts.length,
@@ -1456,7 +1462,6 @@ class _HomeTabState extends State<_HomeTab> {
                                         isAdmin: c['is_admin'] == true,
                                       );
                                     },
-                                  ),
                                 );
                               },
                             );
@@ -1543,6 +1548,7 @@ class _HomeTabState extends State<_HomeTab> {
     final selecting = _selected != null;
     final isSelected = _selected?.contains(summary.conversationId) ?? false;
     final tile = PersonTile(
+      heroTag: 'ken-avatar-${summary.otherId}',
       discussionRow: true,
       dark: dark,
       name: summary.otherName,
@@ -1555,8 +1561,17 @@ class _HomeTabState extends State<_HomeTab> {
           ChatService.instance.summariesPreviewMasked,
       trailingTime: summary.lastMessage == null
           ? null
-          : formatChatTime(summary.lastMessage!.createdAt),
+          : formatChatTime(summary.lastMessageAt),
       badgeCount: summary.unreadCount,
+      // Coches sèlman si dènye mesaj la se pa mwen epi aperçu
+      // a pa kache/siprime; done yo deja nan summary a
+      // (senderId/deliveredAt/readAt), okenn rekèt anplis.
+      tickState: summary.lastMessage != null &&
+              summary.lastMessage!.senderId == ChatService.instance.myId &&
+              !summary.lastMessage!.deletedForEveryone &&
+              !ChatService.instance.summariesPreviewMasked
+          ? tickState(summary.lastMessage!)
+          : null,
       pinned: summary.pinned,
       isAdmin: summary.otherIsAdmin,
       onTileTap: selecting

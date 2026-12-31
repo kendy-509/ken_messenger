@@ -270,7 +270,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Thème de la discussion'), findsOneWidget);
       for (final theme in chatThemes) {
-        expect(find.text(theme.fallbackName), findsOneWidget, reason: theme.id);
+        // Griy la montre non kout « Soleil » pou pa koupe.
+        final label =
+            theme.id == 'coucher' ? 'Soleil' : theme.fallbackName;
+        expect(find.text(label), findsOneWidget, reason: theme.id);
       }
       // Tèm aktyèl la (emeraude) gen koche seleksyon an.
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);

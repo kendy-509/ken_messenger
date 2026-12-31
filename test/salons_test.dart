@@ -292,5 +292,14 @@ void main() {
       expect(profile, contains('vocalActive'));
       expect(profile, isNot(contains('VoiceRoomsPage()')));
     });
+
+    test('onglet Texte a toujou senkronize ak paj la (bug vocal)', () {
+      final page = File('lib/salons_page.dart').readAsStringSync();
+      // Animasyon koupe (Rezo fèb): sote dirèkteman sou paj la.
+      expect(page, contains('duration == Duration.zero'));
+      expect(page, contains('_pageController.jumpToPage(tab)'));
+      // Animasyon koupe an wout: fòse paj la swiv onglet la.
+      expect(page, contains('_pageController.jumpToPage(_tab)'));
+    });
   });
 }

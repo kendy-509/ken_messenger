@@ -45,14 +45,28 @@ class _SalonsPageState extends State<SalonsPage> {
     super.dispose();
   }
 
-  void _selectTab(int tab) {
+  Future<void> _selectTab(int tab) async {
     if (tab == _tab) return;
     setState(() => _tab = tab);
-    _pageController.animateToPage(
+    final duration = kenMotionDuration(context, 420);
+    if (duration == Duration.zero) {
+      // Rezo fèb / animasyon koupe: sote dirèkteman, sinon
+      // animateToPage(0) ka kite PageView a sou ansyen paj la
+      // pandan onglet la deja montre nouvo a (bug Texte/vocal).
+      _pageController.jumpToPage(tab);
+      return;
+    }
+    await _pageController.animateToPage(
       tab,
-      duration: kenMotionDuration(context, 420),
+      duration: duration,
       curve: Curves.easeOutCubic,
     );
+    // Si animasyon an te koupe an wout, fòse paj la swiv onglet la.
+    if (mounted &&
+        _pageController.hasClients &&
+        _pageController.page?.round() != _tab) {
+      _pageController.jumpToPage(_tab);
+    }
   }
 
   Future<void> _create() async {

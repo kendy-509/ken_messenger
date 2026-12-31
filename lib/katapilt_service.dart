@@ -766,3 +766,32 @@ class KatapiltService {
       'katapilt_restart_respond',
       {'p_session_id': sessionId, 'p_accept': accept});
 }
+
+/// Polling adaptatif Katapilt (2026-12-30): realtime la rete
+/// wout prensipal la (katapilt_shoot touche
+/// game_sessions.updated_at, sessionStream la deklanche yon
+/// refresh imedyat). Polling la se sekou: 450 ms pandan
+/// echanj aktif la (6 s apre dènye aktivite, oswa boulet nan
+/// lè a) pou enpak advèsè a pa rete tann 1,2 s, epi 2,8 s
+/// lè pati a kalm pou Egress la pa monte. An aryèplan: poz.
+class KatapiltPollPolicy {
+  KatapiltPollPolicy._();
+  static const Duration tick = Duration(milliseconds: 450);
+  static const Duration activeInterval = Duration(milliseconds: 450);
+  static const Duration calmInterval = Duration(milliseconds: 2800);
+  static const Duration activeWindow = Duration(seconds: 6);
+
+  static bool shouldPoll({
+    required Duration sinceLastPoll,
+    required Duration sinceActivity,
+    required bool inFlight,
+    required bool foreground,
+    required bool active,
+  }) {
+    if (!foreground || !active) return false;
+    final interval = (inFlight || sinceActivity <= activeWindow)
+        ? activeInterval
+        : calmInterval;
+    return sinceLastPoll >= interval;
+  }
+}

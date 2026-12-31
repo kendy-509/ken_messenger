@@ -1,7 +1,7 @@
-import 'dart:typed_data';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'admin_questions.dart';
@@ -14,6 +14,7 @@ import 'chat_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
 import 'skeleton.dart';
+import 'ui_polish.dart';
 
 /// Panel admin Ken Messenger (sèl Kendy, wòl sou sèvè a):
 /// diskisyon paralèl yo (mesaj chan anvlòp la), itilizatè + bloke/
@@ -247,7 +248,9 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
     final dark = widget.dark;
     final p = _Palette(dark);
     final t = AppSettings.instance.t;
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: kenSystemUiStyle(dark: dark, background: p.bg),
+      child: Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -352,6 +355,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
             ],
           );
         },
+      ),
       ),
     );
   }
@@ -1275,7 +1279,11 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
               SizedBox(
                 width: double.infinity,
                 height: 56,
-                child: FilledButton.icon(
+                child: KenPressScale(
+                  scale: 0.96,
+                  durationMs: 120,
+                  haptic: _canPublish,
+                  child: FilledButton.icon(
                   onPressed: _canPublish
                       ? () => safePop(
                             context,
@@ -1286,19 +1294,27 @@ class _PublishAnnouncementSheetState extends State<_PublishAnnouncementSheet> {
                             ),
                           )
                       : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _blue,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(28),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      foregroundColor: Colors.white,
+                      // Désactivé vizib: pa blan sou blan ankò.
+                      disabledBackgroundColor: widget.dark
+                          ? const Color(0xFF23232A)
+                          : const Color(0xFFE2E8F0),
+                      disabledForegroundColor: widget.dark
+                          ? const Color(0xFF8A8A93)
+                          : const Color(0xFF94A3B8),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(28),
+                      ),
                     ),
-                  ),
-                  icon: const Icon(Icons.campaign_rounded),
-                  label: Text(
-                    t('publish'),
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w800,
+                    icon: const Icon(Icons.campaign_rounded),
+                    label: Text(
+                      t('publish'),
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
