@@ -13,6 +13,27 @@ import 'package:path_provider/path_provider.dart';
 /// verite a. Chak senkronizasyon sèvè ranplase kach la nèt, konsa
 /// yon mesaj siprime (pou mwen oswa pou tout moun) pa janm reparèt
 /// apati kach la. Dekoneksyon efase fichye kont lan nèt.
+
+/// Pwen 18: yon repons pasyèl/stale lè siyal fèb pa janm efase
+/// chan idantite konnen yo (bio/aura/foto/anivèsè/intro...).
+/// Chan ki gen valè nan nouvo repons lan ranplase; null/vid kenbe
+/// ansyen an. Retire yon chan pase pa aksyon lokal la anvan.
+Map<String, dynamic> kenMergeProfileKeepKnown(
+    Map<String, dynamic>? known, Map<String, dynamic> incoming) {
+  if (known == null) return Map<String, dynamic>.from(incoming);
+  final merged = Map<String, dynamic>.from(incoming);
+  bool empty(Object? v) =>
+      v == null || (v is String && v.trim().isEmpty) || (v is List && v.isEmpty);
+  for (final key in const [
+    'photo_url','display_name','phone','bio','aura_id','triptych_urls',
+    'birthday_day','birthday_month','intro_audio_url','intro_duration_ms',
+    'privacy_hide_online','is_admin','role',
+  ]) {
+    if (empty(merged[key]) && !empty(known[key])) merged[key] = known[key];
+  }
+  return merged;
+}
+
 class OfflineCache {
   OfflineCache._();
   static final OfflineCache instance = OfflineCache._();

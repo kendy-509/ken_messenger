@@ -53,6 +53,16 @@ class AppBackgrounds {
   }
 
   String get signature => '${homeUrl ?? ''}|${profileUrl ?? ''}';
+
+  /// Pwen 17: repons pasyèl siyal fèb pa efase lòt fond lan.
+  AppBackgrounds keepKnown(AppBackgrounds? known) => AppBackgrounds(
+        homeUrl: (homeUrl == null || homeUrl!.isEmpty)
+            ? known?.homeUrl
+            : homeUrl,
+        profileUrl: (profileUrl == null || profileUrl!.isEmpty)
+            ? known?.profileUrl
+            : profileUrl,
+      );
 }
 
 class Announcement {
@@ -860,7 +870,8 @@ class AdminService {
           .from('app_backgrounds')
           .select()
           .timeout(const Duration(seconds: 15));
-      final backgrounds = AppBackgrounds.fromRows(rows);
+      final backgrounds =
+          AppBackgrounds.fromRows(rows).keepKnown(_cachedBackgrounds);
       if (backgrounds.homeUrl != null ||
           backgrounds.profileUrl != null ||
           _cachedBackgrounds == null) {
@@ -887,7 +898,8 @@ class AdminService {
       yield* _client
           .from('app_backgrounds')
           .stream(primaryKey: ['key']).map((rows) {
-        final backgrounds = AppBackgrounds.fromRows(rows);
+        final backgrounds =
+            AppBackgrounds.fromRows(rows).keepKnown(_cachedBackgrounds);
         final known = _cachedBackgrounds;
         if (rows.isEmpty &&
             known != null &&

@@ -2785,10 +2785,8 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
         if (rows.isEmpty) return;
         // Fòm fallback la (kolòn manke) pa efase bio/aura
         // kach la te konnen yo; fòm konplè a ranplase tout.
-        final row = <String, dynamic>{
-          ...?_fetched,
-          ...Map<String, dynamic>.from(rows.first),
-        };
+        final row = kenMergeProfileKeepKnown(
+            _fetched, Map<String, dynamic>.from(rows.first));
         // Sèvè a se verite a: li ranplase kach la, li sove
         // ranje a pou offline, epi foto/triptych yo warm
         // an permanent.

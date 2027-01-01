@@ -82,6 +82,15 @@ class CachedImageCache {
   /// malgre ansyen foto a sou disk la.
   static String stableFileNameFor(String url) =>
       fileNameFor(url.split('?').first);
+  /// Vèsyon ?v= yon URL (timestamp upload la), 0 si absan.
+  static int urlVersion(String url) {
+    try {
+      return int.tryParse(Uri.parse(url).queryParameters['v'] ?? '') ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   static Directory? _dir;
   static int _downloadsSincePrune = 0;
   static int _permanentDownloadsSincePrune = 0;
@@ -200,8 +209,14 @@ class CachedImageCache {
       final dir = await _permanentDirectory();
       final stable = stableFileNameFor(url);
       final exactName = exact.uri.pathSegments.last;
-      final previous = _permanentGenerations[stable];
-      _permanentGenerations[stable] = exactName;
+      final previousRaw = _permanentGenerations[stable];
+      final previous = previousRaw?.split('|').first;
+      final previousVersion =
+          int.tryParse(previousRaw?.split('|').last ?? '') ?? 0;
+      // Pwen 16/17: yon ansyen URL (?v= pi piti, siyal fèb/stale)
+      // pa janm ranplase dènye foto/background konnen an.
+      if (urlVersion(url) < previousVersion) return;
+      _permanentGenerations[stable] = '$exactName|${urlVersion(url)}';
       if (previous != null && previous != exactName && previous != stable) {
         final old = File('${dir.path}/$previous');
         _evictDecoded(old);
@@ -269,7 +284,7 @@ class CachedImageCache {
         _permanentIndex.remove(file.uri.pathSegments.last);
         _known.removeWhere((_, f) => f.path == file.path);
         _permanentGenerations
-            .removeWhere((_, v) => v == file.uri.pathSegments.last);
+            .removeWhere((_, v) => v.split('|').first == file.uri.pathSegments.last);
         count--;
         total -= size;
       }
@@ -332,6 +347,20 @@ class CachedImageCache {
   }
 
   static File? _probeSync(String url, {required bool permanent}) {
+    // Pwen 16/17: dènye jenerasyon permanent la gen priyorite sou
+    // yon ansyen URL stale — foto a pa retounen ansyen an.
+    if (permanent) {
+      final gen = _permanentGenerations[stableFileNameFor(url)]
+          ?.split('|')
+          .first;
+      if (gen != null && gen.isNotEmpty) {
+        final f = _permanentIndex[gen] ??
+            (_permanentDir == null
+                ? null
+                : File('${_permanentDir!.path}/$gen'));
+        if (f != null && _fileAlive(f)) return f;
+      }
+    }
     for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
       final indexed =
           (permanent ? _permanentIndex[name] : _index[name]) ??
@@ -408,6 +437,15 @@ class CachedImageCache {
   static Future<void> _saveStableCopy(String url, File file,
       {bool permanent = false}) async {
     try {
+      if (permanent) {
+        final prevV = int.tryParse(
+                _permanentGenerations[stableFileNameFor(url)]
+                        ?.split('|')
+                        .last ??
+                    '') ??
+            0;
+        if (urlVersion(url) < prevV) return;
+      }
       final dir = await _targetDirectory(permanent);
       final stable = File('${dir.path}/${stableFileNameFor(url)}');
       if (stable.path == file.path) return;
@@ -569,24 +607,14 @@ class CachedImageCache {
       {bool permanent = false}) async {
     if (url.isEmpty) return null;
     try {
-      _known.remove(_key(url, permanent));
-      final dirs = <Directory>[
-        await _targetDirectory(permanent),
-        if (permanent) await _directory(),
-      ];
-      for (final dir in dirs) {
-        for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
-          final f = File('${dir.path}/$name');
-          _evictDecoded(f);
-          if (await f.exists()) await f.delete().catchError((_) => f);
-          _index.remove(name);
-          _permanentIndex.remove(name);
-        }
-      }
+      // Pwen 16/17: pa efase kach la anvan nouvo telechajman an
+      // reyisi — siyal fèb pa dwe kite foto a gri/vid. Download
+      // la ranplase fichye a atomikman (tmp+rename) si l reyisi.
       R2MediaService.instance.invalidate(url);
-      return await _downloadExact(url, permanent: permanent);
+      final fresh = await _downloadExact(url, permanent: permanent);
+      return fresh ?? knownFile(url, permanent: permanent);
     } catch (_) {
-      return null;
+      return knownFile(url, permanent: permanent);
     }
   }
 

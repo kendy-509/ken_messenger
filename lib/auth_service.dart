@@ -593,17 +593,9 @@ class AuthService {
   Map<String, dynamic> _mergeKnownProfile(
     String uid,
     Map<String, dynamic> incoming,
-  ) {
-    final known = _cachedProfileUserId == uid ? _cachedProfile : null;
-    if (known == null) return incoming;
-    final merged = Map<String, dynamic>.from(incoming);
-    for (final key in const ['photo_url', 'display_name', 'phone']) {
-      final next = merged[key]?.toString() ?? '';
-      final prev = known[key]?.toString() ?? '';
-      if (next.isEmpty && prev.isNotEmpty) merged[key] = known[key];
-    }
-    return merged;
-  }
+  ) =>
+      kenMergeProfileKeepKnown(
+          _cachedProfileUserId == uid ? _cachedProfile : null, incoming);
 
   void _persistProfile(String uid, Map<String, dynamic> profile) {
     unawaited(
