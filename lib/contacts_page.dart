@@ -384,6 +384,7 @@ class PersonAvatar extends StatelessWidget {
     this.openOnTap = false,
     this.showPersonIcon = false,
     this.dark,
+    this.userId,
   });
 
   /// Non an rete pou ouvèti foto a; li pa janm parèt kòm lèt.
@@ -401,6 +402,10 @@ class PersonAvatar extends StatelessWidget {
   /// Mòd nwa a; null = swiv reglaj app la.
   final bool? dark;
 
+  /// Pwen 9: id moun lan pou slide foto triptych + intro vokal
+  /// nan Akèy lè w klike foto a.
+  final String? userId;
+
   @override
   Widget build(BuildContext context) {
     final avatar = KenAvatar(radius: radius, photoUrl: photoUrl, dark: dark);
@@ -411,7 +416,8 @@ class PersonAvatar extends StatelessWidget {
         context,
         MaterialPageRoute<void>(
           builder: (_) =>
-              FullPhotoPage(dark: true, name: name, photoUrl: photoUrl!),
+              FullPhotoPage(
+                  dark: true, name: name, photoUrl: photoUrl!, userId: userId),
         ),
       ),
       child: avatar,
@@ -599,6 +605,7 @@ class PersonTile extends StatelessWidget {
                         photoUrl: photoUrl,
                         openOnTap: true,
                         showPersonIcon: isSameAsPhone,
+                        userId: calleeId,
                       )
                     : Hero(
                         tag: heroTag!,
@@ -608,6 +615,7 @@ class PersonTile extends StatelessWidget {
                           photoUrl: photoUrl,
                           openOnTap: true,
                           showPersonIcon: isSameAsPhone,
+                          userId: calleeId,
                         ),
                       ),
               ),
@@ -3282,16 +3290,161 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
 
 /// Foto pwofil an gran plan, lè moun lan peze foto a.
 
-class FullPhotoPage extends StatelessWidget {
+/// Pwen 9: foto Akèy yo slide menm jan ak kontak/profil la.
+/// Triptych 2-3 foto = slide + endis 1/2 oswa 1/3; sinon foto
+/// prensipal la sèlman, san doublon.
+List<String> kenHomePhotoUrls(String photoUrl, List<String> triptych) {
+  final clean = [
+    for (final u in triptych)
+      if (u.trim().isNotEmpty) u.trim(),
+  ].toSet().toList();
+  if (clean.length >= 2) return clean.take(3).toList();
+  return [photoUrl];
+}
+
+/// Slide foto plen ekran Akèy la: endis anlè adwat, intro
+/// vokal la anba agoch bò foto a, menm koulè/fòm pil la,
+/// vizib nòmal, li pa deranje foto a, peze pou jwe.
+class KenHomePhotoView extends StatefulWidget {
+  const KenHomePhotoView({
+    super.key,
+    required this.name,
+    required this.urls,
+    this.introUserId,
+    this.imageBuilder,
+    this.introPreview = false,
+  });
+  final String name;
+  final List<String> urls;
+  final String? introUserId;
+  final Widget Function(String url)? imageBuilder;
+
+  /// Preview laboratwa sèlman: pil intro a parèt jan l ye a
+  /// (menm koulè vyolèt fonse, menm fòm) san sèvè.
+  final bool introPreview;
+  @override
+  State<KenHomePhotoView> createState() => _KenHomePhotoViewState();
+}
+
+class _KenHomePhotoViewState extends State<KenHomePhotoView> {
+  int _index = 0;
+  @override
+  Widget build(BuildContext context) {
+    final urls = widget.urls;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        PageView.builder(
+          itemCount: urls.length,
+          onPageChanged: (i) => setState(() => _index = i),
+          itemBuilder: (context, i) => Center(
+            child: InteractiveViewer(
+              child: widget.imageBuilder?.call(urls[i]) ??
+                  CachedNetImage(
+                    url: urls[i],
+                    fit: BoxFit.contain,
+                    cacheWidth: 1080,
+                    permanent: true,
+                    errorWidget: PersonAvatar(name: widget.name, radius: 72),
+                  ),
+            ),
+          ),
+        ),
+        if (urls.length > 1)
+          Positioned(
+            top: 14,
+            right: 16,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text('${_index + 1}/${urls.length}',
+                  style: const TextStyle(
+                      color: Colors.white, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        if (widget.introPreview)
+          const Positioned(
+            left: 16,
+            bottom: 28,
+            child: Material(
+              color: Color(0xFF2E1065),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(999)),
+                side: BorderSide(color: Color(0xFF7C3AED)),
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.play_arrow_rounded,
+                      size: 18, color: Colors.white),
+                  SizedBox(width: 6),
+                  Text('0:04 · Intro',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800, color: Colors.white)),
+                ]),
+              ),
+            ),
+          )
+        else if (widget.introUserId != null &&
+            widget.introUserId!.isNotEmpty)
+          Positioned(
+            left: 16,
+            bottom: 28,
+            child: IntroPill(userId: widget.introUserId!),
+          ),
+      ],
+    );
+  }
+}
+
+class FullPhotoPage extends StatefulWidget {
   const FullPhotoPage({
+    super.key,
     required this.dark,
     required this.name,
     required this.photoUrl,
+    this.userId,
   });
 
   final bool dark;
   final String name;
   final String photoUrl;
+  final String? userId;
+
+  @override
+  State<FullPhotoPage> createState() => _FullPhotoPageState();
+}
+
+class _FullPhotoPageState extends State<FullPhotoPage> {
+  List<String> _triptych = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTriptych();
+  }
+
+  Future<void> _loadTriptych() async {
+    final id = widget.userId;
+    if (id == null || id.isEmpty) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('profiles')
+          .select('triptych_urls')
+          .eq('id', id)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 10));
+      final list = row?['triptych_urls'];
+      if (!mounted || list is! List) return;
+      setState(() =>
+          _triptych = list.map((e) => e.toString()).toList());
+    } catch (_) {
+      // Foto prensipal la rete parèt nòmal, san erè vizib.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3305,18 +3458,13 @@ class FullPhotoPage extends StatelessWidget {
           onPressed: () => safePop(context),
           icon: const Icon(Icons.arrow_back_rounded, size: 26),
         ),
-        title: Text(name, style: const TextStyle(fontWeight: FontWeight.w800)),
+        title: Text(widget.name,
+            style: const TextStyle(fontWeight: FontWeight.w800)),
       ),
-      body: Center(
-        child: InteractiveViewer(
-          child: CachedNetImage(
-            url: photoUrl,
-            fit: BoxFit.contain,
-            cacheWidth: 1080,
-            permanent: true,
-            errorWidget: PersonAvatar(name: name, radius: 72),
-          ),
-        ),
+      body: KenHomePhotoView(
+        name: widget.name,
+        urls: kenHomePhotoUrls(widget.photoUrl, _triptych),
+        introUserId: widget.userId,
       ),
     );
   }

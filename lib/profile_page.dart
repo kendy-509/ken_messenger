@@ -42,7 +42,46 @@ class ProfilePage extends StatefulWidget {
   State<ProfilePage> createState() => _ProfilePageState();
 }
 
+/// Pwen 8: seksyon aktif la = dènye tit ki pase anba chan
+/// anlè a (threshold). -1 = tit Profil la rete anlè a.
+int kenProfileSectionIndex(List<double?> tops, double threshold) {
+  var active = -1;
+  for (var i = 0; i < tops.length; i++) {
+    final top = tops[i];
+    if (top != null && top <= threshold) active = i;
+  }
+  return active;
+}
+
 class _ProfilePageState extends State<ProfilePage> {
+  final _scroll = ScrollController();
+  final _sectionKeys = [for (var i = 0; i < 6; i++) GlobalKey()];
+  int _activeSection = -1;
+  bool _scrollingDown = true;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onProfileScroll() {
+    final tops = <double?>[
+      for (final key in _sectionKeys)
+        (key.currentContext?.findRenderObject() as RenderBox?)
+            ?.localToGlobal(Offset.zero)
+            .dy,
+    ];
+    final next = kenProfileSectionIndex(
+        tops, MediaQuery.paddingOf(context).top + 72);
+    if (next != _activeSection && mounted) {
+      setState(() {
+        _scrollingDown = next > _activeSection;
+        _activeSection = next;
+      });
+    }
+  }
+
   // Stream lan kreye yon sèl fwa: rebuild yo pa re-lanse SELECT/channel.
   late final Stream<Map<String, dynamic>?> _profileStream =
       AuthService.instance.myProfileStream();
@@ -84,7 +123,24 @@ class _ProfilePageState extends State<ProfilePage> {
                   (profile?['display_name'] as String?) ?? 'Ken Messenger';
               final phone = (profile?['phone'] as String?) ?? '';
               final photo = profile?['photo_url'] as String?;
-              return CustomScrollView(
+              final sectionTitles = [
+                t('administration'),
+                t('profileVoice'),
+                t('securityPrivacy'),
+                t('preferences'),
+                t('support'),
+                t('dangerZone'),
+              ];
+              final headerTitle = _activeSection < 0
+                  ? t('profile')
+                  : sectionTitles[_activeSection];
+              return NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  if (n is ScrollUpdateNotification) _onProfileScroll();
+                  return false;
+                },
+                child: CustomScrollView(
+                controller: _scroll,
                 slivers: [
                   SliverAppBar(
                     pinned: true,
@@ -95,9 +151,32 @@ class _ProfilePageState extends State<ProfilePage> {
                     automaticallyImplyLeading: false,
                     toolbarHeight: 58,
                     centerTitle: true,
-                    title: Text(
-                      t('profile'),
-                      style: KenDesign.title(size: 20, color: fg),
+                    title: AnimatedSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 260),
+                      transitionBuilder: (child, animation) {
+                        final dy = _scrollingDown ? 0.55 : -0.55;
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: Offset(0, dy),
+                              end: Offset.zero,
+                            ).animate(CurvedAnimation(
+                                parent: animation,
+                                curve: Curves.easeOutCubic)),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: Text(
+                        headerTitle,
+                        key: ValueKey(headerTitle),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KenDesign.title(size: 20, color: fg),
+                      ),
                     ),
                     flexibleSpace: IgnorePointer(
                       child: ClipRect(
@@ -203,8 +282,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.stretch,
                                         children: [
-                                          _SectionTitle(
-                                              t('administration'), fg),
+                                          _SectionTitle(t('administration'), fg,
+                                              key: _sectionKeys[0]),
                                           _Group(
                                             dark: dark,
                                             children: [
@@ -234,7 +313,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                       )
                                     : const SizedBox.shrink(),
                               ),
-                              _SectionTitle(t('profileVoice'), fg),
+                              _SectionTitle(t('profileVoice'), fg, key: _sectionKeys[1]),
                               _Group(
                                 dark: dark,
                                 children: [
@@ -272,7 +351,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   ),
                                 ],
                               ),
-                              _SectionTitle(t('securityPrivacy'), fg),
+                              _SectionTitle(t('securityPrivacy'), fg, key: _sectionKeys[2]),
                               _Group(
                                 dark: dark,
                                 children: [
@@ -313,7 +392,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   ),
                                 ],
                               ),
-                              _SectionTitle(t('preferences'), fg),
+                              _SectionTitle(t('preferences'), fg, key: _sectionKeys[3]),
                               _Group(
                                 dark: dark,
                                 children: [
@@ -372,7 +451,7 @@ class _ProfilePageState extends State<ProfilePage> {
                                   ),
                                 ],
                               ),
-                              _SectionTitle(t('support'), fg),
+                              _SectionTitle(t('support'), fg, key: _sectionKeys[4]),
                               _Group(
                                 dark: dark,
                                 children: [
@@ -394,7 +473,7 @@ class _ProfilePageState extends State<ProfilePage> {
                               ),
                               // Zòn Danje: Supprimer compte la la
                               // sèlman (pa nan Sekirite ankò).
-                              _SectionTitle(t('dangerZone'), fg),
+                              _SectionTitle(t('dangerZone'), fg, key: _sectionKeys[5]),
                               _Group(
                                 dark: dark,
                                 children: [
@@ -424,6 +503,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
                   ),
                 ],
+                ),
               );
             },
           ),
@@ -481,7 +561,7 @@ class _ProfilePageState extends State<ProfilePage> {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text, this.color);
+  const _SectionTitle(this.text, this.color, {super.key});
   final String text;
   final Color color;
 

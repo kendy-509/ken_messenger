@@ -4,6 +4,7 @@ import 'package:ken_messenger/chat_page.dart';
 import 'package:ken_messenger/chat_service.dart';
 import 'package:ken_messenger/home_badge_logic.dart';
 import 'package:ken_messenger/ken_features.dart';
+import 'package:ken_messenger/profile_page.dart';
 
 ChatMessage _msg({String kind = 'text', String body = 'Baz'}) => ChatMessage(
       id: 'm1',
@@ -100,5 +101,18 @@ void main() {
     // Pakè verifikasyon: chak id dwe konfime sou sèvè a.
     expect(kenClearChunkVerified(['a', 'b'], ['b', 'a', 'x']), isTrue);
     expect(kenClearChunkVerified(['a', 'b'], ['a']), isFalse);
+  });
+
+  test('pwen 8: tit anlè a swiv seksyon Profil la', () {
+    // Anyen poko pase anba chan anlè a: tit Profil la rete.
+    expect(kenProfileSectionIndex([300, 600, 900], 72), -1);
+    // Administration pase: li pran plas la.
+    expect(kenProfileSectionIndex([60, 600, 900], 72), 0);
+    // Profil & Voix pase apre: li pran plas la.
+    expect(kenProfileSectionIndex([-200, 50, 900], 72), 1);
+    // Seksyon absan (pa admin) pa kase anyen.
+    expect(kenProfileSectionIndex([null, 50, 900], 72), 1);
+    // Retounen anlè: tit Profil la reparèt.
+    expect(kenProfileSectionIndex([300, 600, 900], 72), -1);
   });
 }
