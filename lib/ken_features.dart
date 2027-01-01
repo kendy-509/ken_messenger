@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'app_settings.dart';
+import 'auth_service.dart';
 import 'cached_image.dart';
 import 'r2_media_service.dart';
 import 'chat_service.dart';
@@ -976,11 +977,34 @@ class KenFeatures {
 
   Future<void> _execProfile(Map<String, dynamic> p) async {
     _checkActor(p);
-    final uid = p['user_id']?.toString() ?? '';
-    final values = p['values'] is Map
+    // Ansyen payload plat yo pa t gen user_id: mèt file a se
+    // kont konekte a, se li ki resevwa update la.
+    final uid = p['user_id']?.toString() ?? _uid ?? '';
+    var values = p['values'] is Map
         ? Map<String, dynamic>.from(p['values'] as Map)
         : <String, dynamic>{};
-    if (values.isEmpty) return;
+    if (values.isEmpty) {
+      // Fallback plat eksplisit: ansyen aksyon ki te antre nan
+      // file a ak chan yo plat (bug Aura Gérer le profil la)
+      // sove vre olye yo disparèt an silans kòm siksè.
+      const known = {
+        'display_name',
+        'bio',
+        'aura_id',
+        'birthday_day',
+        'birthday_month',
+        'triptych_urls',
+      };
+      values = {
+        for (final e in p.entries)
+          if (known.contains(e.key)) e.key: e.value,
+      };
+    }
+    if (uid.isEmpty || values.isEmpty) {
+      // Pa janm siksè an silans sou fòm vid: refi pwouve,
+      // aksyon an vin failed, snack la di erè a klè.
+      throw const OfflineActionRefusal('profile update empty values');
+    }
     final rows = await _c
         .from('profiles')
         .update(values)
@@ -1482,14 +1506,21 @@ class KenFeatures {
   /// ka pa egziste te yon 0-liy silans.
   Future<void> setGlow(String glow) => VibeService.instance.setGlow(glow);
 
-  /// Bio/aura/birthday/triptych: antre nan file a (coalescing
-  /// fizyone chan yo an yon sèl update), epi `my_profile` kach
-  /// la mete ajou optimis pou relouvri offline montre nouvo
-  /// valè yo. Ekip profile la branche afichaj an dirèk la.
-  Future<void> updateProfile(Map<String, dynamic> values) async {
+  /// Yon sèl chemen save pwofil la (Aura/non/bio/anivèsè/
+  /// triptych): anvlòp `{user_id, actor_id, values}` nan file
+  /// a, optimis konplè A (stream + notifier + kach), epi
+  /// rezilta onèt la retounen: saved sèlman apre verifikasyon
+  /// sèvè a, queued si siyal la poko, failed si refi pwouve.
+  /// Règ Kendy: anrejistre = 100%, konfimasyon pa janm manti,
+  /// modifikasyon an swiv menm realtime la A/B.
+  Future<OfflineSaveOutcome> updateProfile(
+      Map<String, dynamic> values) async {
     final uid = _uid;
-    if (uid == null || values.isEmpty) return;
+    if (uid == null || values.isEmpty) return OfflineSaveOutcome.failed;
     ensureOfflineExecutors();
+    final previous = AuthService.instance.cachedMyProfile == null
+        ? null
+        : Map<String, dynamic>.from(AuthService.instance.cachedMyProfile!);
     await OfflineActions.instance.enqueue(
       ownerId: uid,
       type: 'profile',
@@ -1500,6 +1531,7 @@ class KenFeatures {
         'values': Map<String, dynamic>.from(values),
       },
     );
+    AuthService.instance.applyOptimisticProfile(values);
     _kenCacheSaveChain = _kenCacheSaveChain.then((_) async {
       try {
         final data = await OfflineCache.instance.load(uid);
@@ -1511,6 +1543,12 @@ class KenFeatures {
         }
       } catch (_) {}
     });
+    final outcome =
+        await OfflineActions.instance.awaitOutcome(uid, 'profile:$uid');
+    if (outcome == OfflineSaveOutcome.failed) {
+      AuthService.instance.revertOptimisticProfile(previous);
+    }
+    return outcome;
   }
 
   /// Badj yo, kach anvan sèvè: offline, dènye badj sèvè a te

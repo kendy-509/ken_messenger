@@ -513,7 +513,8 @@ class VibeService {
   /// (optimis): san net li rete an atant epi li pati pou kont
   /// li lè net la tounen, li pa pèdi ak yon snack ankò.
   /// Voye [VibeException] sèlman pou validasyon lokal la.
-  Future<UserVibe> publish(String emoji, String note, {String? glow}) async {
+  Future<({UserVibe vibe, OfflineSaveOutcome outcome})> publish(
+      String emoji, String note, {String? glow}) async {
     final t = AppSettings.instance.t;
     final uid = _uid;
     if (uid == null) throw VibeException(t('notSignedIn'));
@@ -541,13 +542,22 @@ class VibeService {
       payload: {'user_id': uid, 'clear': false, ...vibe.toRow()},
     );
     _setVibes(VibeLogic.applyRow(vibes, vibe.toRow(), DateTime.now()));
-    return vibe;
+    // Konfimasyon onèt: saved sèlman apre verifikasyon sèvè a,
+    // queued si siyal la poko, failed si refi pwouve (overlay
+    // failed la pa montre fo eta a ankò, refresh la remete
+    // vrè eta sèvè a).
+    final outcome =
+        await OfflineActions.instance.awaitOutcome(uid, 'vibe:$uid');
+    if (outcome == OfflineSaveOutcome.failed) {
+      unawaited(refresh());
+    }
+    return (vibe: vibe, outcome: outcome);
   }
 
   /// Efase vibe pa mwen an touswit (optimis + file offline la:
   /// delete la pati lè net la tounen si l pa la kounya a).
   /// San erè si m pa t gen vibe.
-  Future<void> clear() async {
+  Future<OfflineSaveOutcome> clear() async {
     final uid = _uid;
     if (uid == null) {
       throw VibeException(AppSettings.instance.t('notSignedIn'));
@@ -560,6 +570,12 @@ class VibeService {
       payload: {'user_id': uid, 'clear': true},
     );
     _setVibes(VibeLogic.removeUser(vibes, uid));
+    final outcome =
+        await OfflineActions.instance.awaitOutcome(uid, 'vibe:$uid');
+    if (outcome == OfflineSaveOutcome.failed) {
+      unawaited(refresh());
+    }
+    return outcome;
   }
 
   /// Chanje glow vibe aktyèl la san reset ekspirasyon an:

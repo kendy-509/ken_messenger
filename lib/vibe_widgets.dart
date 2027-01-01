@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'app_settings.dart';
 import 'emoji_3d.dart';
 import 'nav.dart';
+import 'offline_actions.dart';
 import 'vibe_service.dart';
 
 /// Vag 2 #2 — Vibe/Mood 24h: UI a.
@@ -398,9 +399,20 @@ class _VibeSheetState extends State<_VibeSheet> {
     setState(() => _busy = true);
     final t = AppSettings.instance.t;
     try {
-      await VibeService.instance.publish(_emoji, _noteController.text, glow: _glow);
+      final result = await VibeService.instance
+          .publish(_emoji, _noteController.text, glow: _glow);
       if (!mounted) return;
-      _showMessage(t('vibePublished'));
+      // Snack onèt: en ligne sèlman apre verifikasyon sèvè a,
+      // queued = ap pati lè siyal la tounen, failed = erè klè
+      // epi fèy la rete ouvè pou re-eseye.
+      if (result.outcome == OfflineSaveOutcome.failed) {
+        setState(() => _busy = false);
+        _showMessage(t('error'));
+        return;
+      }
+      _showMessage(result.outcome == OfflineSaveOutcome.queued
+          ? t('vibeQueued')
+          : t('vibePublished'));
       Navigator.of(context).pop(true);
     } on VibeException catch (e) {
       if (!mounted) return;
@@ -415,9 +427,16 @@ class _VibeSheetState extends State<_VibeSheet> {
     setState(() => _busy = true);
     final t = AppSettings.instance.t;
     try {
-      await VibeService.instance.clear();
+      final outcome = await VibeService.instance.clear();
       if (!mounted) return;
-      _showMessage(t('vibeCleared'));
+      if (outcome == OfflineSaveOutcome.failed) {
+        setState(() => _busy = false);
+        _showMessage(t('error'));
+        return;
+      }
+      _showMessage(outcome == OfflineSaveOutcome.queued
+          ? t('vibeQueued')
+          : t('vibeCleared'));
       Navigator.of(context).pop(true);
     } on VibeException catch (e) {
       if (!mounted) return;

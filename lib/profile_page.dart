@@ -917,13 +917,29 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     }
     setState(() => _loading = true);
     try {
-      await OfflineActions.instance.enqueue(
-        ownerId: ownerId,
-        type: 'profile',
-        key: 'profile:$ownerId',
-        payload: payload,
-      );
+      // Yon sèl chemen save pwouve a (anvlòp values + executor
+      // + verifikasyon sèvè + optimis A + realtime A/B).
+      // Snack onèt: Enregistré sèlman apre verifikasyon an,
+      // queued = ap pati lè siyal la tounen, failed = erè klè
+      // epi chan yo retounen sou vrè valè sèvè a.
+      final outcome = await KenFeatures.instance.updateProfile(payload);
       if (!mounted) return;
+      if (outcome == OfflineSaveOutcome.failed) {
+        setState(() {
+          _nameDirty = false;
+          _bioDirty = false;
+          _auraDirty = false;
+          _birthdayDirty = false;
+        });
+        snack(context, AppSettings.instance.t('error'));
+        return;
+      }
+      setState(() {
+        if (payload.containsKey('display_name')) _nameDirty = false;
+        if (payload.containsKey('bio')) _bioDirty = false;
+        if (payload.containsKey('aura_id')) _auraDirty = false;
+        if (payload.containsKey('birthday_month')) _birthdayDirty = false;
+      });
       snack(
         context,
         nameRefused
@@ -932,13 +948,67 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 'Anrejistre, sof non an: li pa ka vid.',
                 'Saved, except the name: it cannot be empty.',
                 'Guardado, excepto el nombre: no puede estar vacío.')
-            : AppSettings.instance.t('saved'),
+            : outcome == OfflineSaveOutcome.queued
+                ? AppSettings.instance.t('saveQueued')
+                : AppSettings.instance.t('saved'),
       );
     } catch (_) {
       if (!mounted) return;
       snack(context, AppSettings.instance.t('error'));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  bool get _hasUnsaved =>
+      _nameDirty || _bioDirty || _auraDirty || _birthdayDirty;
+
+  /// Avètisman soti poko sove: chanjman dirty yo pa pèdi an
+  /// silans ak flèch retou a / bouton retou telefòn lan.
+  Future<void> _confirmLeave() async {
+    if (!_hasUnsaved) {
+      safePop(context);
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(kenTr4(
+            'Modifications non enregistrées',
+            'Chanjman poko anrejistre',
+            'Unsaved changes',
+            'Cambios sin guardar')),
+        content: Text(kenTr4(
+            'Tu as des modifications non enregistrées. Les enregistrer avant de partir ?',
+            'Ou gen chanjman poko anrejistre. Anrejistre yo anvan w pati?',
+            'You have unsaved changes. Save them before leaving?',
+            'Tienes cambios sin guardar. ¿Guardarlos antes de salir?')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop('cancel'),
+            child: Text(kenTr4('Rester', 'Rete', 'Stay', 'Quedarse')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop('discard'),
+            child: Text(kenTr4(
+                'Partir sans enregistrer',
+                'Pati san anrejistre',
+                'Leave without saving',
+                'Salir sin guardar')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop('save'),
+            child: Text(AppSettings.instance.t('save')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'discard') {
+      safePop(context);
+    } else if (choice == 'save') {
+      await _saveName();
+      if (mounted && !_hasUnsaved) safePop(context);
     }
   }
 
@@ -1016,6 +1086,55 @@ class _ManageProfilePageState extends State<ManageProfilePage>
         ),
       );
 
+  /// Bouton Enregistrer sticky a: toujou vizib anba ekran an
+  /// (chip Aura a pa sove an silans, bouton an pa lwen anba
+  /// lis la ankò), SafeArea scaffold la pwoteje l.
+  Widget _saveButton(String Function(String) t) => Opacity(
+        opacity: _loading ? 0.65 : 1,
+        child: Container(
+          height: 54,
+          decoration: BoxDecoration(
+            gradient: KenDesign.accentGradient,
+            borderRadius: BorderRadius.circular(27),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF8B7CF0)
+                    .withValues(alpha: dark ? 0.35 : 0.30),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(27),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _loading ? null : _saveName,
+              child: Center(
+                child: _loading
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(
+                        t('save'),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
@@ -1059,7 +1178,12 @@ class _ManageProfilePageState extends State<ManageProfilePage>
           }
         }
         final triptych = _triptychOf(live);
-        return scaffold(
+        return PopScope(
+          canPop: !_hasUnsaved,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _confirmLeave();
+          },
+          child: scaffold(
           context,
           t('manageProfile'),
           ListView(
@@ -1371,6 +1495,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                     child: DropdownButtonFormField<int?>(
                       key: ValueKey('bday-$dayValue-$_bMonth'),
                       initialValue: dayValue,
+                      isExpanded: true,
                       dropdownColor: field,
                       style: TextStyle(color: fg, fontSize: 16),
                       decoration: decoration(kenTr4('Jour', 'Jou', 'Day', 'Día')),
@@ -1396,6 +1521,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                       key: ValueKey(
                           'bmonth-$_bMonth-${AppSettings.instance.language.value}'),
                       initialValue: _bMonth,
+                      isExpanded: true,
                       dropdownColor: field,
                       style: TextStyle(color: fg, fontSize: 16),
                       decoration: decoration(kenTr4('Mois', 'Mwa', 'Month', 'Mes')),
@@ -1435,56 +1561,11 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                     ),
                   ],
                 ),
-                const SizedBox(height: 26),
-                // Enregistrer primary elegan: degrade aksan,
-                // menm lojik save la (_saveName), zewo chanjman.
-                Opacity(
-                  opacity: _loading ? 0.65 : 1,
-                  child: Container(
-                    height: 54,
-                    decoration: BoxDecoration(
-                      gradient: KenDesign.accentGradient,
-                      borderRadius: BorderRadius.circular(27),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF8B7CF0)
-                              .withValues(alpha: dark ? 0.35 : 0.30),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(27),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: _loading ? null : _saveName,
-                        child: Center(
-                          child: _loading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Text(
-                                  t('save'),
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
               ],
             ),
+          bottomBar: _saveButton(t),
+          onBack: _confirmLeave,
+          ),
         );
       },
     );
@@ -2963,7 +3044,8 @@ mixin _SubPageMixin {
   Color get sub => dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
   Color get field => dark ? const Color(0xFF1C1C20) : const Color(0xFFF5F5F7);
 
-  Widget scaffold(BuildContext context, String title, Widget body) {
+  Widget scaffold(BuildContext context, String title, Widget body,
+      {Widget? bottomBar, VoidCallback? onBack}) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       // Ba estati: ikon NWA nan Clair, blan nan Sombre/OLED.
       value: kenSystemUiStyle(dark: dark),
@@ -2976,12 +3058,26 @@ mixin _SubPageMixin {
         foregroundColor: fg,
         // Flèch retou pwoteje: doub peze pa fèmen rasin lan.
         leading: IconButton(
-          onPressed: () => safePop(context),
+          onPressed: onBack ?? () => safePop(context),
           icon: Icon(Icons.arrow_back_rounded, color: fg),
         ),
         title: Text(title, style: KenDesign.title(size: 20, color: fg)),
       ),
-      body: body,
+      // SafeArea anba: ba navigasyon telefòn lan / tab bar la pa janm
+      // bare dènye bouton/chan an (egzanp Nous contacter Centre d'aide).
+      body: SafeArea(top: false, child: body),
+      // Bouton sticky anba a (egzanp Enregistrer Gérer le
+      // profil): toujou vizib, SafeArea anba a pwoteje l kont
+      // ba navigasyon an / tab bar la, li pa bare anyen.
+      bottomNavigationBar: bottomBar == null
+          ? null
+          : SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 10, 22, 14),
+                child: bottomBar,
+              ),
+            ),
       ),
     );
   }

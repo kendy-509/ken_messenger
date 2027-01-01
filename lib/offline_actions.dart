@@ -78,6 +78,13 @@ class OfflineActionRefusal implements Exception {
   String toString() => 'OfflineActionRefusal: $message';
 }
 
+/// Rezilta onèt yon save ki pase nan file a (règ Kendy:
+/// anrejistre = 100% san erè, konfimasyon an pa janm manti).
+/// [saved] = sèvè a verifye liy la, aksyon an soti nan file a.
+/// [queued] = poko rive sou sèvè a (siyal fèb/offline), li ap
+/// pati lè siyal la tounen. [failed] = refi pwouve.
+enum OfflineSaveOutcome { saved, queued, failed }
+
 /// UUID v4 kliyan (menm resèt ak `ChatService.newMessageId`,
 /// san enpòte chat_service la pou evite sik enpò): id nouvo liy
 /// yo (pin, timeline, atik lis, fichye intro) fèt sou telefòn
@@ -307,7 +314,11 @@ class OfflineActions {
     return [
       if (recent != null)
         for (final e in recent) _deepCopyMap(e.action),
-      ...pendingSync(ownerId),
+      // Aksyon `failed` yo pa nan overlay a: yon refi pwouve pa
+      // dwe montre fo eta a kòm si l sove (règ anrejistre 100%).
+      // Endikatè failed yo li pendingSync() dirèkteman.
+      for (final a in pendingSync(ownerId))
+        if (a['state']?.toString() != 'failed') a,
     ];
   }
 
@@ -426,6 +437,29 @@ class OfflineActions {
     });
     _flushFutures[ownerId] = future;
     return future;
+  }
+
+  /// Tann yon esè flush epi di vre eta aksyon [key] a:
+  /// absan nan file a = [OfflineSaveOutcome.saved] (sèvè a
+  /// verifye l), `failed` = refi pwouve, sinon [queued].
+  /// Timeout la pwoteje UI a: siyal fèb ki pandye = queued,
+  /// aksyon an rete nan file a epi li ap pati pou kont li.
+  Future<OfflineSaveOutcome> awaitOutcome(String ownerId, String key,
+      {Duration timeout = const Duration(seconds: 16)}) async {
+    try {
+      await flush(ownerId).timeout(timeout);
+    } catch (_) {
+      // Timeout: aksyon an ka toujou an kou, eta a anba a deside.
+    }
+    final actions = await pending(ownerId);
+    for (final a in actions) {
+      if (a['key']?.toString() == key) {
+        return a['state']?.toString() == 'failed'
+            ? OfflineSaveOutcome.failed
+            : OfflineSaveOutcome.queued;
+      }
+    }
+    return OfflineSaveOutcome.saved;
   }
 
   Future<void> _flush(String ownerId) async {

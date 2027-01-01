@@ -4791,6 +4791,23 @@ class ChatService {
     }
   }
 
+  /// Yon sèl sous verite pou fond diskisyon an: fond pataje a
+  /// (`conversation_wallpapers`) gen priyorite absoli si liy la
+  /// egziste; fond pèsonèl ansyen an (`chat_settings`) se
+  /// fallback sèlman; apre kach la; apre defò a. San abitraj
+  /// sa a, ansyen valè pèsonèl la te ekri sou nouvo chwa
+  /// pataje a chak antre (bug 2027-01-01, tout diskisyon).
+  static String resolveWallpaper({
+    String? shared,
+    String? personal,
+    String? cached,
+  }) {
+    if (shared != null && shared.isNotEmpty) return shared;
+    if (personal != null && personal.isNotEmpty) return personal;
+    if (cached != null && cached.isNotEmpty) return cached;
+    return 'default';
+  }
+
   Future<void> setWallpaper(String conversationId, String value) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
@@ -5058,11 +5075,28 @@ class ChatService {
       }(),
       isBlockedByMe(otherId),
       hasLockFuture ?? hasLock(conversationId),
+      () async {
+        // Fond pataje a li an paralèl: se li sous verite a.
+        // Erè/tab poko kreye = null, fond pèsonèl la fallback.
+        try {
+          final row = await _client
+              .from('conversation_wallpapers')
+              .select('wallpaper')
+              .eq('conversation_id', conversationId)
+              .maybeSingle()
+              .timeout(const Duration(seconds: 15));
+          return row?['wallpaper']?.toString();
+        } catch (_) {
+          return null;
+        }
+      }(),
     ]);
     final settings = results[0] as Map<String, dynamic>?;
-    final wallpaper = settings?['wallpaper']?.toString() ??
-        _cachedWallpaperByConv[conversationId] ??
-        'default';
+    final wallpaper = resolveWallpaper(
+      shared: results[3] as String?,
+      personal: settings?['wallpaper']?.toString(),
+      cached: _cachedWallpaperByConv[conversationId],
+    );
     final banner = settings == null
         ? (_cachedBannerByConv[conversationId] ?? false)
         : settings['contact_banner_dismissed'] == true;

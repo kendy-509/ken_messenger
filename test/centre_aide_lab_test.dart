@@ -189,4 +189,75 @@ void main() {
     await expectLater(find.byType(Scaffold),
         matchesGoldenFile('goldens/intro-pil-byen-chita-preview.png'));
   });
+
+  testWidgets(
+      'Nous contacter antye vizib anwo ba navigasyon an, pa bare, tape louvri Support',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+    tester.view.padding = const FakeViewPadding(bottom: 48);
+    addTearDown(tester.view.reset);
+    var contactTaps = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(fontFamily: 'Roboto'),
+      home: HelpPage(dark: false, onContact: () => contactTaps++),
+    ));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.scrollUntilVisible(find.text('Nous contacter'), 400,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    // Bouton an antye: anba l anwo zòn navigasyon 48px la ak espas pwòp.
+    final button = tester.getRect(find.ancestor(
+        of: find.text('Nous contacter'),
+        matching: find.byType(FilledButton)));
+    expect(button.bottom, lessThanOrEqualTo(844 - 48 - 20));
+    expect(button.height, greaterThanOrEqualTo(52));
+    // Tèks la santre nan bouton an, lisib nèt.
+    final label = tester.getRect(find.text('Nous contacter'));
+    expect((label.center.dy - button.center.dy).abs(), lessThan(2));
+    // Dènye sijè a pa kache dèyè bouton an: Signaler vizib anwo l.
+    expect(find.text('Signaler et bloquer'), findsOneWidget);
+    expect(tester.getRect(find.text('Signaler et bloquer')).bottom,
+        lessThan(button.top));
+    // Tape l: Support la louvri (callback la rele).
+    await tester.tap(find.text('Nous contacter'));
+    await tester.pump();
+    expect(contactTaps, 1);
+  });
+
+  testWidgets('Preview Nous contacter byen chita anwo ba navigasyon an',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+    tester.view.padding = const FakeViewPadding(bottom: 48);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(fontFamily: 'Roboto'),
+      home: Stack(children: [
+        HelpPage(dark: false, onContact: () {}),
+        // Ba navigasyon telefòn lan an overlay anba nèt, jan foto
+        // Kendy a ye a: bouton an dwe rete antye anwo l.
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 48,
+          child: Container(
+            color: const Color(0xFFDDDDDD),
+            alignment: Alignment.center,
+            child: const Text('Ba navigasyon telefòn lan',
+                style: TextStyle(color: Colors.black54, fontSize: 12)),
+          ),
+        ),
+      ]),
+    ));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.scrollUntilVisible(find.text('Nous contacter'), 400,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    await expectLater(find.byType(MaterialApp),
+        matchesGoldenFile('goldens/nous-contacter-byen-chita-preview.png'));
+  });
 }

@@ -2689,7 +2689,31 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
   @override
   void initState() {
     super.initState();
+    AuthService.instance.profileUpdateNotifier
+        .addListener(_onRealtimeProfileRow);
     _loadProfile();
+  }
+
+  @override
+  void dispose() {
+    AuthService.instance.profileUpdateNotifier
+        .removeListener(_onRealtimeProfileRow);
+    super.dispose();
+  }
+
+  /// Ranje realtime B a fizyone nan _fetched + kach
+  /// contact_profiles la lè l rive: yon lòt evènman (C chanje)
+  /// pa fè kat B a retounen sou ansyen valè a. Menm realtime
+  /// la, san refresh manyèl.
+  void _onRealtimeProfileRow() {
+    final row = AuthService.instance.profileUpdateNotifier.value;
+    if (row == null || calleeId == null) return;
+    if (row['id']?.toString() != calleeId) return;
+    final merged = kenMergeProfileKeepKnown(
+        _fetched, Map<String, dynamic>.from(row));
+    _warmContactProfile(merged);
+    unawaited(_persistContactProfile(merged));
+    if (mounted) setState(() => _fetched = merged);
   }
 
   /// Warm foto + triptych yon pwofil B an permanent: offline,

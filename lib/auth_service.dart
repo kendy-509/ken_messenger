@@ -618,6 +618,34 @@ class AuthService {
     }
   }
 
+  /// Optimis konplè A: yon modifikasyon pwofil ki fenk antre
+  /// nan file a parèt touswit nan pwòp Profil la (stream +
+  /// notifier + kach disk ansanm, menm modèl ak uploadAvatar),
+  /// menm offline. Eko realtime sèvè a konfime l apre san flash
+  /// ni retou ansyen. Motè kach/realtime la pa touche.
+  void applyOptimisticProfile(Map<String, dynamic> values) {
+    final uid = _tryUserId();
+    if (uid == null || values.isEmpty) return;
+    if (_cachedProfileUserId != uid || _cachedProfile == null) return;
+    _cachedProfile = {..._cachedProfile!, ...values};
+    _persistProfile(uid, _cachedProfile!);
+    _profileShared?.push(_cachedProfile);
+    profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
+  }
+
+  /// Refi pwouve apre optimis la: remete vrè pwofil anvan an
+  /// (chip la / bag la retounen sou vrè valè sèvè a, pa fo eta).
+  void revertOptimisticProfile(Map<String, dynamic>? previous) {
+    final uid = _tryUserId();
+    if (uid == null || previous == null) return;
+    if (previous['id']?.toString() != uid) return;
+    _cachedProfileUserId = uid;
+    _cachedProfile = Map<String, dynamic>.from(previous);
+    _persistProfile(uid, _cachedProfile!);
+    _profileShared?.push(_cachedProfile);
+    profileUpdateNotifier.value = Map<String, dynamic>.from(_cachedProfile!);
+  }
+
   Stream<Map<String, dynamic>?> myProfileStream() {
     User? user;
     try {

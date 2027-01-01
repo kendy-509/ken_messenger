@@ -241,6 +241,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // Chan mesaj la: token Ken Emoji yo parèt an 3D anndan l
   // (pa ▯ sou telefòn san glyph la); voye/brouillon dekode yo.
   final _composer = KenEmojiTextEditingController();
+  final _composerFocusNode = FocusNode();
+  bool _supportCardDismissed = false;
   final _scroll = ScrollController();
   String? _conversationId;
   Stream<List<ChatMessage>>? _messagesStream;
@@ -479,6 +481,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // Pwen 2: kaptire ekran 1-1 (Android 14+), debounce 5 segond.
   StreamSubscription<void>? _screenshotSub;
   StreamSubscription<String>? _sharedWallpaperSub;
+
+  /// Stream fond pataje a deja bay yon valè nan sesyon paj sa a:
+  /// rezilta chatOpenSettings la (snapshot pi ansyen posib) pa
+  /// dwe ekri sou li an dènye.
+  bool _sharedWallpaperReceived = false;
   final ScreenshotDebouncer _screenshotDebouncer = ScreenshotDebouncer();
 
   void _onScreenshotCaptured() {
@@ -807,6 +814,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // sèvè a poko la, stream lan rete an silans.
       _sharedWallpaperSub ??=
           ChatService.instance.sharedWallpaperStream(convId).listen((value) {
+        _sharedWallpaperReceived = true;
         if (mounted && value != _wallpaper) {
           setState(() => _wallpaper = value);
         }
@@ -857,7 +865,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final otherProfile = results[1] as Map<String, dynamic>?;
       setState(() {
         if (settings != null) {
-          _wallpaper = settings.wallpaper;
+          // Stream pataje a deja pale: valè tan reyèl li a
+          // genyen, snapshot settings la pa ekri sou li.
+          if (!_sharedWallpaperReceived) {
+            _wallpaper = settings.wallpaper;
+          }
           // Chan admin lan: pa gen blokaj pèsonèl, pa gen banyè.
           _blockedByMe = widget.support ? false : settings.blocked;
           _bannerDismissed = widget.support ? true : settings.bannerDismissed;
@@ -929,6 +941,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     AuthService.instance.profileUpdateNotifier
         .removeListener(_onProfileUpdated);
     _typingTimer?.cancel();
+    _composerFocusNode.dispose();
     _goldenSub?.cancel();
     _flashTimer?.cancel();
     _scroll.removeListener(_onScroll);
@@ -1532,7 +1545,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         _pickDocument();
                       },
                     ),
-                    _SheetOption(
+                    if (!widget.support)
+                      _SheetOption(
                       dark: widget.dark,
                       icon: Icons.location_on_rounded,
                       color: const Color(0xFFEF4444),
@@ -2520,7 +2534,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // kreye (SQL annatant), fond pèsonèl la pran relè a.
       final shared =
           await ChatService.instance.setSharedWallpaper(convId, value);
-      if (!shared) {
+      if (shared) {
+        // Double-ekriti miwa: ansyen sous pèsonèl la rete ajou
+        // tou, konsa li pa janm rete dèyè pou ekri sou chwa a
+        // nan pwochen antre a. Echèk miwa a pa anile chwa a:
+        // sous pataje a se verite a.
+        try {
+          await ChatService.instance.setWallpaper(convId, value);
+        } catch (e) {
+          logError('wallpaperMirror', e);
+        }
+      } else {
         await ChatService.instance.setWallpaper(convId, value);
       }
       return true;
@@ -3213,10 +3237,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         return const SizedBox.shrink();
                       },
                     ),
-                  if (widget.support) _supportWelcomeBanner(t, p),
+                  if (widget.support && !_supportCardDismissed) _supportStartCard(t, p),
                   if (!widget.support && convId != null)
                     _gameInviteBanner(convId, t, p),
-                  if (convId != null) _liveLocationBanner(convId, t, p),
+                  if (convId != null && !widget.support) _liveLocationBanner(convId, t, p),
                   if (!widget.support && convId != null)
                     ScheduledBanner(conversationId: convId),
                   if (!widget.support && convId != null)
@@ -3225,7 +3249,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (_wallpaper.startsWith('http'))
+                        if (isWallpaperPhoto(_wallpaper))
                           // Fond chat la pèmanan: Libere espas
                           // pa janm efase l.
                           CachedNetImage(
@@ -3234,7 +3258,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             cacheWidth: 1080,
                             permanent: true,
                           ),
-                        if (_wallpaper.startsWith('http'))
+                        if (isWallpaperPhoto(_wallpaper))
                           ColoredBox(
                             color: Colors.white.withValues(
                               alpha: widget.dark ? 0.08 : 0.22,
@@ -3251,13 +3275,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             final chatTheme =
                                 themeSnap.data ?? themeById('default');
                             final themed = chatTheme.id != 'default' &&
-                                !_wallpaper.startsWith('http');
+                                !isWallpaperPhoto(_wallpaper);
                             return ThemedChatBackground(
                               theme: chatTheme,
                               dark: widget.dark,
                               child: DecoratedBox(
                                 decoration:
-                                    themed || _wallpaper.startsWith('http')
+                                    themed || isWallpaperPhoto(_wallpaper)
                                         ? const BoxDecoration()
                                         : wallpaperDecoration(
                                             _wallpaper, widget.dark),
@@ -3296,6 +3320,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     _ComposerBar(
                       dark: widget.dark,
                       controller: _composer,
+                      focusNode: _composerFocusNode,
                       hasText: _hasText,
                       onPlus: _showPlusSheet,
                       onSend: _sendText,
@@ -3443,49 +3468,158 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  /// Mesaj byenvini pwofesyonel Support la: stab anle mesaj yo
-  /// nan diskisyon Support la selman, moden, pa gwo.
-  Widget _supportWelcomeBanner(String Function(String) t, _Palette p) {
+  /// Kat demaraj Support la: bèl kat modèn pwofesyonèl ki
+  /// ranplase ansyen banyè tèks anlè a. Chak moun wè l,
+  /// eksplikasyon klè sa diskisyon Support la fè, endis
+  /// klikab yo prepare mesaj la, bouton Démarrer la
+  /// discussion an mennen focus chan Écrire a. X la fèmen l
+  /// pou sesyon an, li pa bare composer/tab bar la, mesaj ki
+  /// deja la yo pa deranje.
+  Widget _supportStartCard(String Function(String) t, _Palette p) {
+    void startWith(String? template) {
+      if (template != null && _composer.text.trim().isEmpty) {
+        _composer.text = template;
+        _composer.selection =
+            TextSelection.collapsed(offset: _composer.text.length);
+        setState(() => _hasText = true);
+      }
+      _composerFocusNode.requestFocus();
+    }
+
+    Widget chip(IconData icon, String label, String template) =>
+        ActionChip(
+          avatar: Icon(icon, size: 16, color: _blue),
+          label: Text(label),
+          onPressed: () => startWith(template),
+          backgroundColor: _blue.withValues(alpha: 0.08),
+          side: BorderSide(color: _blue.withValues(alpha: 0.18)),
+          labelStyle: TextStyle(
+              color: p.fg, fontSize: 12.5, fontWeight: FontWeight.w600),
+        );
+
     return Container(
-      key: const ValueKey('support-welcome-banner'),
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      key: const ValueKey('support-start-card'),
+      margin: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       decoration: BoxDecoration(
-        color: _blue.withValues(alpha: 0.08),
-        border: Border(
-          bottom: BorderSide(color: p.fg.withValues(alpha: 0.06)),
+        gradient: LinearGradient(
+          colors: [
+            _blue.withValues(alpha: widget.dark ? 0.22 : 0.12),
+            const Color(0xFF8B7CF0).withValues(alpha: widget.dark ? 0.18 : 0.10),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _blue.withValues(alpha: 0.18)),
       ),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Container(
-                width: 22,
-                height: 22,
-                margin: const EdgeInsets.only(right: 7),
-                decoration: BoxDecoration(
-                  color: _blue.withValues(alpha: 0.14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: const BoxDecoration(
+                  color: _blue,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.support_agent_rounded,
-                  size: 13,
-                  color: _blue,
+                child: const Icon(Icons.support_agent_rounded,
+                    color: Colors.white, size: 23),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      kenTr4('Bienvenue au Support Ken Messenger',
+                          'Byenvini nan Support Ken Messenger',
+                          'Welcome to Ken Messenger Support',
+                          'Bienvenido al Soporte de Ken Messenger'),
+                      style: TextStyle(
+                          color: p.fg,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      kenTr4(
+                          'Pose ta question, signale un problème technique ou envoie une photo/vidéo comme preuve : l’admin te répond ici même.',
+                          'Poze kesyon w, rapòte yon pwoblèm teknik oswa voye foto/videyo kòm prèv: admin lan reponn ou isit la menm.',
+                          'Ask your question, report a technical problem or send a photo/video as proof: the admin replies right here.',
+                          'Haz tu pregunta, reporta un problema técnico o envía una foto/video como prueba: el admin te responde aquí mismo.'),
+                      style: TextStyle(color: p.sub, fontSize: 13, height: 1.35),
+                    ),
+                  ],
                 ),
               ),
+              IconButton(
+                tooltip: kenTr4('Fermer', 'Fèmen', 'Close', 'Cerrar'),
+                onPressed: () =>
+                    setState(() => _supportCardDismissed = true),
+                icon: Icon(Icons.close_rounded, color: p.sub, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              chip(
+                  Icons.help_outline_rounded,
+                  kenTr4('Poser une question', 'Poze yon kesyon',
+                      'Ask a question', 'Hacer una pregunta'),
+                  kenTr4('Bonjour, j’ai une question : ',
+                      'Bonjou, m gen yon kesyon: ',
+                      'Hello, I have a question: ',
+                      'Hola, tengo una pregunta: ')),
+              chip(
+                  Icons.bug_report_outlined,
+                  kenTr4('Problème technique', 'Pwoblèm teknik',
+                      'Technical problem', 'Problema técnico'),
+                  kenTr4('Bonjour, j’ai un problème technique : ',
+                      'Bonjou, m gen yon pwoblèm teknik: ',
+                      'Hello, I have a technical problem: ',
+                      'Hola, tengo un problema técnico: ')),
+              chip(
+                  Icons.photo_camera_outlined,
+                  kenTr4('Envoyer une preuve', 'Voye yon prèv',
+                      'Send proof', 'Enviar una prueba'),
+                  kenTr4('Bonjour, voici la preuve de mon problème : ',
+                      'Bonjou, men prèv pwoblèm mwen an: ',
+                      'Hello, here is proof of my problem: ',
+                      'Hola, aquí está la prueba de mi problema: ')),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton.icon(
+              onPressed: () => startWith(null),
+              icon: const Icon(Icons.chat_bubble_rounded, size: 18),
+              label: Text(kenTr4(
+                  'Démarrer la discussion',
+                  'Kòmanse diskisyon an',
+                  'Start the discussion',
+                  'Iniciar la conversación')),
+              style: FilledButton.styleFrom(
+                backgroundColor: _blue,
+                foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(50),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(25)),
+                textStyle: const TextStyle(
+                    fontFamily: 'Roboto',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700),
+              ),
             ),
-            TextSpan(text: t('supportWelcome')),
-          ],
-        ),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: p.sub,
-          fontSize: 12,
-          height: 1.3,
-          fontWeight: FontWeight.w600,
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -3876,8 +4010,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     VoidCallback onRetry,
   ) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 36),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -5776,6 +5910,7 @@ class _ComposerBar extends StatefulWidget {
   const _ComposerBar({
     required this.dark,
     required this.controller,
+    this.focusNode,
     required this.hasText,
     required this.onPlus,
     required this.onSend,
@@ -5785,6 +5920,7 @@ class _ComposerBar extends StatefulWidget {
 
   final bool dark;
   final TextEditingController controller;
+  final FocusNode? focusNode;
   final bool hasText;
   final VoidCallback onPlus;
   final VoidCallback onSend;
@@ -5798,7 +5934,7 @@ class _ComposerBar extends StatefulWidget {
 class _ComposerBarState extends State<_ComposerBar> {
   // Focus stab pou chan mesaj la: peze chan an louvri klavye a
   // seryezman sou tout telefòn.
-  final _composerFocus = FocusNode();
+  late final _composerFocus = widget.focusNode ?? FocusNode();
   AudioRecorder? _recorder;
   Timer? _timer;
   bool _recording = false;
@@ -5813,7 +5949,7 @@ class _ComposerBarState extends State<_ComposerBar> {
   @override
   void dispose() {
     _timer?.cancel();
-    _composerFocus.dispose();
+    if (widget.focusNode == null) _composerFocus.dispose();
     final leftover = _recordPath;
     _recordPath = null;
     if (leftover != null) {
@@ -7651,8 +7787,14 @@ const wallpaperPresets = <WallpaperPreset>[
       asset: 'assets/images/chat_bg_5.jpg'),
 ];
 
+/// Foto fond la: ansyen URL Supabase (`http...`) oswa nouvo
+/// referans R2 (`r2://chat/...`, CachedNetImage rezoud li).
+/// San `r2://` la, foto galri a te toujou tonbe sou defò a.
+bool isWallpaperPhoto(String value) =>
+    value.startsWith('http') || value.startsWith('r2://');
+
 BoxDecoration wallpaperDecoration(String value, bool dark) {
-  if (value.startsWith('http')) {
+  if (isWallpaperPhoto(value)) {
     // Foto fond la pase pa CachedNetImage (kach disk) nan paj la.
     return const BoxDecoration();
   }
