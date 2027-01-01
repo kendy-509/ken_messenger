@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
 import 'ken_log.dart';
+import 'offline_actions.dart';
+import 'offline_cache.dart';
 
 /// Vag 2 #2 — Vibe/Mood 24h: yon emoji + yon ti nòt (≤40 karaktè)
 /// ki rete anlè avatar moun lan pandan 24 èdtan, apre li disparèt.
@@ -233,6 +235,14 @@ class VibeLogic {
 
 /// Sèvis vibe la: singleton, sèvè a se sèl sous verite a.
 ///
+/// Vag 1 Offline: publish/clear/glow pase nan file pèsistan
+/// [OfflineActions] la ak eta absoli + `expires_at` kalkile
+/// nan desizyon an (24h la pa rekòmanse nan flush la; aksyon
+/// ekspire anvan flush la jete). Eta lokal la chanje touswit
+/// (optimis + overlay sou refresh/realtime), epi vibe yo nan
+/// kach la (kle `vibes`, shard `_ken`): relouvri offline,
+/// vibe yo parèt apati kach la olye yo disparèt.
+///
 /// Sik lavi (kowòdonatè a branche l):
 /// - [start] apre koneksyon an (shell la monte) — fetch tout
 ///   vibe aktif yo + abònman realtime. Idanpotan: rele l plizyè
@@ -280,6 +290,95 @@ class VibeService {
   String? _channelUid;
   Timer? _pruneTimer;
   bool _fetching = false;
+  bool _executorRegistered = false;
+  Future<void> _vibesSaveChain = Future<void>.value();
+
+  /// Anrejistre executor vibe a nan motè offline la (shell la
+  /// ka rele l nan demaraj la; [start]/publish/clear fè l tou).
+  void ensureOfflineExecutor() {
+    if (_executorRegistered) return;
+    _executorRegistered = true;
+    OfflineActions.instance.register('vibe', _execVibe);
+  }
+
+  Future<void> _execVibe(Map<String, dynamic> p) async {
+    final uid = p['user_id']?.toString() ?? '';
+    if (uid.isEmpty || uid != _uid) {
+      throw const OfflineActionDeferred('wrong_account');
+    }
+    if (p['clear'] == true) {
+      final rows = await _client
+          .from('user_vibes')
+          .delete()
+          .eq('user_id', uid)
+          .select('user_id')
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        final existing = await _client
+            .from('user_vibes')
+            .select('user_id')
+            .eq('user_id', uid)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 15));
+        if (existing != null) {
+          throw const OfflineActionRefusal('vibe clear refused (0 rows)');
+        }
+      }
+      return;
+    }
+    final rows = await _client
+        .from('user_vibes')
+        .upsert({
+          'user_id': uid,
+          'emoji': p['emoji'],
+          'note': p['note'],
+          'glow': p['glow'],
+          'expires_at': p['expires_at'],
+          'updated_at': p['updated_at'],
+        })
+        .select('user_id')
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw const OfflineActionRefusal('vibe publish refused (0 rows)');
+    }
+  }
+
+  /// Overlay aksyon vibe an atant pa m nan sou yon eta: yon
+  /// refresh/realtime ansyen pa efase vibe offline la.
+  Map<String, UserVibe> _withPendingVibe(Map<String, UserVibe> vibes) {
+    final uid = _uid;
+    // Pa demare (stop/dekoneksyon): overlay a pa resisite vibe la.
+    if (uid == null || _channelUid != uid) return vibes;
+    Map<String, dynamic>? action;
+    for (final a in OfflineActions.instance.overlaySync(uid)) {
+      if (a['type'] == 'vibe' && a['key']?.toString() == 'vibe:$uid') {
+        action = a;
+      }
+    }
+    if (action == null) return vibes;
+    if (offlineActionExpired(action, DateTime.now())) return vibes;
+    final p = action['payload'] is Map
+        ? Map<String, dynamic>.from(action['payload'] as Map)
+        : <String, dynamic>{};
+    if (p['clear'] == true) return VibeLogic.removeUser(vibes, uid);
+    final vibe = UserVibe.fromRow(p);
+    if (vibe == null || vibe.isExpired()) return vibes;
+    if (vibes[uid] == vibe) return vibes;
+    return Map<String, UserVibe>.unmodifiable({...vibes, uid: vibe});
+  }
+
+  void _saveVibesCache(Map<String, UserVibe> vibes) {
+    final uid = _channelUid;
+    if (uid == null || uid != _uid) return;
+    final snapshot = {
+      for (final e in vibes.entries) e.key: e.value.toRow(),
+    };
+    _vibesSaveChain = _vibesSaveChain.then((_) async {
+      try {
+        await OfflineCache.instance.saveMerged(uid, {'vibes': snapshot});
+      } catch (_) {}
+    });
+  }
 
   String? get _uid {
     try {
@@ -294,6 +393,7 @@ class VibeService {
   /// aktif yo + kanal realtime la. San kont konekte, li vide
   /// eta a epi li pa fè anyen.
   Future<void> start() async {
+    ensureOfflineExecutor();
     final uid = _uid;
     if (uid == null) {
       await stop();
@@ -307,6 +407,30 @@ class VibeService {
     await _closeChannel();
     _setVibes(const {});
     _channelUid = uid;
+    // Kach anvan sèvè: vibe yo parèt touswit offline, apre
+    // refresh la konfime yo. File aksyon an chaje + flush.
+    try {
+      await OfflineActions.instance.ensureLoaded(uid);
+      final data = await OfflineCache.instance.load(uid);
+      final raw = data?['vibes'];
+      if (raw is Map && _channelUid == uid) {
+        final now = DateTime.now();
+        final cached = <String, UserVibe>{};
+        for (final entry in raw.entries) {
+          if (entry.value is Map) {
+            final vibe =
+                UserVibe.fromRow(Map<String, dynamic>.from(entry.value as Map));
+            if (vibe != null && !vibe.isExpired(now)) {
+              cached[vibe.userId] = vibe;
+            }
+          }
+        }
+        if (cached.isNotEmpty) {
+          _setVibes(Map<String, UserVibe>.unmodifiable(cached));
+        }
+      }
+    } catch (_) {}
+    unawaited(OfflineActions.instance.flush(uid));
     final channel = _client.channel('ken-user-vibes-$uid');
     _channel = channel;
     channel.onPostgresChanges(
@@ -385,9 +509,10 @@ class VibeService {
   }
 
   /// Pibliye (oswa ranplase) vibe pa mwen an pou 24 èdtan.
-  /// Voye [VibeException] ak mesaj tradwi si validasyon an oswa
-  /// sèvè a echwe; eta lokal la chanje sèlman apre sèvè a
-  /// konfime (realtime la ap konfime l tou, san doublon).
+  /// Antre nan file offline la ak eta absoli epi parèt touswit
+  /// (optimis): san net li rete an atant epi li pati pou kont
+  /// li lè net la tounen, li pa pèdi ak yon snack ankò.
+  /// Voye [VibeException] sèlman pou validasyon lokal la.
   Future<UserVibe> publish(String emoji, String note, {String? glow}) async {
     final t = AppSettings.instance.t;
     final uid = _uid;
@@ -408,51 +533,67 @@ class VibeService {
       updatedAt: now,
       glow: glow,
     );
-    try {
-      final row = await _client
-          .from('user_vibes')
-          .upsert(vibe.toRow())
-          .select()
-          .single()
-          .timeout(const Duration(seconds: 15));
-      final saved =
-          UserVibe.fromRow(Map<String, dynamic>.from(row)) ?? vibe;
-      _setVibes(VibeLogic.applyRow(vibes, saved.toRow(), DateTime.now()));
-      return saved;
-    } on VibeException {
-      rethrow;
-    } catch (e) {
-      logError('vibePublish', e);
-      throw VibeException(t('vibePublishFailed'));
-    }
+    ensureOfflineExecutor();
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: 'vibe',
+      key: 'vibe:$uid',
+      payload: {'user_id': uid, 'clear': false, ...vibe.toRow()},
+    );
+    _setVibes(VibeLogic.applyRow(vibes, vibe.toRow(), DateTime.now()));
+    return vibe;
   }
 
-  /// Efase vibe pa mwen an touswit (sèvè + lokal).
-  /// San erè si m pa t gen vibe. Voye [VibeException] si
-  /// sèvè a echwe (vibe la rete parèt, jan sèvè a di l).
+  /// Efase vibe pa mwen an touswit (optimis + file offline la:
+  /// delete la pati lè net la tounen si l pa la kounya a).
+  /// San erè si m pa t gen vibe.
   Future<void> clear() async {
     final uid = _uid;
     if (uid == null) {
       throw VibeException(AppSettings.instance.t('notSignedIn'));
     }
-    try {
-      await _client
-          .from('user_vibes')
-          .delete()
-          .eq('user_id', uid)
-          .timeout(const Duration(seconds: 15));
-    } catch (e) {
-      logError('vibeClear', e);
-      throw VibeException(AppSettings.instance.t('vibeClearFailed'));
-    }
+    ensureOfflineExecutor();
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: 'vibe',
+      key: 'vibe:$uid',
+      payload: {'user_id': uid, 'clear': true},
+    );
     _setVibes(VibeLogic.removeUser(vibes, uid));
+  }
+
+  /// Chanje glow vibe aktyèl la san reset ekspirasyon an:
+  /// eta absoli konplè a antre nan menm file a (coalescing
+  /// `vibe:<uid>`). San vibe aktif: anyen pa fèt (ansyen
+  /// update dirèk la te yon 0-liy silans nan ka sa a).
+  Future<void> setGlow(String glow) async {
+    final uid = _uid;
+    final current = myVibe;
+    if (uid == null || current == null || current.isExpired()) return;
+    final vibe = UserVibe(
+      userId: uid,
+      emoji: current.emoji,
+      note: current.note,
+      expiresAt: current.expiresAt,
+      updatedAt: DateTime.now(),
+      glow: glow,
+    );
+    ensureOfflineExecutor();
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: 'vibe',
+      key: 'vibe:$uid',
+      payload: {'user_id': uid, 'clear': false, ...vibe.toRow()},
+    );
+    _setVibes(VibeLogic.applyRow(vibes, vibe.toRow(), DateTime.now()));
   }
 
   /// Mete nouvo eta a: notifier yo, stream lan, epi timer
   /// netwayaj la pwograme sou pwochen ekspirasyon an pou bil
   /// yo disparèt pou kont yo menm san evènman realtime.
   void _setVibes(Map<String, UserVibe> next) {
-    final pruned = VibeLogic.pruneExpired(next, DateTime.now());
+    final pruned =
+        VibeLogic.pruneExpired(_withPendingVibe(next), DateTime.now());
     if (!identical(pruned, vibesNotifier.value)) {
       vibesNotifier.value = pruned;
       if (!_vibesController.isClosed) _vibesController.add(pruned);
@@ -463,6 +604,7 @@ class VibeService {
       myVibeNotifier.value = mine;
     }
     _schedulePrune(pruned);
+    _saveVibesCache(pruned);
   }
 
   void _schedulePrune(Map<String, UserVibe> current) {

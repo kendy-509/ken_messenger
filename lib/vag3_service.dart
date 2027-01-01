@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'offline_actions.dart';
 import 'r2_media_service.dart';
 import 'shared_stream.dart';
 
@@ -439,38 +441,169 @@ class VaultService {
 /// #3 Intro odyo: chemen avatar/ ki deja otorize nan r2-media
 /// (kind avatar piblik, audio/mp4 aksepte, limit 5 MB — verifye
 /// nan fonksyon an, san modifye l).
+///
+/// Vag 1 Offline: save/delete pase nan file pèsistan
+/// [OfflineActions] la ak eta absoli. Save la kopye
+/// anrejistreman an depi dosye tanporè a nan
+/// `pending_media/intro-<uuid>.m4a` (pèsistan) epi kle R2 a
+/// fiks depi enqueue a (`avatar/<uid>/intro-<uuid>.m4a`):
+/// retry a re-upload menm kle a (upsert, zewo fichye òfelen),
+/// apre update pwofil la verifye ak `.select()` epi fichye
+/// lokal la efase. San net, intro a rete an atant epi li pati
+/// pou kont li lè net la tounen — li pa pèdi ankò.
 class IntroAudioService {
   IntroAudioService._();
   static final IntroAudioService instance = IntroAudioService._();
   SupabaseClient get _client => Supabase.instance.client;
 
-  Future<void> save(File file, int durationMs) async {
-    final uid = _client.auth.currentUser?.id;
-    if (uid == null) throw StateError('not_signed_in');
+  bool _executorRegistered = false;
+
+  String? get _uid {
+    try {
+      return _client.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Anrejistre executor intro a nan motè offline la (shell la
+  /// ka rele l nan demaraj la; save/delete/fetch fè l tou).
+  void ensureOfflineExecutor() {
+    if (_executorRegistered) return;
+    _executorRegistered = true;
+    OfflineActions.instance.register('intro', _execIntro);
+  }
+
+  Future<void> _execIntro(Map<String, dynamic> p) async {
+    final uid = p['user_id']?.toString() ?? '';
+    if (uid.isEmpty || uid != _uid) {
+      throw const OfflineActionDeferred('wrong_account');
+    }
+    if (p['delete'] == true) {
+      final rows = await _client
+          .from('profiles')
+          .update({
+            'intro_audio_url': null,
+            'intro_audio_duration_ms': null,
+          })
+          .eq('id', uid)
+          .select('id')
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        throw const OfflineActionRefusal('intro delete refused (0 rows)');
+      }
+      // Medya a efase apre update la sèlman (lòd orijinal la).
+      await R2MediaService.instance.deleteRef(p['old_ref']?.toString());
+      return;
+    }
+    final localPath = p['local_path']?.toString() ?? '';
+    final file = File(localPath);
+    if (!await file.exists()) {
+      // Fichye an atant la disparèt: failed vizib, pa silans.
+      throw const OfflineActionRefusal('intro_local_file_missing');
+    }
     final bytes = await file.readAsBytes();
     final ref = await R2MediaService.instance.uploadBytes(
       kind: 'avatar',
-      key: 'avatar/$uid/intro-${DateTime.now().millisecondsSinceEpoch}.m4a',
+      key: p['r2_key']?.toString() ?? '',
       bytes: bytes,
       contentType: 'audio/mp4',
     );
-    await _client.from('profiles').update({
-      'intro_audio_url': ref,
-      'intro_audio_duration_ms': Vag3Logic.clampIntroMs(durationMs),
-    }).eq('id', uid);
+    final rows = await _client
+        .from('profiles')
+        .update({
+          'intro_audio_url': ref,
+          'intro_audio_duration_ms':
+              Vag3Logic.clampIntroMs((p['duration_ms'] as num?)?.toInt() ?? 0),
+        })
+        .eq('id', uid)
+        .select('id')
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw const OfflineActionRefusal('intro save refused (0 rows)');
+    }
+    try {
+      await file.delete();
+    } catch (_) {}
+  }
+
+  /// Efase fichye lokal yon ansyen aksyon intro an atant ki
+  /// pral ranplase pa nouvo a (coalescing `intro:<uid>`).
+  Future<void> _discardPreviousLocalFile(String uid) async {
+    try {
+      final pending = await OfflineActions.instance.pending(uid);
+      for (final a in pending) {
+        if (a['type'] != 'intro') continue;
+        final payload = a['payload'];
+        if (payload is Map && payload['local_path'] != null) {
+          final old = File(payload['local_path'].toString());
+          if (await old.exists()) await old.delete();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> save(File file, int durationMs) async {
+    final uid = _uid;
+    if (uid == null) throw StateError('not_signed_in');
+    if (!await file.exists()) throw StateError('intro_file_missing');
+    ensureOfflineExecutor();
+    final uuid = newOfflineUuid();
+    final dir = await getApplicationDocumentsDirectory();
+    final mediaDir = Directory('${dir.path}/pending_media');
+    await mediaDir.create(recursive: true);
+    final local = File('${mediaDir.path}/intro-$uuid.m4a');
+    await file.copy(local.path);
+    await _discardPreviousLocalFile(uid);
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: 'intro',
+      key: 'intro:$uid',
+      payload: {
+        'user_id': uid,
+        'delete': false,
+        'local_path': local.path,
+        'r2_key': 'avatar/$uid/intro-$uuid.m4a',
+        'duration_ms': Vag3Logic.clampIntroMs(durationMs),
+      },
+    );
   }
 
   Future<void> delete(String? oldRef) async {
-    final uid = _client.auth.currentUser?.id;
+    final uid = _uid;
     if (uid == null) return;
-    await _client.from('profiles').update({
-      'intro_audio_url': null,
-      'intro_audio_duration_ms': null,
-    }).eq('id', uid);
-    await R2MediaService.instance.deleteRef(oldRef);
+    ensureOfflineExecutor();
+    await _discardPreviousLocalFile(uid);
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: 'intro',
+      key: 'intro:$uid',
+      payload: {'user_id': uid, 'delete': true, 'old_ref': oldRef},
+    );
   }
 
   Future<({String? url, int durationMs})> fetch(String userId) async {
+    ensureOfflineExecutor();
+    // Overlay pwòp intro an atant mwen an: delete an atant =
+    // pa gen intro; save an atant = nouvo intro a (ref R2 a
+    // deja fiks, upload la ap fini lè net la tounen).
+    if (userId == _uid) {
+      try {
+        final pending = await OfflineActions.instance.pending(userId);
+        for (final a in pending.reversed) {
+          if (a['type'] != 'intro') continue;
+          final payload = a['payload'];
+          if (payload is! Map) continue;
+          if (payload['delete'] == true) {
+            return (url: null, durationMs: 0);
+          }
+          return (
+            url: 'r2://${payload['r2_key']}',
+            durationMs: (payload['duration_ms'] as num?)?.toInt() ?? 0,
+          );
+        }
+      } catch (_) {}
+    }
     try {
       final row = await _client
           .from('profiles')

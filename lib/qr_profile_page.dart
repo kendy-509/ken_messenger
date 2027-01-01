@@ -53,10 +53,81 @@ const _shareChannel = MethodChannel('ken_messenger/share');
 class _Palette {
   const _Palette(this.dark);
   final bool dark;
-  Color get bg => dark ? const Color(0xFF0B0B0D) : const Color(0xFFF6F6F8);
+  // OLED: fon nwa pi + kat 0xFF0A0A0A atravè helper pataje yo.
+  Color get bg => kenScaffoldBg(dark);
   Color get fg => dark ? Colors.white : const Color(0xFF111114);
   Color get sub => dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93);
-  Color get card => dark ? const Color(0xFF17171B) : Colors.white;
+  Color get card => kenCardBg(dark);
+}
+
+/// Rezilta ouvèti yon lyen pwofil (scanner anndan an oswa
+/// deep-link deyò app la): menm kòd la pou toude.
+enum OpenKenProfileResult { openedChat, dismissed, ownProfile, notFound, error }
+
+/// Louvri pwofil minimòm [userId] a (san nimewo) epi, si moun
+/// lan peze « Envoyer un message », diskisyon an dirèkteman.
+/// Pwòp QR ou = [OpenKenProfileResult.ownProfile] san anyen
+/// louvri. [myId]/[profileFetcher] se pou tès yo sèlman.
+Future<OpenKenProfileResult> openKenProfileLink(
+  BuildContext context,
+  String userId, {
+  required bool dark,
+  String? myId,
+  Future<Map<String, dynamic>?> Function(String userId)? profileFetcher,
+}) async {
+  final mine = myId ?? AuthService.instance.cachedMyProfile?['id']?.toString();
+  if (mine != null && mine.toLowerCase() == userId.toLowerCase()) {
+    return OpenKenProfileResult.ownProfile;
+  }
+  Map<String, dynamic>? profile;
+  try {
+    profile = await (profileFetcher ??
+        AuthService.instance.findPublicProfileById)(userId);
+  } catch (_) {
+    return OpenKenProfileResult.error;
+  }
+  if (profile == null) return OpenKenProfileResult.notFound;
+  if (!context.mounted) return OpenKenProfileResult.dismissed;
+  final send = await safeShowModalBottomSheet<bool>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _ScannedProfileSheet(dark: dark, profile: profile!),
+  );
+  if (send != true) return OpenKenProfileResult.dismissed;
+  if (!context.mounted) return OpenKenProfileResult.dismissed;
+  _openProfileChat(context, profile, dark);
+  return OpenKenProfileResult.openedChat;
+}
+
+/// Louvri diskisyon an san nimewo: conversationWith pa id a
+/// chofe an background, ChatPage resevwa phone vid (non an se
+/// display_name piblik la, okenn liy nimewo pa parèt) epi li
+/// rezoud menm diskisyon an pa otherId nan _open() li a.
+void _openProfileChat(
+  BuildContext context,
+  Map<String, dynamic> profile,
+  bool dark,
+) {
+  final otherId = profile['id']?.toString() ?? '';
+  if (otherId.isEmpty) return;
+  final name = (profile['display_name'] as String?)?.trim() ?? '';
+  unawaited(
+    ChatService.instance
+        .conversationWith(otherId)
+        .then((_) {}, onError: (_) {}),
+  );
+  safePush(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => ChatPage(
+        dark: dark,
+        otherId: otherId,
+        name: name.isEmpty ? 'Ken Messenger' : name,
+        phone: '',
+        photoUrl: profile['photo_url'] as String?,
+      ),
+    ),
+  );
 }
 
 /// Paj QR pwofil prive a: 2 tab, « Mon QR » (QR pa m, san nimewo)
@@ -195,9 +266,9 @@ class _QrProfilePageState extends State<QrProfilePage> {
       ).paint(canvas, const Size(size - inset * 2, size - inset * 2));
       canvas.restore();
       final image = await recorder.endRecording().toImage(
-        size.toInt(),
-        size.toInt(),
-      );
+            size.toInt(),
+            size.toInt(),
+          );
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       if (bytes != null) {
         final dir = await getTemporaryDirectory();
@@ -251,72 +322,26 @@ class _QrProfilePageState extends State<QrProfilePage> {
     HapticFeedback.mediumImpact();
     await _stopScanner();
     if (!mounted) return;
-    // Pwòp QR mwen: retounen sou tab Mon QR la, san diskisyon
-    // ak mwen menm.
-    final myId = AuthService.instance.cachedMyProfile?['id']?.toString();
-    if (myId != null && myId.toLowerCase() == userId) {
-      _handlingScan = false;
-      _selectTab(0);
-      return;
-    }
-    Map<String, dynamic>? profile;
-    try {
-      profile = await AuthService.instance.findPublicProfileById(userId);
-    } catch (_) {
-      if (!mounted) return;
-      _handlingScan = false;
-      setState(() => _scanMessage = t('error'));
-      unawaited(_startScanner());
-      return;
-    }
-    if (!mounted) return;
-    if (profile == null) {
-      _handlingScan = false;
-      setState(() => _scanMessage = t('qrUserNotFound'));
-      unawaited(_startScanner());
-      return;
-    }
-    setState(() => _scanMessage = null);
-    final send = await safeShowModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) =>
-          _ScannedProfileSheet(dark: widget.dark, profile: profile!),
-    );
+    final result = await openKenProfileLink(context, userId, dark: widget.dark);
     _handlingScan = false;
     if (!mounted) return;
-    if (send == true) {
-      _openChat(profile);
-    } else {
-      unawaited(_startScanner());
+    switch (result) {
+      case OpenKenProfileResult.openedChat:
+        setState(() => _scanMessage = null);
+      case OpenKenProfileResult.ownProfile:
+        // Pwòp QR mwen: retounen sou tab Mon QR la, san diskisyon
+        // ak mwen menm.
+        _selectTab(0);
+      case OpenKenProfileResult.notFound:
+        setState(() => _scanMessage = t('qrUserNotFound'));
+        unawaited(_startScanner());
+      case OpenKenProfileResult.error:
+        setState(() => _scanMessage = t('error'));
+        unawaited(_startScanner());
+      case OpenKenProfileResult.dismissed:
+        setState(() => _scanMessage = null);
+        unawaited(_startScanner());
     }
-  }
-
-  /// Louvri diskisyon an san nimewo: conversationWith pa id a
-  /// chofe an background, ChatPage resevwa phone vid (non an se
-  /// display_name piblik la, okenn liy nimewo pa parèt) epi li
-  /// rezoud menm diskisyon an pa otherId nan _open() li a.
-  void _openChat(Map<String, dynamic> profile) {
-    final otherId = profile['id']?.toString() ?? '';
-    if (otherId.isEmpty) return;
-    final name = (profile['display_name'] as String?)?.trim() ?? '';
-    unawaited(
-      ChatService.instance
-          .conversationWith(otherId)
-          .then((_) {}, onError: (_) {}),
-    );
-    safePush(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => ChatPage(
-          dark: widget.dark,
-          otherId: otherId,
-          name: name.isEmpty ? 'Ken Messenger' : name,
-          phone: '',
-          photoUrl: profile['photo_url'] as String?,
-        ),
-      ),
-    );
   }
 
   @override
@@ -327,103 +352,103 @@ class _QrProfilePageState extends State<QrProfilePage> {
       // Ba estati: ikon NWA nan Clair, blan nan Sombre/OLED.
       value: kenSystemUiStyle(dark: widget.dark),
       child: Scaffold(
-      backgroundColor: p.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: () => safePop(context),
-                    icon: Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      color: p.fg,
-                      size: 22,
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      t('qrProfile'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        color: p.fg,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 48),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 10, 22, 6),
-              child: Container(
-                padding: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: p.card,
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: widget.dark ? 0.35 : 0.06,
-                      ),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
+        backgroundColor: p.bg,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
                 child: Row(
                   children: [
-                    _TabButton(
-                      label: t('myQr'),
-                      icon: Icons.qr_code_2_rounded,
-                      selected: _tab == 0,
-                      palette: p,
-                      onTap: () => _selectTab(0),
+                    IconButton(
+                      onPressed: () => safePop(context),
+                      icon: Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        color: p.fg,
+                        size: 22,
+                      ),
                     ),
-                    _TabButton(
-                      label: t('scanQr'),
-                      icon: Icons.qr_code_scanner_rounded,
-                      selected: _tab == 1,
-                      palette: p,
-                      onTap: () => _selectTab(1),
+                    Expanded(
+                      child: Text(
+                        t('qrProfile'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
                     ),
+                    const SizedBox(width: 48),
                   ],
                 ),
               ),
-            ),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 260),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 0.04),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 10, 22, 6),
+                child: Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: widget.dark ? 0.35 : 0.06,
+                        ),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      _TabButton(
+                        label: t('myQr'),
+                        icon: Icons.qr_code_2_rounded,
+                        selected: _tab == 0,
+                        palette: p,
+                        onTap: () => _selectTab(0),
+                      ),
+                      _TabButton(
+                        label: t('scanQr'),
+                        icon: Icons.qr_code_scanner_rounded,
+                        selected: _tab == 1,
+                        palette: p,
+                        onTap: () => _selectTab(1),
+                      ),
+                    ],
                   ),
                 ),
-                child: _tab == 0
-                    ? KeyedSubtree(
-                        key: const ValueKey('my-qr'),
-                        child: _buildMyQr(p),
-                      )
-                    : KeyedSubtree(
-                        key: const ValueKey('scanner'),
-                        child: _buildScanner(p),
-                      ),
               ),
-            ),
-          ],
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.04),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: _tab == 0
+                      ? KeyedSubtree(
+                          key: const ValueKey('my-qr'),
+                          child: _buildMyQr(p),
+                        )
+                      : KeyedSubtree(
+                          key: const ValueKey('scanner'),
+                          child: _buildScanner(p),
+                        ),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }

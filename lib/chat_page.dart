@@ -131,8 +131,9 @@ bool chatShowSkeleton({
   required bool loading,
   required bool cacheChecked,
   required bool hasCachedMessages,
+  bool failed = false,
 }) =>
-    loading && cacheChecked && !hasCachedMessages;
+    loading && cacheChecked && !hasCachedMessages && !failed;
 
 class ChatPage extends StatefulWidget {
   const ChatPage({
@@ -260,6 +261,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _failed = false;
   String _wallpaper = 'default';
   bool _blockedByMe = false;
+  bool _clearChatBusy = false;
+  // Pwen 15: bul gri skeleton yo pa janm rete pou tout tan.
+  // Si ni kach ni stream/sèvè pa bay mesaj apre delè a, ekran
+  // dous san net la parèt ak Réessayer olye shimmer enfini an.
+  Timer? _skeletonTimer;
+  bool _messagesArrived = false;
   bool _hasLock = false;
   bool _unlocked = true;
   String? _lastBottomMessageId;
@@ -714,6 +721,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _loading = cachedLock != false;
     }
     _open();
+    _armSkeletonTimeout();
+  }
+
+  void _armSkeletonTimeout() {
+    _skeletonTimer?.cancel();
+    _skeletonTimer = Timer(const Duration(seconds: 10), () {
+      if (!mounted || _messagesArrived) return;
+      final convId = _conversationId;
+      final hasCached = convId != null &&
+          offlineInitialMessages(
+            ChatService.instance.cachedMessages(convId),
+            ChatService.instance.pendingFor(convId),
+          ).isNotEmpty;
+      if (hasCached) return;
+      logError('chatSkeletonTimeout',
+          StateError('no cache, no stream data after 10s conv=$convId'));
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    });
   }
 
   Future<void> _open() async {
@@ -884,6 +912,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _skeletonTimer?.cancel();
     _screenshotSub?.cancel();
     _sharedWallpaperSub?.cancel();
     _streak3Timer?.cancel();
@@ -1682,10 +1711,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             setState(() => _replyTo = message);
                           },
                         ),
+                      // Pwen 6: Forward sèlman pou kind ki transfere
+                      // vre; kat Moments yo kache nan meni a.
                       if (!message.deletedForEveryone &&
                           !message.pending &&
                           !message.viewOnce &&
-                          message.kind != 'missed_call')
+                          kenForwardableKind(message.kind))
                         _SheetOption(
                           dark: widget.dark,
                           icon: Icons.forward_rounded,
@@ -2242,12 +2273,45 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || _clearChatBusy) return;
+    _clearChatBusy = true;
+    // Feedback imedya (pwen 14): efasman gwo diskisyon pran
+    // kèk segond (pakè sèvè yo); san siy, bouton Oui a te
+    // parèt mò epi moun lan te peze ankò / soti nan paj la.
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(kenTr4('Effacement de la discussion…',
+            'N ap efase diskisyon an…', 'Clearing the chat…',
+            'Borrando la conversación…')),
+        duration: const Duration(seconds: 30),
+      ),
+    );
     try {
       await ChatService.instance.clearConversation(convId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(kenTr4('Discussion effacée.',
+                'Diskisyon an efase.', 'Chat cleared.',
+                'Conversación borrada.')),
+          ),
+        );
     } catch (e) {
       logError('clearChat', e);
-      _showError(e);
+      if (!mounted) return;
+      // Erè klè espesifik efasman an (pa mesaj blokaj jenerik la).
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+                '${t('deleteRefused')} ${kenTr4('Réessayez avec une bonne connexion.', 'Re-eseye ak bon koneksyon.', 'Retry with a good connection.', 'Reinténtalo con buena conexión.')}'),
+          ),
+        );
+    } finally {
+      _clearChatBusy = false;
     }
   }
 
@@ -3820,6 +3884,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       loading: _loading,
       cacheChecked: _cacheChecked,
       hasCachedMessages: hasCached,
+      failed: _failed,
     )) {
       return SkeletonBubbles(dark: widget.dark);
     }
@@ -3837,6 +3902,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _failed = false;
           _loading = true;
         });
+        _armSkeletonTimeout();
         _open();
       });
     }
@@ -3868,6 +3934,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ChatService.instance.pendingFor(convId),
         );
         final effective = offlineEffectiveMessages(snapshot.data, freshInitial);
+        if (effective != null) _messagesArrived = true;
         if (effective == null) {
           if (snapshot.hasError) {
             return _offlineSoftEmpty(t, p, () {
@@ -3878,7 +3945,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             });
           }
           // Bul gri sèlman apre verifikasyon kach la, san mesaj
-          // kach (nouvo diskisyon); anvan sa fon an sèlman.
+          // kach (nouvo diskisyon), epi sèlman jous timeout
+          // pwen 15 la: apre sa, erè dous + Réessayer.
+          if (_failed) {
+            return _offlineSoftEmpty(t, p, () {
+              setState(() {
+                _failed = false;
+                _loading = true;
+              });
+              _armSkeletonTimeout();
+              ChatService.instance.resyncConversation(convId);
+              _open();
+            });
+          }
           return _cacheChecked
               ? SkeletonBubbles(dark: widget.dark)
               : const SizedBox.expand();
@@ -4911,8 +4990,8 @@ class ChatBubble extends StatelessWidget {
                 (message.localMediaPath != null &&
                     message.localMediaPath!.isNotEmpty);
         return kindCard(hasPhoto
-            ? _ScratchPhotoCard(message: message)
-            : KenScratchCard(body: message.body, mine: mine));
+            ? _ScratchPhotoCard(message: message, mine: mine)
+            : KenScratchCard(body: message.body, mine: mine, messageId: message.id, ownerId: ChatService.instance.myId));
       case 'letter':
         return kindCard(
             KenLetterCard(body: message.body, mine: mine, dark: dark));
@@ -5114,9 +5193,10 @@ class ChatBubble extends StatelessWidget {
 /// pandan l pending) kache anba voile grate a; lejand `text`
 /// body a parèt anba foto a lè voile la leve.
 class _ScratchPhotoCard extends StatelessWidget {
-  const _ScratchPhotoCard({required this.message});
+  const _ScratchPhotoCard({required this.message, this.mine = false});
 
   final ChatMessage message;
+  final bool mine;
 
   @override
   Widget build(BuildContext context) {
@@ -5130,6 +5210,11 @@ class _ScratchPhotoCard extends StatelessWidget {
           hint: 'Gratter pou wè ✨',
           // Revele a 55% grate (lòd Kendy), pa 70% defò a.
           threshold: 0.55,
+          // Pwen 13b: revelasyon an pèsiste pa kont; moun ki
+          // voye a wè pwòp kat li revele touswit.
+          initialRevealed: mine,
+          messageId: message.id,
+          ownerId: ChatService.instance.myId,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

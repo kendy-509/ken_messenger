@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -26,6 +27,17 @@ class CachedImageCache {
 
   static const int maxFiles = 400;
   static const int maxBytesPerImage = 15 * 1024 * 1024;
+
+  /// Plafon non-permanent an bytes tou (pwen 9): 400 fichye x
+  /// 15 MB te ka bay ~6 GB anvan prune la.
+  static const int maxCacheBytes = 150 * 1024 * 1024;
+
+  /// Plafon dous permanent la (pwen 9): avatar/background aktyèl
+  /// yo pwoteje (known + kopi estab yo), se òfelen/vèsyon depase
+  /// yo LRU a efase — règ Kendy a rete: Libere espas pa janm
+  /// touche permanent la.
+  static const int maxPermanentFiles = 1000;
+  static const int maxPermanentBytes = 200 * 1024 * 1024;
 
   static final Map<String, File> _known = {};
   static final Map<String, int> _urlRevision = {};
@@ -72,6 +84,13 @@ class CachedImageCache {
       fileNameFor(url.split('?').first);
   static Directory? _dir;
   static int _downloadsSincePrune = 0;
+  static int _permanentDownloadsSincePrune = 0;
+
+  /// Jenerasyon permanent yo: non estab -> non egzak aktyèl la.
+  /// Sove nan yon ti fichye apa nan permanent/ pou ansyen ?v=
+  /// yo efase menm apre relouvri app la (pwen 9).
+  static final Map<String, String> _permanentGenerations = {};
+  static final Map<String, DateTime> _lastTouch = {};
 
   /// Non fichye kach la apati URL la (hash FNV-1a doub + longè,
   /// ase pou separe URL yo san pakè crypto).
@@ -134,6 +153,8 @@ class CachedImageCache {
       final permanent = await _permanentDirectory();
       await _scanInto(dir, _index);
       await _scanInto(permanent, _permanentIndex);
+      await _loadGenerations(permanent);
+      unawaited(_prunePermanent());
     } catch (_) {}
   }
 
@@ -144,6 +165,116 @@ class CachedImageCache {
         index[entity.uri.pathSegments.last] = entity;
       }
     }
+  }
+
+  static Future<void> _loadGenerations(Directory permanent) async {
+    try {
+      final file = File('${permanent.path}/_generations.json');
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map) {
+        _permanentGenerations
+          ..clear()
+          ..addAll(decoded
+              .map((k, v) => MapEntry(k.toString(), v.toString())));
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _saveGenerations() async {
+    try {
+      final dir = await _permanentDirectory();
+      final file = File('${dir.path}/_generations.json');
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(jsonEncode(_permanentGenerations),
+          flush: true);
+      await tmp.rename(file.path);
+    } catch (_) {}
+  }
+
+  /// Nouvo fichye egzak permanent pou yon URL: ansyen jenerasyon
+  /// menm baz estab la efase (egzak aktyèl + estab sèlman).
+  static Future<void> _recordPermanentGeneration(
+      String url, File exact) async {
+    try {
+      final dir = await _permanentDirectory();
+      final stable = stableFileNameFor(url);
+      final exactName = exact.uri.pathSegments.last;
+      final previous = _permanentGenerations[stable];
+      _permanentGenerations[stable] = exactName;
+      if (previous != null && previous != exactName && previous != stable) {
+        final old = File('${dir.path}/$previous');
+        _evictDecoded(old);
+        _permanentIndex.remove(previous);
+        _known.removeWhere((_, f) => f.path == old.path);
+        if (await old.exists()) await old.delete().catchError((_) => old);
+      }
+      await _saveGenerations();
+      if (++_permanentDownloadsSincePrune >= 40) {
+        _permanentDownloadsSincePrune = 0;
+        unawaited(_prunePermanent());
+      }
+    } catch (_) {}
+  }
+
+  /// Prune permanent LRU: sèlman si plafon an depase, sèlman
+  /// fichye ki pa pwoteje (known permanent + kopi estab yo).
+  static Future<void> prunePermanentForTest({
+    int maxFilesLimit = maxPermanentFiles,
+    int maxBytesLimit = maxPermanentBytes,
+  }) =>
+      _prunePermanent(
+          maxFilesLimit: maxFilesLimit, maxBytesLimit: maxBytesLimit);
+
+  static Future<void> _prunePermanent({
+    int maxFilesLimit = maxPermanentFiles,
+    int maxBytesLimit = maxPermanentBytes,
+  }) async {
+    try {
+      final dir = await _permanentDirectory();
+      final files = <File>[];
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            !entity.path.endsWith('.tmp') &&
+            !entity.path.endsWith('_generations.json')) {
+          files.add(entity);
+        }
+      }
+      var total = 0;
+      final stats = <(File, DateTime, int)>[];
+      for (final file in files) {
+        final size = await file.length();
+        total += size;
+        stats.add((file, (await file.stat()).modified, size));
+      }
+      if (files.length <= maxFilesLimit && total <= maxBytesLimit) return;
+      final protected = <String>{
+        for (final entry in _known.entries)
+          if (entry.key.startsWith('p:')) entry.value.path,
+        for (final key in _known.keys)
+          if (key.startsWith('p:'))
+            '${dir.path}/${stableFileNameFor(key.substring(2))}',
+      };
+      stats.sort((a, b) => a.$2.compareTo(b.$2));
+      var count = files.length;
+      for (final (file, _, size) in stats) {
+        if (count <= maxFilesLimit && total <= maxBytesLimit) break;
+        if (protected.contains(file.path)) continue;
+        _evictDecoded(file);
+        try {
+          await file.delete();
+        } catch (_) {
+          continue;
+        }
+        _permanentIndex.remove(file.uri.pathSegments.last);
+        _known.removeWhere((_, f) => f.path == file.path);
+        _permanentGenerations
+            .removeWhere((_, v) => v == file.uri.pathSegments.last);
+        count--;
+        total -= size;
+      }
+      await _saveGenerations();
+    } catch (_) {}
   }
 
   static void _indexFile(File file, bool permanent) {
@@ -158,10 +289,31 @@ class CachedImageCache {
   static File? knownFile(String url, {bool permanent = false}) {
     if (url.isEmpty) return null;
     final known = _known[_key(url, permanent)];
-    if (known != null) return known;
+    if (known != null) {
+      // Pwen 15: fichye a ka efase anba nou (Libere espas,
+      // prune, migrasyon permanent): yon _known ki lonje sou
+      // yon fichye ki pa la ankò te bay avatar/bul gri pou
+      // tout tan, san okenn re-telechajman. Verifye disk la,
+      // purge antre stale la, kite fileFor telechaje ankò.
+      if (_fileAlive(known)) return known;
+      _known.remove(_key(url, permanent));
+      _index.remove(known.uri.pathSegments.last);
+      _permanentIndex.remove(known.uri.pathSegments.last);
+    }
     final found = _probeSync(url, permanent: permanent);
     if (found != null) {
       _known[_key(url, permanent)] = found;
+      if (permanent) {
+        // LRU: manyen mtime la maksimòm yon fwa pa èdtan pa fichye.
+        final last = _lastTouch[found.path];
+        if (last == null ||
+            DateTime.now().difference(last) > const Duration(hours: 1)) {
+          _lastTouch[found.path] = DateTime.now();
+          unawaited(found
+              .setLastModified(DateTime.now())
+              .catchError((_) => found));
+        }
+      }
       if (permanent) unawaited(_migrateToPermanent(url, found));
     }
     return found;
@@ -171,12 +323,26 @@ class CachedImageCache {
   /// `existsSync` sou dosye konnen an. Foto pèmanan an chèche
   /// nan `permanent/` an premye, apre nan ansyen plas la
   /// (migrasyon dous, san pèdi foto ki deja sou telefòn lan).
+  static bool _fileAlive(File file) {
+    try {
+      return file.existsSync() && file.lengthSync() > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static File? _probeSync(String url, {required bool permanent}) {
     for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
       final indexed =
           (permanent ? _permanentIndex[name] : _index[name]) ??
               (permanent ? _index[name] : null);
-      if (indexed != null) return indexed;
+      if (indexed != null) {
+        // Endèks stale (fichye efase): purge, pa retounen yon
+        // fichye fantòm ki bay placeholder gri a (pwen 15).
+        if (_fileAlive(indexed)) return indexed;
+        _index.remove(name);
+        _permanentIndex.remove(name);
+      }
     }
     final dirs = <Directory?>[
       if (permanent) _permanentDir,
@@ -327,6 +493,7 @@ class CachedImageCache {
     _known[_key(url, permanent)] = file;
     _indexFile(file, permanent);
     await _saveStableCopy(url, file, permanent: permanent);
+    if (permanent) await _recordPermanentGeneration(url, file);
     _evictDecoded(File('${dir.path}/${stableFileNameFor(url)}'));
     _bump(url);
     if (!permanent && ++_downloadsSincePrune >= 40) {
@@ -352,8 +519,13 @@ class CachedImageCache {
       _known[_key(url, permanent)] = file;
       _indexFile(file, permanent);
       await _saveStableCopy(url, file, permanent: permanent);
+      if (permanent) await _recordPermanentGeneration(url, file);
       _evictDecoded(File('${dir.path}/${stableFileNameFor(url)}'));
       _bump(url);
+      if (!permanent && ++_downloadsSincePrune >= 40) {
+        _downloadsSincePrune = 0;
+        unawaited(_prune(await _directory()));
+      }
       return file;
     } catch (_) {
       return null;
@@ -458,17 +630,29 @@ class CachedImageCache {
     } catch (_) {}
   }
 
-  static Future<void> _prune(Directory dir) async {
+  /// Prune non-permanent: plafon fichye + bytes (pwen 9),
+  /// endèks la netwaye, konte sèlman efasman ki reyisi.
+  static Future<void> pruneForTest(Directory dir,
+          {int maxFilesLimit = maxFiles,
+          int maxBytesLimit = maxCacheBytes}) =>
+      _prune(dir, maxFilesLimit: maxFilesLimit, maxBytesLimit: maxBytesLimit);
+
+  static Future<void> _prune(Directory dir,
+      {int maxFilesLimit = maxFiles,
+      int maxBytesLimit = maxCacheBytes}) async {
     try {
       final files = <File>[];
       await for (final entity in dir.list()) {
         if (entity is File && !entity.path.endsWith('.tmp')) files.add(entity);
       }
-      if (files.length <= maxFiles) return;
-      final stats = <(File, DateTime)>[];
+      var total = 0;
+      final stats = <(File, DateTime, int)>[];
       for (final file in files) {
-        stats.add((file, (await file.stat()).modified));
+        final size = await file.length();
+        total += size;
+        stats.add((file, (await file.stat()).modified, size));
       }
+      if (files.length <= maxFilesLimit && total <= maxBytesLimit) return;
       stats.sort((a, b) => a.$2.compareTo(b.$2));
       // Pwoteje avatar aktif yo (lis diskisyon/statut/pwofil):
       // fichye koni an memwa yo ak kopi estab yo pa janm efase
@@ -478,20 +662,30 @@ class CachedImageCache {
         for (final key in _known.keys)
           '${dir.path}/${stableFileNameFor(key.substring(2))}',
       };
-      var excess = files.length - maxFiles;
-      for (final (file, _) in stats) {
-        if (excess <= 0) break;
+      var count = files.length;
+      for (final (file, _, size) in stats) {
+        if (count <= maxFilesLimit && total <= maxBytesLimit) break;
         if (protected.contains(file.path)) continue;
+        _evictDecoded(file);
+        try {
+          await file.delete();
+        } catch (_) {
+          continue;
+        }
         _known.removeWhere((_, f) => f.path == file.path);
-        await file.delete().catchError((_) => file);
-        excess--;
+        _index.remove(file.uri.pathSegments.last);
+        count--;
+        total -= size;
       }
     } catch (_) {}
   }
 
-  /// Gwosè kach foto a (bytes + kantite fichye) pou paj
-  /// « Espas ak done » a. Kopi lokal sèlman.
-  static Future<({int bytes, int files})> stats() async {
+  /// Gwosè kach foto a pou paj « Espas ak done » a: non-permanent
+  /// (bytes/files, libere posib) + permanent apa (pwen 9, verite
+  /// a, san bouton efase pou li). Kopi lokal sèlman.
+  static Future<
+      ({int bytes, int files, int permanentBytes, int permanentFiles})>
+      stats() async {
     try {
       final dir = await _directory();
       var bytes = 0;
@@ -502,9 +696,25 @@ class CachedImageCache {
           files++;
         }
       }
-      return (bytes: bytes, files: files);
+      final permanent = await _permanentDirectory();
+      var permanentBytes = 0;
+      var permanentFiles = 0;
+      await for (final entity in permanent.list()) {
+        if (entity is File &&
+            !entity.path.endsWith('.tmp') &&
+            !entity.path.endsWith('_generations.json')) {
+          permanentBytes += await entity.length();
+          permanentFiles++;
+        }
+      }
+      return (
+        bytes: bytes,
+        files: files,
+        permanentBytes: permanentBytes,
+        permanentFiles: permanentFiles,
+      );
     } catch (_) {
-      return (bytes: 0, files: 0);
+      return (bytes: 0, files: 0, permanentBytes: 0, permanentFiles: 0);
     }
   }
 
@@ -522,7 +732,11 @@ class CachedImageCache {
           await entity.delete().catchError((_) => entity);
         }
       }
-      _known.removeWhere((key, _) => !key.startsWith('p:'));
+      // Avatar permanent ki te poko migre (fichye nan dosye
+      // prensipal la) efase isit la tou: retire _known yo pou
+      // yo re-telechaje nan permanent/ olye avatar gri (pwen 15).
+      _known.removeWhere(
+          (key, file) => !file.path.startsWith('${dir.path}/permanent/'));
       _index.clear();
       revision.value++;
     } catch (_) {}
@@ -539,6 +753,9 @@ class CachedImageCache {
     _dir = null;
     _permanentDir = null;
     _downloadsSincePrune = 0;
+    _permanentDownloadsSincePrune = 0;
+    _permanentGenerations.clear();
+    _lastTouch.clear();
   }
 }
 

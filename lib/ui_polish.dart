@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_settings.dart';
 import 'vag4_service.dart';
 
 /// Ti motion pataje pou ekran Jwèt / Pwofil / Kontak yo sèlman:
@@ -18,6 +19,35 @@ Duration kenMotionDuration(BuildContext context, [int milliseconds = 220]) =>
         ? Duration(milliseconds: milliseconds)
         : Duration.zero;
 
+/// Palèt pataje a (Vag 1, Pwen 2): fon ekran an swiv chwa
+/// tèm lan. OLED = nwa pi 0xFF000000 (pixel AMOLED etenn),
+/// Sombre = menm gri 0xFF0B0B0D la jan l te ye a (zewo
+/// chanjman pou itilizatè Sombre yo), Clair = 0xFFF6F6F8.
+Color kenScaffoldBg(bool dark) {
+  if (!dark) return const Color(0xFFF6F6F8);
+  return AppSettings.instance.choice.value == ThemeChoice.oled
+      ? const Color(0xFF000000)
+      : const Color(0xFF0B0B0D);
+}
+
+/// Kat yo: OLED 0xFF0A0A0A, Sombre 0xFF17171B jan l te ye a,
+/// Clair blan.
+Color kenCardBg(bool dark) {
+  if (!dark) return Colors.white;
+  return AppSettings.instance.choice.value == ThemeChoice.oled
+      ? const Color(0xFF0A0A0A)
+      : const Color(0xFF17171B);
+}
+
+/// Chan/field yo: OLED 0xFF111111, Sombre 0xFF1C1C20,
+/// Clair 0xFFF1F1F4.
+Color kenFieldBg(bool dark) {
+  if (!dark) return const Color(0xFFF1F1F4);
+  return AppSettings.instance.choice.value == ThemeChoice.oled
+      ? const Color(0xFF111111)
+      : const Color(0xFF1C1C20);
+}
+
 /// Polish 2026-12-31: style ba sistèm lan swiv fond ekran an.
 /// Ekran klè = ikon nwa; ekran fonse = ikon blan + ba navigasyon
 /// Android la menm koulè ak fond la (pa gri/blan ki flache).
@@ -30,8 +60,9 @@ SystemUiOverlayStyle kenSystemUiStyle({
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: brightness,
     statusBarBrightness: dark ? Brightness.dark : Brightness.light,
-    systemNavigationBarColor: background ??
-        (dark ? const Color(0xFF0B0B0D) : Colors.white),
+    // OLED: ba navigasyon an nwa pi tou, menm jan ak fon an.
+    systemNavigationBarColor:
+        background ?? (dark ? kenScaffoldBg(true) : Colors.white),
     systemNavigationBarIconBrightness: brightness,
     systemNavigationBarDividerColor: Colors.transparent,
   );

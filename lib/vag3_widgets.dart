@@ -168,13 +168,12 @@ Future<bool?> showSafeCheckinSheet(
                     title: Text(
                       result == SafeLocationStatus.gpsOff
                           ? _t('gpsOff')
-                          : 'Position non partagée',
+                          : _t('safePositionNotShared'),
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                     content: Text(
                       result == SafeLocationStatus.gpsOff
-                          ? 'Le GPS est désactivé : l’alerte partira '
-                              'sans position.'
+                          ? _t('safeGpsOffAlert')
                           : _t('locationPermissionDenied'),
                       style: const TextStyle(
                         fontSize: 14.5,
@@ -199,7 +198,7 @@ Future<bool?> showSafeCheckinSheet(
                           foregroundColor: Colors.white,
                         ),
                         onPressed: () => safePop(dialogContext, 'without'),
-                        child: const Text('Démarrer sans position'),
+                        child: Text(_t('safeStartWithoutLocation')),
                       ),
                     ],
                   ),
@@ -235,131 +234,131 @@ Future<bool?> showSafeCheckinSheet(
                   maxHeight: MediaQuery.sizeOf(context).height * 0.82,
                 ),
                 child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    const Icon(Icons.shield_rounded,
-                        color: Color(0xFF16A34A), size: 28),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _t('safeTitle'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        const Icon(Icons.shield_rounded,
+                            color: Color(0xFF16A34A), size: 28),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _t('safeTitle'),
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: fg,
+                            ),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text(
+                        _t('safeSub'),
                         style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          height: 1.35,
+                          fontWeight: FontWeight.w600,
+                          color: sub,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: labelCtrl,
+                        maxLength: Vag3Logic.maxLabel,
+                        style: TextStyle(
                           color: fg,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15.5,
+                        ),
+                        cursorColor: fg,
+                        decoration: InputDecoration(
+                          hintText: _t('safeLabelHint'),
+                          hintStyle: TextStyle(
+                            color: sub,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          counterText: '',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                         ),
                       ),
-                    ),
-                  ]),
-                  const SizedBox(height: 6),
-                  Text(
-                    _t('safeSub'),
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      height: 1.35,
-                      fontWeight: FontWeight.w600,
-                      color: sub,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: labelCtrl,
-                    maxLength: Vag3Logic.maxLabel,
-                    style: TextStyle(
-                      color: fg,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15.5,
-                    ),
-                    cursorColor: fg,
-                    decoration: InputDecoration(
-                      hintText: _t('safeLabelHint'),
-                      hintStyle: TextStyle(
-                        color: sub,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      counterText: '',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final m in [10, 20, 30, 60])
-                      ChoiceChip(
-                        label: Text(m == 60 ? '1 h' : '$m min'),
-                        labelStyle: TextStyle(
-                          color: minutes == m ? Colors.white : fg,
-                          fontWeight: FontWeight.w800,
-                        ),
-                        selectedColor: const Color(0xFF16A34A),
-                        backgroundColor: dark
-                            ? const Color(0xFF232329)
-                            : const Color(0xFFF1F1F4),
-                        selected: minutes == m,
-                        onSelected: (_) => setState(() => minutes = m),
-                      ),
-                  ]),
-                  const SizedBox(height: 12),
-                  // Minit lib: moun lan ekri kantite li vle a
-                  // (1 a 1440), chip yo se rakousi sèlman.
-                  TextField(
-                    controller: customCtrl,
-                    keyboardType: TextInputType.number,
+                      const SizedBox(height: 12),
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        for (final m in [10, 20, 30, 60])
+                          ChoiceChip(
+                            label: Text(m == 60 ? '1 h' : '$m min'),
+                            labelStyle: TextStyle(
+                              color: minutes == m ? Colors.white : fg,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            selectedColor: const Color(0xFF16A34A),
+                            backgroundColor: dark
+                                ? const Color(0xFF232329)
+                                : const Color(0xFFF1F1F4),
+                            selected: minutes == m,
+                            onSelected: (_) => setState(() => minutes = m),
+                          ),
+                      ]),
+                      const SizedBox(height: 12),
+                      // Minit lib: moun lan ekri kantite li vle a
+                      // (1 a 1440), chip yo se rakousi sèlman.
+                      TextField(
+                        controller: customCtrl,
+                        keyboardType: TextInputType.number,
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly
                         ],
-                    style: TextStyle(
-                      color: fg,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15.5,
-                    ),
-                    cursorColor: fg,
-                    decoration: InputDecoration(
-                      hintText: _t('safeCustomHint'),
-                      hintStyle: TextStyle(
-                        color: sub,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    onChanged: (v) {
-                      final n = int.tryParse(v.trim());
-                      if (n != null && n >= 1 && n <= 1440) {
-                        setState(() => minutes = n);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF16A34A),
-                        foregroundColor: Colors.white,
-                        textStyle: const TextStyle(
+                        style: TextStyle(
+                          color: fg,
+                          fontWeight: FontWeight.w700,
                           fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
                         ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(26),
+                        cursorColor: fg,
+                        decoration: InputDecoration(
+                          hintText: _t('safeCustomHint'),
+                          hintStyle: TextStyle(
+                            color: sub,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          final n = int.tryParse(v.trim());
+                          if (n != null && n >= 1 && n <= 1440) {
+                            setState(() => minutes = n);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF16A34A),
+                            foregroundColor: Colors.white,
+                            textStyle: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26),
+                            ),
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: Text(_t('safeStart')),
+                          onPressed: busy ? null : askThenStart,
                         ),
                       ),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: Text(_t('safeStart')),
-                      onPressed: busy ? null : askThenStart,
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
             ),
           ),
         );
@@ -432,44 +431,44 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-            Icon(
-              Icons.shield_rounded,
-              color: dark ? const Color(0xFF86EFAC) : const Color(0xFF15803D),
-              size: 22,
-            ),
+              Icon(
+                Icons.shield_rounded,
+                color: dark ? const Color(0xFF86EFAC) : const Color(0xFF15803D),
+                size: 22,
+              ),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 260),
-              child: Text(
-                '${_t('safeInProgress')} · ${_fmtLeft(c.remaining())}'
-                '${c.label.isEmpty ? '' : ' · ${c.label}'}',
+                child: Text(
+                  '${_t('safeInProgress')} · ${_fmtLeft(c.remaining())}'
+                  '${c.label.isEmpty ? '' : ' · ${c.label}'}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: fg,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
                 ),
               ),
-            ),
-            if (mine) ...[
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: fg,
-                  textStyle: const TextStyle(fontWeight: FontWeight.w800),
+              if (mine) ...[
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: fg,
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () => SafeCheckinService.instance.cancel(c.id),
+                  child: Text(_t('cancel')),
                 ),
-                onPressed: () => SafeCheckinService.instance.cancel(c.id),
-                child: Text(_t('cancel')),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF16A34A),
-                  foregroundColor: Colors.white,
-                  textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () => SafeCheckinService.instance.arrived(c.id),
+                  child: Text(_t('safeArrived')),
                 ),
-                onPressed: () => SafeCheckinService.instance.arrived(c.id),
-                child: Text(_t('safeArrived')),
-              ),
-            ],
+              ],
             ],
           ),
         );
@@ -1068,8 +1067,7 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
             ),
             if (_biometricEnabled &&
                 _pinSet == true &&
-                _biometricAvailability ==
-                    BiometricAvailability.available) ...[
+                _biometricAvailability == BiometricAvailability.available) ...[
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
@@ -1156,9 +1154,8 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
                       ),
                       tile(
                         icon: Icons.chat_bubble_rounded,
-                        title: 'Notifications des messages',
-                        subtitle: 'Sonner pour les messages des discussions '
-                            'cachées',
+                        title: _t('vaultNotifMessages'),
+                        subtitle: _t('vaultNotifMessagesSub'),
                         value: prefs.messages,
                         onChanged: (v) => VaultNotifStore.save(
                           prefs.copyWith(messages: v),
@@ -1166,9 +1163,8 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
                       ),
                       tile(
                         icon: Icons.call_rounded,
-                        title: 'Notifications des appels',
-                        subtitle: 'Sonner pour les appels des discussions '
-                            'cachées',
+                        title: _t('vaultNotifCalls'),
+                        subtitle: _t('vaultNotifCallsSub'),
                         value: prefs.calls,
                         onChanged: (v) => VaultNotifStore.save(
                           prefs.copyWith(calls: v),
@@ -1176,9 +1172,8 @@ class _VaultPageState extends State<VaultPage> with WidgetsBindingObserver {
                       ),
                       tile(
                         icon: Icons.visibility_rounded,
-                        title: 'Aperçu des messages',
-                        subtitle: 'Afficher le texte des messages cachés '
-                            'dans les notifications',
+                        title: _t('vaultNotifPreview'),
+                        subtitle: _t('vaultNotifPreviewSub'),
                         value: prefs.preview,
                         onChanged: (v) => VaultNotifStore.save(
                           prefs.copyWith(preview: v),
@@ -1433,33 +1428,33 @@ class _IntroSheetState extends State<_IntroSheet> {
                   durationMs: 120,
                   haptic: !(_path == null || _recording || _busy),
                   child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: KenDesign.accent,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: dark
-                        ? const Color(0xFF23232A)
-                        : const Color(0xFFE2E8F0),
-                    disabledForegroundColor: dark
-                        ? const Color(0xFF8A8A93)
-                        : const Color(0xFF94A3B8),
-                  ),
-                  onPressed: (_path == null || _recording || _busy)
-                      ? null
-                      : () async {
-                          setState(() => _busy = true);
-                          try {
-                            await IntroAudioService.instance
-                                .save(File(_path!), _durationMs);
-                            if (context.mounted) safePop(context);
-                          } catch (_) {
-                            if (context.mounted) {
-                              setState(() => _busy = false);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(_t('error'))));
+                    style: FilledButton.styleFrom(
+                      backgroundColor: KenDesign.accent,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: dark
+                          ? const Color(0xFF23232A)
+                          : const Color(0xFFE2E8F0),
+                      disabledForegroundColor: dark
+                          ? const Color(0xFF8A8A93)
+                          : const Color(0xFF94A3B8),
+                    ),
+                    onPressed: (_path == null || _recording || _busy)
+                        ? null
+                        : () async {
+                            setState(() => _busy = true);
+                            try {
+                              await IntroAudioService.instance
+                                  .save(File(_path!), _durationMs);
+                              if (context.mounted) safePop(context);
+                            } catch (_) {
+                              if (context.mounted) {
+                                setState(() => _busy = false);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(_t('error'))));
+                              }
                             }
-                          }
-                        },
-                  child: Text(_t('save')),
+                          },
+                    child: Text(_t('save')),
                   ),
                 ),
               ),
@@ -1521,27 +1516,25 @@ class _IntroPillState extends State<IntroPill> {
             child: InkWell(
               borderRadius: BorderRadius.circular(999),
               onTap: () async {
-              if (_playing) {
-                await _player.pause();
-                setState(() => _playing = false);
-                return;
-              }
-              final url = await R2MediaService.instance.resolve(ref);
-              if (url == null) return;
-              await _player.play(UrlSource(url));
-              setState(() => _playing = true);
-              _player.onPlayerComplete.first.then((_) {
-                if (mounted) setState(() => _playing = false);
-              });
+                if (_playing) {
+                  await _player.pause();
+                  setState(() => _playing = false);
+                  return;
+                }
+                final url = await R2MediaService.instance.resolve(ref);
+                if (url == null) return;
+                await _player.play(UrlSource(url));
+                setState(() => _playing = true);
+                _player.onPlayerComplete.first.then((_) {
+                  if (mounted) setState(() => _playing = false);
+                });
               },
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(
-                      _playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
+                      _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                       size: 18,
                       color: Colors.white),
                   const SizedBox(width: 6),

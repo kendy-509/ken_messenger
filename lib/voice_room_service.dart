@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -155,14 +156,14 @@ class VoiceRoomSummary {
     final rawMembers = r['members'];
     return VoiceRoomSummary(
       room: room,
-      members: [
+      members: VoiceRoomLogic.dedupeMembers([
         if (rawMembers is List)
           for (final m in rawMembers)
             if (m is Map &&
                 VoiceRoomMember.fromJson(Map<String, dynamic>.from(m)) !=
                     null)
               VoiceRoomMember.fromJson(Map<String, dynamic>.from(m))!,
-      ],
+      ]),
     );
   }
 }
@@ -257,6 +258,50 @@ class VoiceRoomLogic {
 
   static bool validFriendCount(int n) => n >= minFriends && n <= maxFriends;
 
+  /// Dedouble manm pa user_id (pwen 8): liy doublon nan
+  /// voice_room_members pa gonfle memberCount/activeCount.
+  /// Priyorite: host anvan member, apre heartbeat ki pi fre a,
+  /// apre liy ki poko kite a.
+  static List<VoiceRoomMember> dedupeMembers(
+      Iterable<VoiceRoomMember> members) {
+    final byId = <String, VoiceRoomMember>{};
+    int score(VoiceRoomMember m) =>
+        (m.isHost ? 4 : 0) + (m.leftAt == null ? 2 : 0);
+    for (final m in members) {
+      final existing = byId[m.userId];
+      if (existing == null) {
+        byId[m.userId] = m;
+        continue;
+      }
+      final a = score(existing);
+      final b = score(m);
+      if (b > a) {
+        byId[m.userId] = m;
+      } else if (b == a) {
+        final ea = existing.lastSeenAt;
+        final eb = m.lastSeenAt;
+        if (eb != null && (ea == null || eb.isAfter(ea))) {
+          byId[m.userId] = m;
+        }
+      }
+    }
+    return byId.values.toList();
+  }
+
+  /// Dedouble salon pa id (kach ki te gen doublon, pwen 8).
+  static List<VoiceRoomSummary> dedupeSummaries(
+      Iterable<VoiceRoomSummary> summaries) {
+    final byId = <String, VoiceRoomSummary>{};
+    for (final s in summaries) {
+      byId.putIfAbsent(
+        s.room.id,
+        () => VoiceRoomSummary(
+            room: s.room, members: dedupeMembers(s.members)),
+      );
+    }
+    return byId.values.toList();
+  }
+
   /// Menm fòm repons ak apèl yo: {url, token, room, identity}.
   static ({String url, String token})? parseTokenResponse(Object? data) {
     if (data is! Map) return null;
@@ -290,11 +335,32 @@ class VoiceRoomService {
     return uid;
   }
 
-  /// Kreye salon an + manm yo (mwen = host, 2 a 5 zanmi).
-  /// Si manm yo echwe, salon an efase (pa gen salon vid òfelen).
+  // Kreyasyon an atant (pwen 8): menm UUID kliyan an re-itilize
+  // sou retry apre timeout anbigi, jous siksè oswa chanjman
+  // non/manm — pa janm dezyèm salon menm non an.
+  String? _pendingCreateId;
+  String? _pendingCreateFingerprint;
+
+  static String _newRoomId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int start, int end) => bytes
+        .sublist(start, end)
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}';
+  }
+
+  /// Kreye salon an + manm yo (mwen = host, 1 a 9 zanmi).
+  /// Idempotan (pwen 8): UUID kliyan an, konfli PK = salon an
+  /// te deja kreye (repons pèdi), nou re-li l olye kreye yon
+  /// lòt. Manm yo antre youn pa youn, doublon inyore.
   Future<VoiceRoomSummary> createRoom({
     required String name,
     required List<String> friendIds,
+    String? clientRoomId,
   }) async {
     final uid = _requireMe();
     final clean = VoiceRoomLogic.cleanName(name);
@@ -307,58 +373,92 @@ class VoiceRoomService {
         'Choisissez entre 1 et 9 amis pour le salon (10 max avec vous).',
       );
     }
-    final List<dynamic> roomRows;
+    final fingerprint = '$clean|${(friends.toList()..sort()).join(',')}';
+    final roomId = clientRoomId ??
+        (_pendingCreateFingerprint == fingerprint
+            ? (_pendingCreateId ??= _newRoomId())
+            : (_pendingCreateId = _newRoomId()));
+    _pendingCreateFingerprint = fingerprint;
+    var createdHere = false;
+    VoiceRoom? room;
     try {
-      roomRows = await _client
+      final roomRows = await _client
           .from('voice_rooms')
-          .insert({'name': clean, 'created_by': uid})
+          .insert({'id': roomId, 'name': clean, 'created_by': uid})
           .select()
           .timeout(const Duration(seconds: 15));
+      if (roomRows.isNotEmpty) {
+        room = VoiceRoom.fromRow(Map<String, dynamic>.from(roomRows.first));
+        createdHere = true;
+      }
     } on PostgrestException catch (e) {
-      logError('voice-room-create', e);
-      throw VoiceRoomException(
-        'Création du salon impossible (${e.code ?? 'serveur'}). '
-        'Vérifiez la connexion puis réessayez.',
-      );
+      final duplicate = e.code == '23505' ||
+          e.message.toLowerCase().contains('duplicate');
+      if (!duplicate) {
+        logError('voice-room-create', e);
+        throw VoiceRoomException(
+          'Création du salon impossible (${e.code ?? 'serveur'}). '
+          'Vérifiez la connexion puis réessayez.',
+        );
+      }
+      // Salon an te deja la (premye esè a te pase, repons lan
+      // pèdi): re-li l, pa kreye yon dezyèm.
+      final rows = await _client
+          .from('voice_rooms')
+          .select('id, name, created_by, status, created_at')
+          .eq('id', roomId)
+          .limit(1)
+          .timeout(const Duration(seconds: 15));
+      if (rows.isNotEmpty) {
+        room = VoiceRoom.fromRow(Map<String, dynamic>.from(rows.first));
+      }
     }
-    if (roomRows.isEmpty) {
-      throw const VoiceRoomException('Création du salon refusée.');
-    }
-    final room = VoiceRoom.fromRow(Map<String, dynamic>.from(roomRows.first));
     if (room == null) {
       throw const VoiceRoomException('Création du salon refusée.');
     }
     try {
-      await _client.from('voice_room_members').insert([
+      // Youn pa youn: yon manm ki deja la (retry) pa bloke
+      // rès yo, epi pa gen doublon si unique a poko sou sèvè a
+      // nou dedouble nan parsing la kanmenm.
+      for (final member in [
         {'room_id': room.id, 'user_id': uid, 'role': 'host'},
         for (final id in friends)
           {'room_id': room.id, 'user_id': id, 'role': 'member'},
-      ]).timeout(const Duration(seconds: 15));
-    } on PostgrestException catch (e) {
-      logError('voice-room-create-members', e);
-      try {
-        await _client.from('voice_rooms').delete().eq('id', room.id);
-      } catch (_) {}
-      throw VoiceRoomException(
-        'Création du salon impossible (${e.code ?? 'serveur'}). '
-        'Vérifiez la connexion puis réessayez.',
-      );
+      ]) {
+        try {
+          await _client
+              .from('voice_room_members')
+              .insert(member)
+              .timeout(const Duration(seconds: 15));
+        } on PostgrestException catch (e) {
+          if (e.code != '23505' &&
+              !e.message.toLowerCase().contains('duplicate')) {
+            rethrow;
+          }
+        }
+      }
     } catch (e) {
       logError('voice-room-create-members', e);
-      try {
-        await _client.from('voice_rooms').delete().eq('id', room.id);
-      } catch (_) {}
+      // Efase salon an sèlman si se nou ki fenk kreye l nan
+      // esè sa a; yon salon retry a pa dwe disparèt.
+      if (createdHere) {
+        try {
+          await _client.from('voice_rooms').delete().eq('id', room.id);
+        } catch (_) {}
+      }
       throw const VoiceRoomException(
         'Création du salon impossible. Vérifiez la connexion puis réessayez.',
       );
     }
+    _pendingCreateId = null;
+    _pendingCreateFingerprint = null;
     // Salon an deja kreye: yon echèk re-lekti pa dwe rapòte
     // kreyasyon an kòm echwe (retry ta kreye doublon).
     try {
       final summaries = await myRooms();
       return summaries.firstWhere(
-        (s) => s.room.id == room.id,
-        orElse: () => VoiceRoomSummary(room: room, members: const []),
+        (s) => s.room.id == room!.id,
+        orElse: () => VoiceRoomSummary(room: room!, members: const []),
       );
     } catch (e) {
       logError('voice-room-create-reread', e);
@@ -411,13 +511,13 @@ class VoiceRoomService {
       final data = await OfflineCache.instance.load(uid);
       final raw = data?['voice_rooms'];
       if (raw is! List) return null;
-      return [
+      return VoiceRoomLogic.dedupeSummaries([
         for (final r in raw)
           if (r is Map &&
               VoiceRoomSummary.fromJson(Map<String, dynamic>.from(r)) !=
                   null)
             VoiceRoomSummary.fromJson(Map<String, dynamic>.from(r))!,
-      ];
+      ]);
     } catch (_) {
       return null;
     }
@@ -499,14 +599,22 @@ class VoiceRoomService {
     }
     return [
       for (final room in rooms)
-        VoiceRoomSummary(room: room, members: byRoom[room.id] ?? const []),
+        VoiceRoomSummary(
+            room: room,
+            members: VoiceRoomLogic.dedupeMembers(
+                byRoom[room.id] ?? const [])),
     ];
   }
 
   /// Realtime: nenpòt chanjman salon/manm rele [onChange]
   /// (paj la re-chaje lis la). Retounen channel la pou unsubscribe.
+  int _watchCounter = 0;
+
   RealtimeChannel watchRooms(void Function() onChange) {
-    final channel = _client.channel('voice-rooms-${myId ?? 'anon'}');
+    // Topic inik pa apèl (pwen 8): lis la ak paj salon an ka
+    // koute an menm tan san youn koupe lòt la.
+    final channel = _client
+        .channel('voice-rooms-${myId ?? 'anon'}-${++_watchCounter}');
     channel
         .onPostgresChanges(
           event: PostgresChangeEvent.all,

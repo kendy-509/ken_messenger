@@ -28,6 +28,7 @@ import 'security_service.dart';
 import 'welcome_page.dart';
 import 'ui_polish.dart';
 import 'ken_features.dart';
+import 'offline_actions.dart';
 
 /// Paj pwofil la, menm jan ak modèl la: tit Profil, kat foto+non+nimewo,
 /// seksyon Compte / Préférences / Support. Tout bouton fonksyonèl,
@@ -332,13 +333,34 @@ class _ProfilePageState extends State<ProfilePage> {
                                     onTap: () => _push(
                                         context, LanguagePage(dark: dark)),
                                   ),
-                                  _Row(
-                                    dark: dark,
-                                    icon: Icons.brightness_6_outlined,
-                                    label: t('theme'),
-                                    trailing: dark ? t('dark') : t('light'),
-                                    onTap: () =>
-                                        _push(context, ThemePage(dark: dark)),
+                                  // Non mòd la swiv choice la (yon sèl
+                                  // sous): OLED/Konfò/Orè parèt jan yo
+                                  // ye a, pa sèlman Clair/Sombre.
+                                  ValueListenableBuilder<ThemeChoice>(
+                                    valueListenable:
+                                        AppSettings.instance.choice,
+                                    builder: (context, choice, _) => _Row(
+                                      dark: dark,
+                                      icon: Icons.brightness_6_outlined,
+                                      label: t('theme'),
+                                      trailing: switch (choice) {
+                                        ThemeChoice.light => t('light'),
+                                        ThemeChoice.dark => t('dark'),
+                                        ThemeChoice.oled => 'OLED',
+                                        ThemeChoice.konfo => kenTr4(
+                                            'Confort',
+                                            'Konfò',
+                                            'Comfort',
+                                            'Confort'),
+                                        ThemeChoice.ore => kenTr4(
+                                            'Horaire',
+                                            'Orè',
+                                            'Schedule',
+                                            'Horario'),
+                                      },
+                                      onTap: () => _push(
+                                          context, ThemePage(dark: dark)),
+                                    ),
                                   ),
                                   WeakNetworkSwitchTile(dark: dark),
                                   _Row(
@@ -588,7 +610,15 @@ class _ManageProfilePageState extends State<ManageProfilePage>
   String? _auraId;
   int? _bDay;
   int? _bMonth;
-  bool _identitySeeded = false;
+  // Chan moun lan touche li menm (dirty): sèlman yo ki ale nan
+  // save la. Yon chan ki pa dirty pa janm ekraze valè sèvè a ak
+  // yon null/stale ki soti nan yon pwofil pasyèl (pwen 12), epi
+  // li kontinye re-seed apati pwofil live la jous li touche.
+  bool _nameDirty = false;
+  bool _bioDirty = false;
+  bool _auraDirty = false;
+  bool _birthdayDirty = false;
+  String? _ownerId;
 
   @override
   bool get dark => widget.dark;
@@ -608,7 +638,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     _auraId = widget.profile?['aura_id']?.toString();
     _bDay = (widget.profile?['birthday_day'] as num?)?.toInt();
     _bMonth = (widget.profile?['birthday_month'] as num?)?.toInt();
-    _identitySeeded = widget.profile != null;
+    _ownerId = widget.profile?['id']?.toString();
     _profileStream = AuthService.instance.myProfileStream();
   }
 
@@ -646,26 +676,82 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     }
   }
 
+  static const _maxDay = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+  int _clampDay(int day, int? month) =>
+      (month == null || month < 1 || month > 12)
+          ? day.clamp(1, 31)
+          : day.clamp(1, _maxDay[month - 1]);
+
+  /// Save idantite a: sèlman chan moun lan touche yo (dirty) ki
+  /// pati, kòm yon sèl aksyon `profile` nan file offline la
+  /// (executor a verifye liy sèvè a ak .select() anvan li retire
+  /// aksyon an nan file a — pwen 3 + 12). Yon chan ki pa touche
+  /// (bio/aura/anivèsè) pa janm ekraze ak null/stale. Non vid:
+  /// mesaj klè, non an pa sove, men lòt chan dirty yo sove kanmenm.
   Future<void> _saveName() async {
-    if (_name.text.trim().isEmpty) return;
-    setState(() => _loading = true);
-    try {
-      await AuthService.instance.updateName(_name.text);
-      // Bio/Aura/Anivèsè: menm bouton Enregistrer a, sou sèvè a.
+    if (_loading) return;
+    final payload = <String, dynamic>{};
+    var nameRefused = false;
+    if (_nameDirty) {
+      final name = _name.text.trim();
+      if (name.isEmpty) {
+        nameRefused = true;
+      } else {
+        payload['display_name'] = name;
+      }
+    }
+    if (_bioDirty) {
+      final bio = _bio.text.trim();
+      payload['bio'] = bio.isEmpty ? null : bio;
+    }
+    if (_auraDirty) payload['aura_id'] = _auraId;
+    if (_birthdayDirty) {
       // Jou a sere nan limit mwa a (31 fevriye pa janm ale sou
       // sèvè a, sinon check SQL la ta refize tout save la).
-      if (_bDay != null && _bMonth != null) {
-        const maxDay = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-        if (_bDay! > maxDay[_bMonth! - 1]) _bDay = maxDay[_bMonth! - 1];
-      }
-      await KenFeatures.instance.updateProfile({
-        'bio': _bio.text.trim().isEmpty ? null : _bio.text.trim(),
-        'aura_id': _auraId,
-        'birthday_day': _bDay,
-        'birthday_month': _bMonth,
-      });
+      payload['birthday_month'] = _bMonth;
+      payload['birthday_day'] =
+          _bDay == null ? null : _clampDay(_bDay!, _bMonth);
+    }
+    if (payload.isEmpty) {
+      snack(
+        context,
+        nameRefused
+            ? kenTr4(
+                'Le nom ne peut pas être vide.',
+                'Non an pa ka vid.',
+                'The name cannot be empty.',
+                'El nombre no puede estar vacío.')
+            : kenTr4('Aucun changement à enregistrer.',
+                'Pa gen chanjman pou anrejistre.',
+                'No changes to save.', 'Sin cambios para guardar.'),
+      );
+      return;
+    }
+    final ownerId = AuthService.instance.currentUser?.id ?? _ownerId;
+    if (ownerId == null || ownerId.isEmpty) {
+      snack(context, AppSettings.instance.t('error'));
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      await OfflineActions.instance.enqueue(
+        ownerId: ownerId,
+        type: 'profile',
+        key: 'profile:$ownerId',
+        payload: payload,
+      );
       if (!mounted) return;
-      snack(context, AppSettings.instance.t('saved'));
+      snack(
+        context,
+        nameRefused
+            ? kenTr4(
+                'Enregistré, sauf le nom : il ne peut pas être vide.',
+                'Anrejistre, sof non an: li pa ka vid.',
+                'Saved, except the name: it cannot be empty.',
+                'Guardado, excepto el nombre: no puede estar vacío.')
+            : AppSettings.instance.t('saved'),
+      );
     } catch (_) {
       if (!mounted) return;
       snack(context, AppSettings.instance.t('error'));
@@ -764,12 +850,27 @@ class _ManageProfilePageState extends State<ManageProfilePage>
         if (livePhone.isNotEmpty && _phone.text != livePhone) {
           _phone.text = livePhone;
         }
-        if (!_identitySeeded && live != null) {
-          _identitySeeded = true;
-          _bio.text = (live['bio'] as String?) ?? '';
-          _auraId = live['aura_id']?.toString();
-          _bDay = (live['birthday_day'] as num?)?.toInt();
-          _bMonth = (live['birthday_month'] as num?)?.toInt();
+        // Re-seed apati live la sèlman chan moun lan poko touche:
+        // yon pwofil pasyèl/stale pase an paramèt pa janm bloke
+        // vrè valè sèvè yo, epi sa moun lan ap tape pa ekraze.
+        if (live != null) {
+          _ownerId = live['id']?.toString() ?? _ownerId;
+          if (!_nameDirty) {
+            final liveName = (live['display_name'] as String?) ?? '';
+            if (liveName.isNotEmpty && _name.text != liveName) {
+              _name.text = liveName;
+            }
+          }
+          if (!_bioDirty) {
+            final liveBio = (live['bio'] as String?) ?? '';
+            if (_bio.text != liveBio) _bio.text = liveBio;
+          }
+          if (!_auraDirty) _auraId = live['aura_id']?.toString();
+          if (!_birthdayDirty) {
+            _bMonth = (live['birthday_month'] as num?)?.toInt();
+            final liveDay = (live['birthday_day'] as num?)?.toInt();
+            _bDay = liveDay == null ? null : _clampDay(liveDay, _bMonth);
+          }
         }
         final triptych = _triptychOf(live);
         return scaffold(
@@ -844,6 +945,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 const SizedBox(height: 24),
                 TextField(
                   controller: _name,
+                  onChanged: (_) => _nameDirty = true,
                   style: TextStyle(color: fg, fontSize: 17),
                   decoration: decoration(t('name')),
                 ),
@@ -857,6 +959,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
               _editLabel(kenTr4('Bio', 'Byo', 'Bio', 'Biografía')),
               TextField(
                 controller: _bio,
+                onChanged: (_) => _bioDirty = true,
                 minLines: 2,
                 maxLines: 3,
                 maxLength: 160,
@@ -904,8 +1007,12 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                             : (dark ? Colors.white : const Color(0xFF111114)),
                         fontWeight: FontWeight.w700),
                     showCheckmark: false,
-                    onSelected:
-                        _loading ? null : (_) => setState(() => _auraId = null),
+                    onSelected: _loading
+                        ? null
+                        : (_) => setState(() {
+                              _auraId = null;
+                              _auraDirty = true;
+                            }),
                   ),
                   for (final e in kenAuraColors.entries)
                     ChoiceChip(
@@ -940,7 +1047,10 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                       checkmarkColor: Colors.white,
                       onSelected: _loading
                           ? null
-                          : (_) => setState(() => _auraId = e.key),
+                          : (_) => setState(() {
+                                _auraId = e.key;
+                                _auraDirty = true;
+                              }),
                     ),
                 ],
               ),
@@ -1039,23 +1149,39 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-              Row(
+              Builder(builder: (context) {
+                // Mwa yo nan lang APK a (sous pataje kenMonthNames),
+                // jou a clamp nan limit mwa a: 31 + fevriye = 29.
+                final months = kenMonthNames(
+                  AppSettings.instance.language.value,
+                  capitalized: true,
+                );
+                final maxDay = (_bMonth == null ||
+                        _bMonth! < 1 ||
+                        _bMonth! > 12)
+                    ? 31
+                    : _maxDay[_bMonth! - 1];
+                final dayValue =
+                    _bDay == null ? null : _clampDay(_bDay!, _bMonth);
+                return Row(
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<int?>(
-                      initialValue: _bDay,
+                      key: ValueKey('bday-$dayValue-$_bMonth'),
+                      initialValue: dayValue,
                       dropdownColor: field,
                       style: TextStyle(color: fg, fontSize: 16),
                       decoration: decoration(kenTr4('Jour', 'Jou', 'Day', 'Día')),
                       items: [
                         const DropdownMenuItem<int?>(
                             value: null, child: Text('—')),
-                        for (var d = 1; d <= 31; d++)
+                        for (var d = 1; d <= maxDay; d++)
                           DropdownMenuItem<int?>(value: d, child: Text('$d')),
                       ],
                       onChanged: _loading
                           ? null
                           : (v) => setState(() {
+                                _birthdayDirty = true;
                                 _bDay = v;
                                 if (v == null) _bMonth = null;
                               }),
@@ -1065,6 +1191,8 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                   Expanded(
                     flex: 2,
                     child: DropdownButtonFormField<int?>(
+                      key: ValueKey(
+                          'bmonth-$_bMonth-${AppSettings.instance.language.value}'),
                       initialValue: _bMonth,
                       dropdownColor: field,
                       style: TextStyle(color: fg, fontSize: 16),
@@ -1075,32 +1203,26 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                         for (var m = 1; m <= 12; m++)
                           DropdownMenuItem<int?>(
                             value: m,
-                            child: Text(const [
-                              'janvier',
-                              'février',
-                              'mars',
-                              'avril',
-                              'mai',
-                              'juin',
-                              'juillet',
-                              'août',
-                              'septembre',
-                              'octobre',
-                              'novembre',
-                              'décembre',
-                            ][m - 1]),
+                            child: Text(
+                                m - 1 < months.length ? months[m - 1] : '$m'),
                           ),
                       ],
                       onChanged: _loading
                           ? null
                           : (v) => setState(() {
+                                _birthdayDirty = true;
                                 _bMonth = v;
-                                if (v == null) _bDay = null;
+                                if (v == null) {
+                                  _bDay = null;
+                                } else if (_bDay != null) {
+                                  _bDay = _clampDay(_bDay!, v);
+                                }
                               }),
                     ),
                   ),
                 ],
-              ),
+                );
+              }),
               const SizedBox(height: 8),
               Text(
                 kenTr4('Jour et mois seulement, sans année.', 'Jou ak mwa sèlman, san ane.', 'Day and month only, no year.', 'Solo día y mes, sin año.'),
@@ -1582,7 +1704,10 @@ class _LanguagePageState extends State<LanguagePage> with _SubPageMixin {
   }
 }
 
-/// Tèm Clair / Sombre, sou sèvè a.
+/// Tèm: yon sèl sous seleksyon an (`AppSettings.choice`), 5 mòd
+/// yo (Clair/Sombre/OLED/Konfò Je/Orè) pase menm chemen an:
+/// aplike lokalman touswit, sove `theme_mode` sou sèvè a, rollback
+/// konplè si sèvè a refize. Pa gen 2 koche an menm tan ankò.
 class ThemePage extends StatefulWidget {
   const ThemePage({super.key, required this.dark});
 
@@ -1595,104 +1720,197 @@ class ThemePage extends StatefulWidget {
 class _ThemePageState extends State<ThemePage> with _SubPageMixin {
   bool _saving = false;
 
+  // Koulè paj la swiv eta reyèl la, pa valè yo te pase a: chwazi
+  // Sombre/OLED/Orè chanje paj sa a menm moman an.
   @override
-  bool get dark => widget.dark;
+  bool get dark => AppSettings.instance.dark.value;
 
-  Widget _extraOption(BuildContext context, String label, String mode) {
-    final settings = AuthService.instance.settings;
-    final selected = settings['theme_mode'] == mode;
-    return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Material(
-            color: field,
-            borderRadius: BorderRadius.circular(20),
-            child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-          onTap: () async {
-            if (mode == 'konfo') {
-                    var size =
-                        (settings['konfo_size'] as num?)?.toDouble() ?? 16;
-                    final ok = await showModalBottomSheet<bool>(
-                        context: context,
-                        backgroundColor:
-                            dark ? const Color(0xFF17171B) : Colors.white,
-                        shape: const RoundedRectangleBorder(
-                            borderRadius: BorderRadius.vertical(
-                                top: Radius.circular(28))),
-                        builder: (ctx) => StatefulBuilder(
-                            builder: (ctx, setLocal) => SafeArea(
-                                child: Padding(
-                                    padding: const EdgeInsets.all(22),
-                                    child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          Text(kenTr4('👁️ Confort des yeux', '👁️ Konfò Je', '👁️ Eye comfort', '👁️ Confort visual'),
-                                              style: TextStyle(
-                                                  fontFamily: 'serif',
-                                                  fontSize: 20,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: fg)),
-                      const SizedBox(height: 14),
-                                          Text(kenTr4('Aperçu — Ken Messenger', 'Apèsi — Ken Messenger', 'Preview — Ken Messenger', 'Vista previa — Ken Messenger'),
-                                              style: TextStyle(
-                                                  color: fg,
-                                                  fontSize: size,
-                                                  height: 1.4)),
-                                          Slider(
-                                              value: size,
-                                              min: 13,
-                                              max: 20,
-                                              divisions: 7,
-                                              onChanged: (v) =>
-                                                  setLocal(() => size = v)),
-                                          FilledButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, true),
-                                              child: Text(kenTr4('Enregistrer', 'Anrejistre', 'Save', 'Guardar'))),
-                    ])))));
-              if (ok != true) return;
-                    await AuthService.instance
-                        .saveSettings({'theme_mode': mode, 'konfo_size': size});
-            } else if (mode == 'ore') {
-              final now = DateTime.now();
-              final isDay = now.hour >= 7 && now.hour < 19;
-              AppSettings.instance.dark.value = !isDay;
-                    await AuthService.instance.saveSettings({
-                      'theme_mode': mode,
-                      'dark': !isDay,
-                      'ore_day': 7,
-                      'ore_night': 19
-                    });
-            } else {
-              AppSettings.instance.dark.value = true;
-                    await AuthService.instance
-                        .saveSettings({'theme_mode': mode, 'dark': true});
-            }
-            if (context.mounted) snack(context, '✓ $label');
-          },
-                child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 18),
-            child: Row(children: [
-                      Expanded(
-                          child: Text(label,
-                              style: TextStyle(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: fg))),
-                      if (selected)
-                        const Icon(Icons.check_circle_rounded,
-                            color: Color(0xFF2563EB), size: 24),
-            ])))));
+  static String _modeName(ThemeChoice choice) => switch (choice) {
+        ThemeChoice.light => 'light',
+        ThemeChoice.dark => 'dark',
+        ThemeChoice.oled => 'oled',
+        ThemeChoice.konfo => 'konfo',
+        ThemeChoice.ore => 'ore',
+      };
+
+  /// Aplike + sove yon chwa. [extra] = kle anplis pou sèvè a
+  /// (`konfo_size`, `ore_day`/`ore_night`). Si save la echwe,
+  /// choice/konfoSize/oreDay/oreNight retounen jan yo te ye a.
+  Future<bool> _select(
+    ThemeChoice choice, {
+    Map<String, dynamic> extra = const {},
+  }) async {
+    if (_saving) return false;
+    final settings = AppSettings.instance;
+    final prevChoice = settings.choice.value;
+    final prevKonfo = settings.konfoSize.value;
+    final prevKonfoDark = settings.konfoDark.value;
+    final prevDay = settings.oreDay.value;
+    final prevNight = settings.oreNight.value;
+    setState(() => _saving = true);
+    settings.applyChoice(choice);
+    try {
+      await AuthService.instance.saveSettings({
+        'theme_mode': _modeName(choice),
+        // Foto konpatibilite pou ansyen vèsyon yo, sof Orè: `dark`
+        // Orè a chanje ak lè a, li pa dwe jele sou sèvè a.
+        if (choice != ThemeChoice.ore) 'dark': settings.dark.value,
+        ...extra,
+      });
+    } catch (_) {
+      settings.konfoSize.value = prevKonfo;
+      settings.konfoDark.value = prevKonfoDark;
+      settings.oreDay.value = prevDay;
+      settings.oreNight.value = prevNight;
+      settings.applyChoice(prevChoice);
+      if (mounted) {
+        setState(() => _saving = false);
+        snack(context, AppSettings.instance.t('error'));
+      }
+      return false;
+    }
+    if (mounted) setState(() => _saving = false);
+    return true;
+  }
+
+  Future<void> _pickKonfo(String label) async {
+    if (_saving) return;
+    final settings = AppSettings.instance;
+    final prevChoice = settings.choice.value;
+    final prevSize = settings.konfoSize.value;
+    final prevKonfoDark = settings.konfoDark.value;
+    // Baz Clair/Sombre a: sa w te ye anvan w antre nan Konfò a.
+    final baseDark = prevChoice == ThemeChoice.konfo
+        ? prevKonfoDark
+        : settings.dark.value;
+    var size = prevSize.clamp(13.0, 20.0);
+    // Live: slider a aplike gwosè a nan tout app la pandan w ap
+    // glise l (pa sèlman yon liy apèsi). Anile = rollback.
+    settings.konfoSize.value = size;
+    settings.applyChoice(ThemeChoice.konfo, konfoDark: baseDark);
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: dark ? const Color(0xFF17171B) : Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                    kenTr4('👁️ Confort des yeux', '👁️ Konfò Je',
+                        '👁️ Eye comfort', '👁️ Confort visual'),
+                    style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: fg)),
+                const SizedBox(height: 14),
+                Text(
+                    kenTr4('Aperçu — Ken Messenger', 'Apèsi — Ken Messenger',
+                        'Preview — Ken Messenger',
+                        'Vista previa — Ken Messenger'),
+                    style: TextStyle(color: fg, fontSize: size, height: 1.4)),
+                Slider(
+                  value: size,
+                  min: 13,
+                  max: 20,
+                  divisions: 7,
+                  onChanged: (v) {
+                    setLocal(() => size = v);
+                    settings.konfoSize.value = v;
+                    settings.applyChoice(ThemeChoice.konfo,
+                        konfoDark: baseDark);
+                  },
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(
+                      kenTr4('Enregistrer', 'Anrejistre', 'Save', 'Guardar')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (ok != true) {
+      settings.konfoSize.value = prevSize;
+      settings.konfoDark.value = prevKonfoDark;
+      settings.applyChoice(prevChoice);
+      setState(() {});
+      return;
+    }
+    // _select li prev la apati eta aktyèl la (deja konfo): si save
+    // la echwe, nou remete ansyen chwa/gwosè a nou menm.
+    final saved = await _select(ThemeChoice.konfo, extra: {
+      'konfo_size': settings.konfoSize.value,
+      'konfo_dark': baseDark,
+    });
+    if (!saved && mounted) {
+      settings.konfoSize.value = prevSize;
+      settings.konfoDark.value = prevKonfoDark;
+      settings.applyChoice(prevChoice);
+      setState(() {});
+    } else if (mounted) {
+      snack(context, '✓ $label');
+    }
+  }
+
+  Future<void> _pickOre(String label) async {
+    if (_saving) return;
+    final settings = AppSettings.instance;
+    final day = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: settings.oreDay.value.clamp(0, 23), minute: 0),
+      helpText: kenTr4('Clair à partir de', 'Klè apati', 'Light from',
+          'Claro desde'),
+    );
+    if (day == null || !mounted) return;
+    final night = await showTimePicker(
+      context: context,
+      initialTime:
+          TimeOfDay(hour: settings.oreNight.value.clamp(0, 23), minute: 0),
+      helpText: kenTr4('Sombre à partir de', 'Sonm apati', 'Dark from',
+          'Oscuro desde'),
+    );
+    if (night == null || !mounted) return;
+    final prevDay = settings.oreDay.value;
+    final prevNight = settings.oreNight.value;
+    settings.oreDay.value = day.hour;
+    settings.oreNight.value = night.hour;
+    final saved = await _select(ThemeChoice.ore, extra: {
+      'ore_day': day.hour,
+      'ore_night': night.hour,
+    });
+    if (!saved && mounted) {
+      // _select deja remete prev li a (nouvo lè yo): remete vre
+      // ansyen lè yo epi re-derive si nou te deja an Orè.
+      settings.oreDay.value = prevDay;
+      settings.oreNight.value = prevNight;
+      settings.applyChoice(settings.choice.value);
+      setState(() {});
+    } else if (mounted) {
+      snack(context, '✓ $label');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
-    Widget option(String label, bool value, IconData icon) {
-      final selected = dark == value;
+    Widget option({
+      required ThemeChoice choice,
+      required String label,
+      required IconData icon,
+      required bool selected,
+      String? subtitle,
+      required Future<void> Function() onTap,
+    }) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
@@ -1700,44 +1918,42 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
-            onTap: _saving
-                ? null
-                : () async {
-                    setState(() => _saving = true);
-                    final previous = AppSettings.instance.dark.value;
-                    AppSettings.instance.dark.value = value;
-                    try {
-                      await AuthService.instance.saveSettings({'dark': value});
-                    } catch (_) {
-                      AppSettings.instance.dark.value = previous;
-                      if (!context.mounted) return;
-                      setState(() => _saving = false);
-                      snack(context, t('error'));
-                      return;
-                    }
-                    if (!context.mounted) return;
-                    safePop(context);
-                  },
+            onTap: _saving ? null : onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
               child: Row(
                 children: [
                   Icon(icon, color: fg, size: 23),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w600,
-                        color: fg,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600,
+                            color: fg,
+                          ),
+                        ),
+                        if (subtitle != null)
+                          Text(subtitle,
+                              style: TextStyle(fontSize: 13, color: sub)),
+                      ],
                     ),
                   ),
-                  if (selected)
+                  if (_saving && selected)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    )
+                  else if (selected)
                     const Icon(
                       Icons.check_circle_rounded,
-                      color: Colors.black,
+                      color: Color(0xFF2563EB),
                       size: 24,
                     ),
                 ],
@@ -1748,19 +1964,82 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
       );
     }
 
-    return scaffold(
-      context,
-      t('theme'),
-      Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          children: [
-            option(t('light'), false, Icons.light_mode_rounded),
-            option(t('dark'), true, Icons.dark_mode_rounded),
-            _extraOption(context, kenTr4('⬛ Vrai Noir OLED', '⬛ Nwa OLED Vre', '⬛ True Black OLED', '⬛ Negro OLED real'), 'oled'),
-            _extraOption(context, kenTr4('👁️ Confort des yeux', '👁️ Konfò Je', '👁️ Eye comfort', '👁️ Confort visual'), 'konfo'),
-            _extraOption(context, kenTr4('🌅 Horaire automatique', '🌅 Orè Otomatik', '🌅 Automatic schedule', '🌅 Horario automático'), 'ore'),
-          ],
+    String hourLabel(int h) =>
+        '${h.clamp(0, 23).toString().padLeft(2, '0')}:00';
+
+    return ValueListenableBuilder<ThemeChoice>(
+      valueListenable: AppSettings.instance.choice,
+      builder: (context, choice, _) => scaffold(
+        context,
+        t('theme'),
+        Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            children: [
+              option(
+                choice: ThemeChoice.light,
+                label: t('light'),
+                icon: Icons.light_mode_rounded,
+                selected: choice == ThemeChoice.light,
+                onTap: () async {
+                  if (await _select(ThemeChoice.light) && context.mounted) {
+                    safePop(context);
+                  }
+                },
+              ),
+              option(
+                choice: ThemeChoice.dark,
+                label: t('dark'),
+                icon: Icons.dark_mode_rounded,
+                selected: choice == ThemeChoice.dark,
+                onTap: () async {
+                  if (await _select(ThemeChoice.dark) && context.mounted) {
+                    safePop(context);
+                  }
+                },
+              ),
+              option(
+                choice: ThemeChoice.oled,
+                label: kenTr4('⬛ Vrai Noir OLED', '⬛ Nwa OLED Vre',
+                    '⬛ True Black OLED', '⬛ Negro OLED real'),
+                icon: Icons.contrast_rounded,
+                selected: choice == ThemeChoice.oled,
+                onTap: () async {
+                  final label = kenTr4('⬛ Vrai Noir OLED', '⬛ Nwa OLED Vre',
+                      '⬛ True Black OLED', '⬛ Negro OLED real');
+                  if (await _select(ThemeChoice.oled) && context.mounted) {
+                    snack(context, '✓ $label');
+                  }
+                },
+              ),
+              option(
+                choice: ThemeChoice.konfo,
+                label: kenTr4('👁️ Confort des yeux', '👁️ Konfò Je',
+                    '👁️ Eye comfort', '👁️ Confort visual'),
+                icon: Icons.visibility_outlined,
+                selected: choice == ThemeChoice.konfo,
+                subtitle: choice == ThemeChoice.konfo
+                    ? '${AppSettings.instance.konfoSize.value.round()}'
+                    : null,
+                onTap: () => _pickKonfo(kenTr4('👁️ Confort des yeux',
+                    '👁️ Konfò Je', '👁️ Eye comfort', '👁️ Confort visual')),
+              ),
+              option(
+                choice: ThemeChoice.ore,
+                label: kenTr4('🌅 Horaire automatique', '🌅 Orè Otomatik',
+                    '🌅 Automatic schedule', '🌅 Horario automático'),
+                icon: Icons.schedule_rounded,
+                selected: choice == ThemeChoice.ore,
+                subtitle: choice == ThemeChoice.ore
+                    ? '${hourLabel(AppSettings.instance.oreDay.value)} – '
+                        '${hourLabel(AppSettings.instance.oreNight.value)}'
+                    : null,
+                onTap: () => _pickOre(kenTr4('🌅 Horaire automatique',
+                    '🌅 Orè Otomatik', '🌅 Automatic schedule',
+                    '🌅 Horario automático')),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -36,6 +36,26 @@ class MainActivity : FlutterActivity() {
     // pou nouvo preview a kanpe ansyen an.
     private var previewRingtone: Ringtone? = null
     private var screenCaptureCallback: Any? = null
+    // Deep-link QR a: lyen kenmessenger://user/<uuid> ki te
+    // louvri app la (oswa ki rive pandan l louvri). Dart li l
+    // yon sèl fwa pa initialLink, apre onLink pran relè a.
+    private var pendingDeepLink: String? = null
+    private var deepLinkChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        pendingDeepLink = intent?.dataString
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = intent.dataString ?: return
+        pendingDeepLink = link
+        // Si Dart deja koute, voye l touswit; sinon li rete
+        // pending pou initialLink la pran l.
+        deepLinkChannel?.invokeMethod("onLink", link)
+    }
 
     override fun onResume() {
         super.onResume()
@@ -75,6 +95,22 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Deep-link QR a vè Dart: initialLink retounen lyen ki
+        // te louvri app la epi efase l (yon sèl fwa); onLink
+        // (Kotlin -> Dart) voye lyen ki rive app la deja louvri.
+        deepLinkChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "ken_messenger/deep_link"
+        )
+        deepLinkChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "initialLink") {
+                val link = pendingDeepLink
+                pendingDeepLink = null
+                result.success(link)
+            } else {
+                result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ken_messenger/share")
             .setMethodCallHandler { call, result ->
                 if (call.method == "shareImage") {

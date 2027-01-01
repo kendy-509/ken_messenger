@@ -2678,19 +2678,16 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   VideoPlayerController? _nextVideo;
   String? _nextVideoItemId;
 
-  /// URL rezoud videyo prechaje a (null si l soti nan kach
-  /// disk la): lè yo gade l vre, nou telechaje l nan
-  /// OfflineMediaCache apati URL sa a.
-  String? _nextVideoUrl;
 
   /// Id statut videyo/vokal ki pa nan kach epi ki pa ka chaje
   /// (offline): mesaj « Hors ligne » + Réessayer parèt, epi
   /// timer a kontinye olye l bloke sou yon spinner.
   String? _offlineMediaItemId;
 
-  /// Telechajman kach an kou (kle status-<id>): evite 2
-  /// telechajman menm fichye a an menm tan (menm .tmp a).
-  final Set<String> _mediaDownloadsInFlight = {};
+  /// Telechajman kach an kou (kle status-<id>): yon sèl
+  /// telechajman pa statut, tout apèlan pataje menm Future a
+  /// (download-first pwen 10, pa streaming + telechajman).
+  final Map<String, Future<File?>> _mediaDownloadsInFlight = {};
   AudioPlayer? _audio;
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
@@ -2836,15 +2833,20 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     );
   }
 
-  /// Gade online = telechaje nan kach la an background pou
-  /// re-gade offline. Yon sèl telechajman pa statut alafwa.
-  void _downloadStatusMedia(StatusItem item, String resolvedUrl) {
+  /// Download-first (pwen 10): telechaje fichye a nan kach la
+  /// AN PREMYE, apre jwe fichye lokal la — yon sèl telechajman,
+  /// pa streaming ExoPlayer + telechajman konplè an paralèl
+  /// (2x done mobil). Dedupe pa statut: preload + lekti a
+  /// pataje menm telechajman an.
+  Future<File?> _ensureStatusMedia(StatusItem item, String resolvedUrl) {
     final uid = StatusService.instance.myId ?? '';
-    if (uid.isEmpty || resolvedUrl.isEmpty) return;
+    if (uid.isEmpty || resolvedUrl.isEmpty) {
+      return Future<File?>.value(null);
+    }
     final key = _statusMediaKey(item);
-    if (!_mediaDownloadsInFlight.add(key)) return;
-    unawaited(
-      OfflineMediaCache.instance
+    return _mediaDownloadsInFlight.putIfAbsent(
+      key,
+      () => OfflineMediaCache.instance
           .download(uid, item.kind, key, resolvedUrl,
               extension: _statusMediaExtension(item))
           .whenComplete(() => _mediaDownloadsInFlight.remove(key)),
@@ -2886,25 +2888,22 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       _nextVideo?.dispose();
       _nextVideoItemId = item.id;
       _nextVideo = null;
-      _nextVideoUrl = null;
       unawaited(() async {
         try {
-          // Kach an premye: san resolve, san rezo.
-          final cached = await _cachedStatusMedia(item);
-          if (!mounted || _nextVideoItemId != item.id) return;
-          VideoPlayerController controller;
-          if (cached != null) {
-            controller = VideoPlayerController.file(cached);
-          } else {
+          // Download-first (pwen 10): kach la an premye, sinon
+          // telechaje nan kach la (yon sèl telechajman, pataje
+          // ak lekti a), apre kontwolè FICHYE a prepare an poz.
+          var file = await _cachedStatusMedia(item);
+          if (file == null) {
             final resolved =
                 await R2MediaService.instance.resolve(item.mediaUrl);
-            if (!mounted || _nextVideoItemId != item.id || resolved == null) {
-              return;
-            }
-            _nextVideoUrl = resolved;
-            controller =
-                VideoPlayerController.networkUrl(Uri.parse(resolved));
+            if (resolved == null) return;
+            file = await _ensureStatusMedia(item, resolved);
           }
+          if (!mounted || _nextVideoItemId != item.id || file == null) {
+            return;
+          }
+          final controller = VideoPlayerController.file(file);
           _nextVideo = controller;
           await controller.initialize();
           await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
@@ -2976,18 +2975,12 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _preloadNext();
     if (item.kind == 'video' && item.mediaUrl != null) {
       final prepared = _nextVideoItemId == item.id ? _nextVideo : null;
-      final preparedUrl = _nextVideoItemId == item.id ? _nextVideoUrl : null;
       if (prepared != null) {
         _nextVideo = null;
         _nextVideoItemId = null;
-        _nextVideoUrl = null;
       }
       VideoPlayerController? controller = prepared;
-      if (controller != null) {
-        // Yo gade l vre kounya: si l te prepare apati rezo a,
-        // telechaje l nan kach la pou offline.
-        if (preparedUrl != null) _downloadStatusMedia(item, preparedUrl);
-      } else {
+      if (controller == null) {
         // Kach an premye, san resolve: offline li jwe dirèk.
         final cached = await _cachedStatusMedia(item);
         if (!mounted || itemSeq != _itemSeq) return;
@@ -3003,9 +2996,14 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
             _offlineMediaItemId = item.id;
             if (mounted) setState(() {});
           } else {
-            _downloadStatusMedia(item, resolved);
-            controller =
-                VideoPlayerController.networkUrl(Uri.parse(resolved));
+            // Download-first: yon sèl telechajman, apre fichye
+            // lokal la jwe. Fallback streaming SÈLMAN si
+            // telechajman an echwe (pa an paralèl, pwen 10).
+            final file = await _ensureStatusMedia(item, resolved);
+            if (!mounted || itemSeq != _itemSeq) return;
+            controller = file != null
+                ? VideoPlayerController.file(file)
+                : VideoPlayerController.networkUrl(Uri.parse(resolved));
           }
         }
       }
@@ -3031,8 +3029,12 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
           final resolved =
               await R2MediaService.instance.resolve(item.mediaUrl);
           if (resolved != null && mounted && itemSeq == _itemSeq) {
-            _downloadStatusMedia(item, resolved);
-            await audio.play(UrlSource(resolved));
+            // Download-first vokal la tou (pwen 10).
+            final file = await _ensureStatusMedia(item, resolved);
+            if (!mounted || itemSeq != _itemSeq) return;
+            await audio.play(file != null
+                ? DeviceFileSource(file.path)
+                : UrlSource(resolved));
           } else if (mounted && itemSeq == _itemSeq) {
             _markOfflineMedia(item, itemSeq);
           }
@@ -3122,8 +3124,11 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
         _markOfflineMedia(item, itemSeq);
         return;
       }
-      _downloadStatusMedia(item, resolved);
-      final fresh = VideoPlayerController.networkUrl(Uri.parse(resolved));
+      final file = await _ensureStatusMedia(item, resolved);
+      if (!mounted || itemSeq != _itemSeq) return;
+      final fresh = file != null
+          ? VideoPlayerController.file(file)
+          : VideoPlayerController.networkUrl(Uri.parse(resolved));
       _video = fresh;
       controller.removeListener(onChanged);
       unawaited(controller.dispose());

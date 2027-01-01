@@ -15,6 +15,7 @@ import 'auth_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
 import 'offline_cache.dart';
+import 'offline_actions.dart';
 import 'offline_media_cache.dart';
 import 'push_service.dart';
 import 'shared_stream.dart';
@@ -72,6 +73,8 @@ class ChatMessage {
     this.viewOnceOpenedAt,
     this.forwarded = false,
     this.expiresAt,
+    this.forwardSourceRef,
+    this.forwardSourceId,
   });
 
   final String id;
@@ -132,6 +135,14 @@ class ChatMessage {
 
   /// Pwen 5: mesaj transfere bay yon lot moun.
   final bool forwarded;
+
+  /// Forward medya an atant (pwen 6): ref R2 ORIJINAL la, mare
+  /// ak ansyen diskisyon an. Flush la telechaje l epi re-upload
+  /// yon KOPI mare ak nouvo diskisyon an — nouvo moun lan pa
+  /// janm resevwa 403 sou ref ansyen an. Sèlman nan kach
+  /// pending la (_forward_source), pa janm sou sèvè a.
+  final String? forwardSourceRef;
+  final String? forwardSourceId;
   final DateTime? expiresAt;
 
   bool get isViewOnceOpened => viewOnce && viewOnceOpenedAt != null;
@@ -171,6 +182,8 @@ class ChatMessage {
       viewOnceOpenedAt: viewOnceOpenedAt,
       forwarded: forwarded,
       expiresAt: expiresAt,
+      forwardSourceRef: forwardSourceRef,
+      forwardSourceId: forwardSourceId,
     );
   }
 
@@ -223,6 +236,8 @@ class ChatMessage {
       viewOnceOpenedAt: viewOnceOpenedAt,
       forwarded: forwarded,
       expiresAt: expiresAt,
+      forwardSourceRef: forwardSourceRef,
+      forwardSourceId: forwardSourceId,
     );
   }
 
@@ -272,6 +287,8 @@ class ChatMessage {
       viewOnceOpenedAt:
           deletedEveryone ? null : parse(row['view_once_opened_at']),
       forwarded: !deletedEveryone && row['forwarded'] == true,
+      forwardSourceRef: row['_forward_source']?.toString(),
+      forwardSourceId: row['_forward_source_id']?.toString(),
       expiresAt: deletedEveryone ? null : parse(row['expires_at']),
       reactions: deletedEveryone
           ? const []
@@ -315,6 +332,8 @@ class ChatMessage {
           'expires_at': expiresAt!.toUtc().toIso8601String(),
         if (localMediaPath != null) '_local_path': localMediaPath,
         if (mediaExtension != null) '_media_ext': mediaExtension,
+        if (forwardSourceRef != null) '_forward_source': forwardSourceRef,
+        if (forwardSourceId != null) '_forward_source_id': forwardSourceId,
         '_reactions': deletedForEveryone
             ? const []
             : [
@@ -330,6 +349,72 @@ class ChatMessage {
 /// - delivered: telefòn lòt la resevwa l vre, delivered_at sèvè (✓✓)
 /// - read: li li l (✓✓ ble)
 /// Prezans « online » la PA janm bay ✓✓: se pa prèv resepsyon.
+
+/// Pwen 14: pakè efasman « Effacer toute la discussion » yo.
+/// 100 id pa pakè: URL verifikasyon an (inFilter) rete lwen
+/// limit 414 la, epi chak pakè verifye apa — ansyen verifikasyon
+/// an te konte TOUT liy efase diskisyon an san range: PostgREST
+/// plafone repons lan a 1000 liy, kidonk yon diskisyon ki gen
+/// plis pase 1000 mesaj te toujou echwe « deleteRefused » apre
+/// yon pati te deja efase (se sa ki te fè bouton an parèt mò).
+List<List<String>> kenClearChunks(List<String> ids, {int size = 100}) => [
+      for (var i = 0; i < ids.length; i += size)
+        ids.skip(i).take(size).toList(),
+    ];
+
+/// Yon pakè pase sèlman si sèvè a kenbe CHAK id pakè a.
+bool kenClearChunkVerified(List<String> chunk, Iterable<String> keptIds) {
+  final kept = keptIds.toSet();
+  return chunk.every(kept.contains);
+}
+
+/// Mesaj ki rete vizib apre efasman pou mwen yo (kach, refresh
+/// ki te kòmanse anvan efasman an, aperçu): okenn resirèksyon.
+List<ChatMessage> kenWithoutDeletedForMe(
+        Iterable<ChatMessage> messages, Set<String> deletedIds) =>
+    [
+      for (final m in messages)
+        if (!deletedIds.contains(m.id)) m,
+    ];
+
+
+/// Pwen 5+11 Aura: fizyone rezilta SELECT aura a nan rezime yo.
+/// Kle absan (RLS/pwofil efase) = kenbe ansyen valè a; kle la
+/// ak null = Aura retire vre, bag la disparèt (clearOtherAuraId).
+List<ConversationSummary> kenMergeAura(
+        List<ConversationSummary> summaries,
+        Map<String, String?> auraById) =>
+    [
+      for (final s in summaries)
+        auraById.containsKey(s.otherId)
+            ? s.copyWith(
+                otherAuraId: auraById[s.otherId],
+                clearOtherAuraId: auraById[s.otherId] == null,
+              )
+            : s,
+    ];
+
+/// RPC ken_summaries la retounen other_aura_id deja? Si wi,
+/// zewo SELECT anplis (menm si valè yo null lejitimman).
+bool kenRpcHasAuraColumn(List<Map<String, dynamic>> rows) =>
+    rows.isEmpty || rows.first.containsKey('other_aura_id');
+
+
+/// Pwen 6: kind ki ka transfere vre. Kat Moments yo
+/// (scratch/letter/promise/checklist/capsule/theme/safe_*/
+/// screenshot) pa nan meni Forward la: yo mare ak diskisyon
+/// orijinal la, transfè a te bay erè brit apre chwa kontak la.
+bool kenForwardableKind(String kind) => const {
+      'text',
+      'contact',
+      'location',
+      'live_location',
+      'photo',
+      'video',
+      'voice',
+      'document',
+    }.contains(kind);
+
 enum TickState { pending, failed, sent, delivered, read }
 
 TickState tickState(ChatMessage message, {bool otherOnline = false}) {
@@ -921,6 +1006,10 @@ class ChatService {
   final Set<String> _openConversationIds = {};
   final Set<String> _supportConvIds = {};
   bool _summariesSynced = false;
+  // Cache Aura kontak yo (TTL 5 min): SELECT background la pa
+  // kouri chak refresh; realtime pwofil la invalidel (pwen 11).
+  final Map<String, String?> _auraCache = {};
+  DateTime? _auraFetchedAt;
   bool _summariesRefreshFailed = false;
 
   /// True apre premye refresh sèvè lis la: ekran vid la pa dwe
@@ -940,8 +1029,15 @@ class ChatService {
   final Map<String, Timer> _deliveredTimers = {};
   final Set<String> _markingReadConvs = {};
 
-  void _ensureCacheOwner(String? uid) {
+  void _ensureCacheOwner(String? uid, {bool force = false}) {
     if (_cacheOwnerId == uid) return;
+    // Pwen 15: sesyon an ka tanporèman null (refresh token,
+    // demaraj) pandan build yo rele cachedWallpaper/cachedHasLock
+    // ak myId: sa pa dwe WIPE kach mesaj/avatar an memwa a —
+    // diskisyon an te vin bul gri skeleton, avatar gri, malgre
+    // kach disk la te bon. Sèl dekoneksyon eksplisit la (force)
+    // oswa yon lòt kont vre ki netwaye.
+    if (uid == null && !force) return;
     _cacheOwnerId = uid;
     _cachedSummaries = null;
     _cachedConvIdByOther.clear();
@@ -961,6 +1057,8 @@ class ChatService {
     _pendingMediaBytes.clear();
     _reactionInFlight.clear();
     _summariesSynced = false;
+    _auraCache.clear();
+    _auraFetchedAt = null;
     _summariesRefreshFailed = false;
     _summariesShared?.reset();
     _summariesShared = null;
@@ -1230,6 +1328,7 @@ class ChatService {
   Future<void> preloadCache() async {
     final uid = myId;
     if (uid == null) return;
+    _registerOfflineChatActions();
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
     // Avatar lis la an background: premye afichaj la enstantane
@@ -1281,7 +1380,7 @@ class ChatService {
           'other_is_admin': s.otherIsAdmin,
         },
     ];
-    _ensureCacheOwner(null);
+    _ensureCacheOwner(null, force: true);
     if (uid != null) {
       await OfflineMediaCache.instance.clearUser(uid);
       await OfflineCache.instance.stripToHomePhotos(uid, skeleton);
@@ -1318,7 +1417,9 @@ class ChatService {
           'media_url': mediaUrl ?? message.mediaUrl,
         if (message.kind == 'video')
           'media_start_ms': mediaStartMs ?? message.mediaStartMs,
-        if (message.kind == 'video' || message.kind == 'voice')
+        if (message.kind == 'video' ||
+            message.kind == 'voice' ||
+            message.kind == 'document')
           'duration_ms': message.durationMs,
         'reply_to': message.replyToId,
         if (message.statusId != null) 'status_id': message.statusId,
@@ -1399,6 +1500,66 @@ class ChatService {
     }
   }
 
+  /// Telechaje medya orijinal forward la epi monte kopi a nan
+  /// nouvo diskisyon an. Retounen nouvo ref R2 a.
+  Future<String> _reuploadForwardedMedia(ChatMessage message) async {
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    final ext = message.mediaExtension ?? 'bin';
+    final contentType = switch (message.kind) {
+      'photo' => 'image/jpeg',
+      'video' => 'video/mp4',
+      'document' => documentContentType(ext),
+      _ => 'audio/mp4',
+    };
+    // 1) Kach lokal la an premye (zewo done anplis si l la).
+    File? local;
+    if ((message.kind == 'voice' || message.kind == 'video') &&
+        message.forwardSourceId != null) {
+      local = await OfflineMediaCache.instance.cachedFile(
+          uid, message.kind, message.forwardSourceId!,
+          extension: ext);
+    }
+    if (local == null && message.kind == 'photo') {
+      local = await CachedImageCache.cachedFile(message.forwardSourceRef!);
+    }
+    if (local != null && await local.exists() && await local.length() > 0) {
+      return _uploadMediaFile(local, ext, contentType,
+          conversationId: message.conversationId, messageId: message.id);
+    }
+    // 2) Resolve + telechaje orijinal la, monte kopi a.
+    final resolved =
+        await R2MediaService.instance.resolve(message.forwardSourceRef);
+    if (resolved == null || resolved.isEmpty) {
+      throw StateError(AppSettings.instance.t('mediaNotFound'));
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = await client.getUrl(Uri.parse(resolved));
+      final response =
+          await request.close().timeout(const Duration(seconds: 60));
+      if (response.statusCode != 200) {
+        await response.drain<void>();
+        throw StateError(AppSettings.instance.t('mediaNotFound'));
+      }
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        bytes.addAll(chunk);
+        if (bytes.length > maxVideoBytes) {
+          throw const FormatException('videoTooLarge');
+        }
+      }
+      if (bytes.isEmpty) {
+        throw StateError(AppSettings.instance.t('mediaNotFound'));
+      }
+      return await _uploadMedia(bytes, ext, contentType,
+          conversationId: message.conversationId, messageId: message.id);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<Map<String, dynamic>?> _trySendPending(ChatMessage message) async {
     try {
       await _ensureKindCompanionRows(message);
@@ -1427,6 +1588,18 @@ class ChatService {
         );
       }
       int? effectiveStartMs;
+      if (message.forwardSourceRef != null &&
+          (message.kind == 'photo' ||
+              message.kind == 'video' ||
+              message.kind == 'voice' ||
+              message.kind == 'document')) {
+        // Forward medya (pwen 6): telechaje orijinal la (kach
+        // lokal an premye, sinon resolve R2), re-upload KOPI a
+        // mare ak nouvo diskisyon an. Echèk rezo = rete an
+        // atant (isRetryableSendError anba a), pa bul kraze.
+        mediaUrl = await _reuploadForwardedMedia(message);
+        effectiveStartMs = message.mediaStartMs;
+      }
       if ((message.kind == 'photo' ||
               message.kind == 'video' ||
               message.kind == 'voice' ||
@@ -1533,7 +1706,14 @@ class ChatService {
   /// net la tounen. Chak siksè retire ti revèy la epi mete tik yo.
   Future<void> flushPending() async {
     final uid = myId;
-    if (uid == null || _flushingPending || _pendingMessages.isEmpty) return;
+    if (uid == null || _flushingPending) return;
+    if (_pendingMessages.isEmpty) {
+      // Aksyon offline yo (reyaksyon/edit/delete/block) pati
+      // menm san mesaj an atant (Vag 1 ekip Offline).
+      _registerOfflineChatActions();
+      unawaited(OfflineActions.instance.flush(uid));
+      return;
+    }
     _flushingPending = true;
     try {
       for (final message in List<ChatMessage>.from(_pendingMessages)) {
@@ -1568,6 +1748,9 @@ class ChatService {
     } finally {
       _flushingPending = false;
       _schedulePendingRetry();
+      // Mesaj yo anvan aksyon yo (depandans), apre aksyon yo.
+      _registerOfflineChatActions();
+      unawaited(OfflineActions.instance.flush(uid));
     }
   }
 
@@ -1843,6 +2026,7 @@ class ChatService {
     final uid = myId;
     _ensureCacheOwner(uid);
     if (uid == null) return;
+    _registerOfflineChatActions();
     AuthService.instance.startProfilesRealtime();
     PushService.onPushReceived = onPushReceived;
     if (!_profileListenerOn) {
@@ -2006,15 +2190,19 @@ class ChatService {
           () {
             final photo = row['photo_url']?.toString();
             final name = row['display_name']?.toString();
+            // Sèlman si kle a la: yon update foto/non san
+            // aura_id pa dwe efase bag la (pwen 5).
+            final hasAura = row.containsKey('aura_id');
             final aura = row['aura_id']?.toString();
+            if (hasAura) _auraCache[id] = aura;
             if ((photo != null && photo != s.otherPhotoUrl) ||
-                aura != s.otherAuraId ||
+                (hasAura && aura != s.otherAuraId) ||
                 (name != null && name.isNotEmpty && name != s.otherName)) {
               changed = true;
               return s.copyWith(
                 otherPhotoUrl: photo ?? s.otherPhotoUrl,
-                otherAuraId: aura,
-                clearOtherAuraId: aura == null,
+                otherAuraId: hasAura ? aura : s.otherAuraId,
+                clearOtherAuraId: hasAura && aura == null,
                 otherName:
                     (name != null && name.isNotEmpty) ? name : s.otherName,
               );
@@ -2160,6 +2348,44 @@ class ChatService {
       }
     }
 
+    // Aura an background (pwen 11): lis la emèt AN PREMYE, SELECT
+    // la apre; si yon bag chanje, dezyèm emisyon an sèlman manyen
+    // bag la (diferansyasyon an anpeche flash/reòganizasyon).
+    void fetchAuraInBackground(List<ConversationSummary> base) {
+      if (!isDirect || base.isEmpty) return;
+      final fresh = _auraFetchedAt != null &&
+          DateTime.now().difference(_auraFetchedAt!) <
+              const Duration(minutes: 5);
+      if (fresh) {
+        final merged = kenMergeAura(current ?? base, _auraCache);
+        if (!closed) emit(merged);
+        return;
+      }
+      unawaited(() async {
+        try {
+          final ids = base.map((s) => s.otherId).toSet().toList();
+          final auraById = <String, String?>{};
+          for (final chunk in kenClearChunks(ids)) {
+            final auraRows = await _client
+                .from('profiles')
+                .select('id, aura_id')
+                .inFilter('id', chunk)
+                .timeout(const Duration(seconds: 6));
+            for (final r in auraRows as List) {
+              auraById[(r as Map)['id'].toString()] =
+                  r['aura_id']?.toString();
+            }
+          }
+          if (closed) return;
+          _auraCache.addAll(auraById);
+          _auraFetchedAt = DateTime.now();
+          emit(kenMergeAura(current ?? base, auraById));
+        } catch (_) {
+          // Kolòn aura_id poko la / offline: lis la rete nòmal.
+        }
+      }());
+    }
+
     Future<void> refresh() async {
       if (closed) return;
       if (refreshing) {
@@ -2183,27 +2409,12 @@ class ChatService {
           var summaries = [
             for (final row in list) _summaryFromRpcRow(row, names),
           ];
-          // Aura kontak yo: RPC a pa retounen aura_id — yon ti
-          // rekèt apa pwoteje, san li lis la kontinye nòmal.
-          if (isDirect && summaries.any((s) => s.otherAuraId == null)) {
-            try {
-              final auraRows = await _client
-                  .from('profiles')
-                  .select('id, aura_id')
-                  .inFilter('id',
-                      summaries.map((s) => s.otherId).toSet().toList())
-                  .timeout(const Duration(seconds: 6));
-              final auraById = <String, String?>{
-                for (final r in auraRows as List)
-                  (r as Map)['id'].toString(): r['aura_id']?.toString(),
-              };
-              summaries = [
-                for (final s in summaries)
-                  s.copyWith(otherAuraId: auraById[s.otherId]),
-              ];
-            } catch (_) {
-              // Kolòn aura_id poko la / offline: san bag, lis nòmal.
-            }
+          // Aura (pwen 11): si RPC a retounen other_aura_id,
+          // zewo SELECT. Sinon lis la emèt an premye epi SELECT
+          // la kouri an background (pa janm bloke emisyon an).
+          final needAura = isDirect && !kenRpcHasAuraColumn(list);
+          if (needAura && _auraCache.isNotEmpty) {
+            summaries = kenMergeAura(summaries, _auraCache);
           }
           sortSummaries(summaries);
           if (isDirect &&
@@ -2224,6 +2435,7 @@ class ChatService {
           final firstSync = isDirect && !_summariesSynced;
           if (isDirect) _summariesSynced = true;
           emit(summaries, force: firstSync);
+          if (needAura) fetchAuraInBackground(summaries);
           return;
         } catch (e) {
           // Offline/rezo fèb: kach la rete afiche, pa lanse 4 lòt
@@ -2238,10 +2450,23 @@ class ChatService {
               .eq('kind', kind)
               .or('user_low.eq.$uid,user_high.eq.$uid')
               .order('last_message_at', ascending: false),
-          _client
-              .from('message_deletions')
-              .select('message_id')
-              .eq('user_id', uid),
+          // Paginé: san range, PostgREST plafone a 1000 liy epi
+          // efasman ki depase yo te resisite nan aperçu a (pwen 14).
+          () async {
+            final all = <dynamic>[];
+            const pageSize = 1000;
+            for (var from = 0;; from += pageSize) {
+              final rows = await _client
+                  .from('message_deletions')
+                  .select('message_id')
+                  .eq('user_id', uid)
+                  .order('message_id', ascending: true)
+                  .range(from, from + pageSize - 1);
+              all.addAll(rows);
+              if (rows.length < pageSize) break;
+            }
+            return all;
+          }(),
           _client
               .from('chat_settings')
               .select('conversation_id, archived, pinned, deleted_at')
@@ -2290,9 +2515,10 @@ class ChatService {
             )
             .toSet()
             .toList();
+        // Pa clear(): yon repons pasyèl pa dwe efase efasman
+        // lokal ki poko konfime yo (resirèksyon aperçu, pwen 14).
         _deletedForMeIds
-          ..clear()
-          ..addAll(deletionRows.map((r) => r['message_id'].toString()));
+            .addAll(deletionRows.map((r) => r['message_id'].toString()));
         final details = await Future.wait<List<dynamic>>([
           _client
               .from('messages')
@@ -2306,26 +2532,9 @@ class ChatService {
               .inFilter('id', otherIds),
         ]).timeout(const Duration(seconds: 15));
         if (closed) return;
-        // Aura kontak yo (bag Discussions): rekèt apa pwoteje, si
-        // kolòn nan poko la lis la kontinye nòmalman san bag.
-        try {
-          final auraRows = await _client
-              .from('profiles')
-              .select('id, aura_id')
-              .inFilter('id', otherIds)
-              .timeout(const Duration(seconds: 8));
-          final byId = <String, Map<String, dynamic>>{
-            for (final p in details[1]
-                .map((e) => Map<String, dynamic>.from(e as Map)))
-              p['id'].toString(): p,
-          };
-          for (final r in auraRows) {
-            final row = Map<String, dynamic>.from(r as Map);
-            byId[row['id'].toString()]?['aura_id'] = row['aura_id'];
-          }
-          details[1] = byId.values.toList();
-        } catch (_) {}
-        if (closed) return;
+        // Aura fallback la an background apre emisyon an (pwen 11):
+        // ansyen SELECT sekansyèl la te ajoute latans sou chak
+        // refresh san RPC a.
         unawaited(AdminService.instance.loadAdminIds());
         final summaries = buildSummaries(
           conversationRows: conversations,
@@ -2348,6 +2557,7 @@ class ChatService {
         final firstSync = isDirect && !_summariesSynced;
         if (isDirect) _summariesSynced = true;
         emit(summaries, force: firstSync);
+        fetchAuraInBackground(summaries);
       } catch (error) {
         if (isDirect && !_summariesSynced) {
           _summariesRefreshFailed = true;
@@ -3363,6 +3573,8 @@ class ChatService {
     bool viewOnce = false,
     bool forwarded = false,
     String? mediaUrl,
+    String? forwardSourceRef,
+    String? forwardSourceId,
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
@@ -3399,6 +3611,8 @@ class ChatService {
       mediaExtension: extension,
       viewOnce: viewOnce,
       forwarded: forwarded,
+      forwardSourceRef: forwardSourceRef,
+      forwardSourceId: forwardSourceId,
       expiresAt:
           EphemeralService.instance.expiresAtForNewMessage(conversationId),
     );
@@ -3583,6 +3797,7 @@ class ChatService {
     required String phone,
     String? photoUrl,
     String? profileId,
+    bool forwarded = false,
   }) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
@@ -3593,6 +3808,7 @@ class ChatService {
       conversationId: conversationId,
       senderId: uid,
       kind: 'contact',
+      forwarded: forwarded,
       body: encodeContactCard(name: name, phone: phone, profileId: profileId),
       mediaUrl: photoUrl,
       mediaStartMs: 0,
@@ -3717,8 +3933,14 @@ class ChatService {
     );
   }
 
-  /// Pwen 5: transfere yon mesaj bay yon lot diskisyon. Medya a
-  /// rete menm URL sèvè a (pa gen re-upload, pa gen doublon fichye).
+  /// Pwen 5+6: transfere yon mesaj bay yon lot diskisyon.
+  /// Medya a RE-UPLOAD kòm kopi mare ak nouvo diskisyon an
+  /// (flush pending la telechaje orijinal la epi monte kopi a):
+  /// ansyen ref R2 a mare ak ansyen diskisyon an, nouvo moun
+  /// lan te resevwa 403 epi medya a te kraze bò kote l.
+  /// Limit onèt: kopi a bezwen net (oswa kach lokal la) nan
+  /// moman flush la; san net li rete an atant ak ti revèy la,
+  /// li pati lè net la tounen — pa janm bul kraze an silans.
   /// We-yon-sel-fwa pa transfere: kontni an dwe disparèt.
   Future<void> forwardMessage(
       ChatMessage message, String conversationId) async {
@@ -3735,7 +3957,8 @@ class ChatService {
             name: card.name,
             phone: card.phone,
             photoUrl: message.mediaUrl,
-            profileId: card.profileId);
+            profileId: card.profileId,
+            forwarded: true);
       case 'location':
       case 'live_location':
         // Pozisyon fiks la transfere jan l ye a. Yon live pa
@@ -3757,6 +3980,11 @@ class ChatService {
       case 'video':
       case 'voice':
       case 'document':
+        // Medya san ref (ekspire/lokal sèlman): erè klè ANVAN
+        // bul pending la kreye, pa bul « pa voye » apre.
+        if (message.mediaUrl == null || message.mediaUrl!.isEmpty) {
+          throw StateError(AppSettings.instance.t('mediaNotFound'));
+        }
         await _sendMedia(
           conversationId,
           kind: message.kind,
@@ -3773,7 +4001,11 @@ class ChatService {
           mediaStartMs: message.mediaStartMs,
           durationMs: message.durationMs,
           forwarded: true,
+          // Afichaj lokal moun k ap transfere a; flush la
+          // ranplase l ak kopi nouvo diskisyon an (pwen 6).
           mediaUrl: message.mediaUrl,
+          forwardSourceRef: message.mediaUrl,
+          forwardSourceId: message.id,
         );
       default:
         throw StateError(AppSettings.instance.t('error'));
@@ -3922,15 +4154,183 @@ class ChatService {
     }
   }
 
+  // ------------------------------------------------------------------
+  // Aksyon chat offline (Vag 1): reyaksyon/edit/delete/block
+  // pase pa OfflineActions ak eta ABSOLI (janm toggle), optimis
+  // lokal touswit, flush lè net la la. San net yo rete nan file
+  // pèsistan an epi yo pati otomatikman lè siyal la tounen.
+  // ------------------------------------------------------------------
+  bool _offlineChatActionsRegistered = false;
+
+  void _registerOfflineChatActions() {
+    if (_offlineChatActionsRegistered) return;
+    _offlineChatActionsRegistered = true;
+    final actions = OfflineActions.instance;
+    actions.register('reaction', (payload) async {
+      final uid = _actionOwner(payload);
+      final messageId = payload['message_id'].toString();
+      final emoji = payload['emoji']?.toString();
+      if (emoji == null || emoji.isEmpty) {
+        await _client
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', messageId)
+            .eq('user_id', uid)
+            .timeout(const Duration(seconds: 15));
+      } else {
+        await _client.from('message_reactions').upsert({
+          'message_id': messageId,
+          'conversation_id': payload['conversation_id'].toString(),
+          'user_id': uid,
+          'emoji': emoji,
+        }, onConflict: 'message_id,user_id').timeout(
+            const Duration(seconds: 15));
+      }
+    });
+    actions.register('edit', (payload) async {
+      _actionOwner(payload);
+      final messageId = payload['message_id'].toString();
+      final body = payload['body'].toString();
+      final result = await _client.rpc(
+        'edit_message',
+        params: {'p_message_id': messageId, 'p_body': body},
+      ).timeout(const Duration(seconds: 15));
+      Map<String, dynamic>? row;
+      if (result is Map) {
+        row = Map<String, dynamic>.from(result);
+      } else if (result is List && result.isNotEmpty && result.first is Map) {
+        row = Map<String, dynamic>.from(result.first as Map);
+      }
+      final convId = payload['conversation_id'].toString();
+      if (row != null) {
+        final parsed = ChatMessage.fromRow(row);
+        final cached = _cachedMessagesByConv[convId];
+        if (cached != null) {
+          _cachedMessagesByConv[convId] = [
+            for (final m in cached)
+              m.id == messageId ? parsed.withReactions(m.reactions) : m,
+          ];
+        }
+        _deliverLocalMessageRow(convId, row);
+        persistNow();
+        _notifySummaryWatchers();
+      }
+    });
+    actions.register('delete_me', (payload) async {
+      final uid = _actionOwner(payload);
+      final messageId = payload['message_id'].toString();
+      final rows = await _client
+          .from('message_deletions')
+          .upsert({
+            'message_id': messageId,
+            'conversation_id': payload['conversation_id'].toString(),
+            'user_id': uid,
+          }, onConflict: 'message_id,user_id', ignoreDuplicates: true)
+          .select()
+          .timeout(const Duration(seconds: 15));
+      // ignoreDuplicates: 0 liy retounen ka vle di liy la te
+      // deja la (retry) — verifye prezans lan apa.
+      if (rows.isEmpty) {
+        final kept = await _client
+            .from('message_deletions')
+            .select('message_id')
+            .eq('user_id', uid)
+            .eq('message_id', messageId)
+            .limit(1)
+            .timeout(const Duration(seconds: 15));
+        if (kept.isEmpty) {
+          throw const OfflineActionRefusal('delete_me 0 rows');
+        }
+      }
+      _deletedForMeIds.add(messageId);
+      persistNow();
+    });
+    actions.register('delete_everyone', (payload) async {
+      _actionOwner(payload);
+      final messageId = payload['message_id'].toString();
+      final result = await _client.rpc(
+        'delete_message_for_everyone',
+        params: {'p_message_id': messageId},
+      ).timeout(const Duration(seconds: 15));
+      final mediaUrl = result?.toString();
+      final url = (mediaUrl != null &&
+              mediaUrl.isNotEmpty &&
+              mediaUrl != 'null')
+          ? mediaUrl
+          : payload['media_url']?.toString();
+      if (url != null && R2MediaService.isRef(url)) {
+        await R2MediaService.instance.deleteRef(url);
+      } else if (url != null && url.contains('/chat-media/')) {
+        try {
+          final path = url.split('/chat-media/').last.split('?').first;
+          await _client.storage.from('chat-media').remove([path]);
+        } catch (e) {
+          logError('deleteForEveryoneMedia', e);
+        }
+      }
+    });
+    actions.register('block', (payload) async {
+      final uid = _actionOwner(payload);
+      final otherId = payload['other_id'].toString();
+      final blocked = payload['blocked'] == true;
+      if (blocked) {
+        final rows = await _client
+            .from('chat_blocks')
+            .upsert({
+              'blocker_id': uid,
+              'blocked_id': otherId,
+            }, onConflict: 'blocker_id,blocked_id')
+            .select()
+            .timeout(const Duration(seconds: 15));
+        if (rows.isEmpty) {
+          throw const OfflineActionRefusal('block 0 rows');
+        }
+      } else {
+        await _client
+            .from('chat_blocks')
+            .delete()
+            .eq('blocker_id', uid)
+            .eq('blocked_id', otherId)
+            .timeout(const Duration(seconds: 15));
+        // 0 liy = deja debloke (eta absoli a rive): siksè.
+      }
+      _cachedBlockedByOther[otherId] = blocked;
+      _persistSoon();
+    });
+  }
+
+  String _actionOwner(Map<String, dynamic> payload) {
+    final uid = myId;
+    if (uid == null || payload['owner_id']?.toString() != uid) {
+      throw const OfflineActionDeferred('owner mismatch');
+    }
+    return uid;
+  }
+
+  Future<void> _enqueueChatAction(
+    String uid,
+    String type,
+    String key,
+    Map<String, dynamic> payload,
+  ) async {
+    _registerOfflineChatActions();
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: type,
+      key: key,
+      payload: {'owner_id': uid, ...payload},
+    );
+    unawaited(OfflineActions.instance.flush(uid));
+  }
+
   /// Reyaji ak yon emoji; menm emoji a ankò retire reyaksyon an.
-  /// Bul la mete ajou optimisteman; RPC sèvè a toggle atomikman;
-  /// gad kliyan an anpeche doub tap la. Sou erè, resinkronizasyon.
+  /// Bul la mete ajou optimisteman; eta ABSOLI a (emoji oswa
+  /// null) pase pa OfflineActions: san net li rete nan file a,
+  /// retry a pa janm toggle an kontrè (Vag 1).
   Future<void> toggleReaction(ChatMessage message, String emoji) async {
     if (message.deletedForEveryone) return;
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
-    final key = '${message.id}|$emoji';
-    if (!_reactionInFlight.add(key)) return;
     final mine = message.reactions.where((r) => r.userId == uid).toList();
     final removing = mine.isNotEmpty && mine.first.emoji == emoji;
     final nextReactions = [
@@ -3950,43 +4350,11 @@ class ChatService {
         });
       }
     }
-    try {
-      try {
-        await _client.rpc(
-          'toggle_reaction',
-          params: {'p_message_id': message.id, 'p_emoji': emoji},
-        ).timeout(const Duration(seconds: 15));
-        return;
-      } catch (error) {
-        final raw = error.toString().toLowerCase();
-        final missing = raw.contains('toggle_reaction') &&
-            (raw.contains('does not exist') ||
-                raw.contains('could not find') ||
-                raw.contains('pgrst202'));
-        if (!missing) rethrow;
-        // SQL poko kouri: ansyen chemen an, ak gad la toujou.
-      }
-      if (removing) {
-        await _client
-            .from('message_reactions')
-            .delete()
-            .eq('message_id', message.id)
-            .eq('user_id', uid)
-            .timeout(const Duration(seconds: 15));
-        return;
-      }
-      await _client.from('message_reactions').upsert({
-        'message_id': message.id,
-        'conversation_id': message.conversationId,
-        'user_id': uid,
-        'emoji': emoji,
-      }, onConflict: 'message_id,user_id').timeout(const Duration(seconds: 15));
-    } catch (_) {
-      _chatResyncCallbacks[message.conversationId]?.call();
-      rethrow;
-    } finally {
-      _reactionInFlight.remove(key);
-    }
+    await _enqueueChatAction(uid, 'reaction', 'reaction:${message.id}', {
+      'message_id': message.id,
+      'conversation_id': message.conversationId,
+      'emoji': removing ? null : emoji,
+    });
   }
 
   /// Mizajou aperçu lis la touswit lè yon mesaj efase, anvan
@@ -4080,6 +4448,9 @@ class ChatService {
   }
 
   /// Efase pou mwen sèlman: lòt moun lan kontinye wè l.
+  /// Optimis lokal + aksyon offline eta absoli: san net mesaj
+  /// la disparèt touswit epi efasman an pati lè net la tounen;
+  /// refi sèvè pwouve rete `failed` nan file a (pa an silans).
   Future<void> deleteForMe(ChatMessage message) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
@@ -4087,47 +4458,27 @@ class ChatService {
       await discardPending(message.id);
       return;
     }
-    // Sèvè a konfime anvan (0 liy = refi, erè klè, mesaj la rete);
-    // apre sa retire l lokalman touswit.
-    final rows = await _client
-        .from('message_deletions')
-        .upsert({
-          'message_id': message.id,
-          'conversation_id': message.conversationId,
-          'user_id': uid,
-        }, onConflict: 'message_id,user_id')
-        .select()
-        .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) {
-      throw StateError(AppSettings.instance.t('deleteRefused'));
-    }
     _deletedForMeIds.add(message.id);
     _removeMessageLocally(message);
+    await _enqueueChatAction(uid, 'delete_me', 'delete:${message.id}', {
+      'message_id': message.id,
+      'conversation_id': message.conversationId,
+    });
   }
 
-  /// Pwen 8 Kendy: modifye pwòp mesaj mwen si erè. Sèvè a (RPC
-  /// edit_message) verifye se mèt mesaj la, mesaj la poko siprime,
-  /// epi li mete body + edited_at ajou; realtime UPDATE la voye
-  /// chanjman an enstantanman bay lòt moun lan (diskisyon + aperçu).
+  /// Pwen 8 Kendy: modifye pwòp mesaj mwen si erè. Optimis
+  /// lokal touswit; dènye tèks la pase pa OfflineActions
+  /// (coalescing edit:<id>), executor a rele RPC edit_message
+  /// la ki verifye mèt mesaj la sou sèvè a.
   Future<void> editMessage(ChatMessage message, String newBody) async {
     final body = newBody.trim();
     if (body.isEmpty || body == message.body.trim()) return;
     if (message.pending || message.failed || message.deletedForEveryone) {
       throw StateError(AppSettings.instance.t('error'));
     }
-    final result = await _client.rpc(
-      'edit_message',
-      params: {'p_message_id': message.id, 'p_body': body},
-    ).timeout(const Duration(seconds: 15));
-    // RPC a retounen liy mesaj la; nou aplike l lokalman touswit,
-    // san tann eko realtime la.
-    Map<String, dynamic>? row;
-    if (result is Map) {
-      row = Map<String, dynamic>.from(result);
-    } else if (result is List && result.isNotEmpty && result.first is Map) {
-      row = Map<String, dynamic>.from(result.first as Map);
-    }
-    row ??= message.toRow()
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    final row = message.toRow()
       ..['body'] = body
       ..['edited_at'] = DateTime.now().toUtc().toIso8601String();
     final parsed = ChatMessage.fromRow(row);
@@ -4141,6 +4492,11 @@ class ChatService {
     _deliverLocalMessageRow(message.conversationId, row);
     persistNow();
     _notifySummaryWatchers();
+    await _enqueueChatAction(uid, 'edit', 'edit:${message.id}', {
+      'message_id': message.id,
+      'conversation_id': message.conversationId,
+      'body': body,
+    });
   }
 
   /// Pwen 7 Kendy: siprime plizyè mesaj seleksyone pou mwen.
@@ -4180,7 +4536,16 @@ class ChatService {
     if (uid == null) {
       throw AuthException(AppSettings.instance.t('notSignedIn'));
     }
-    // Tout id mesaj diskisyon an sou sèvè a, paj pa paj.
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    // Mesaj an atant/pa voye diskisyon an fè pati « toute la
+    // discussion » an: si yo rete, flush la voye yo apre
+    // efasman an epi yo resisite nan diskisyon vid la.
+    for (final pending in pendingFor(conversationId)) {
+      await discardPending(pending.id);
+    }
+    // Tout id mesaj diskisyon an sou sèvè a, paj pa paj, lòd
+    // stab (created_at + id) pou paj yo pa sote/doublon id.
     final ids = <String>[];
     const pageSize = 1000;
     for (var from = 0;; from += pageSize) {
@@ -4189,85 +4554,126 @@ class ChatService {
           .select('id')
           .eq('conversation_id', conversationId)
           .order('created_at', ascending: true)
+          .order('id', ascending: true)
           .range(from, from + pageSize - 1)
           .timeout(const Duration(seconds: 15));
       ids.addAll(rows.map((r) => r['id'].toString()));
       if (rows.length < pageSize) break;
     }
-    // Make yo efase pou mwen sou sèvè a, pakè pa pakè.
-    // ignoreDuplicates obligatwa: diskisyon an ka deja gen mesaj
-    // ki te efase pou mwen anvan (liy yo deja nan
-    // message_deletions). San li, upsert la eseye UPDATE liy ki
-    // egziste yo, men tab la pa gen policy UPDATE (SELECT +
-    // INSERT sèlman) — sèvè a refize tout pakè a epi anyen pa
-    // efase. Avèk ignoreDuplicates, liy ki deja la yo rete jan
-    // yo ye (se sa nou vle a), nouvo yo antre.
-    const chunkSize = 100;
-    for (var i = 0; i < ids.length; i += chunkSize) {
-      final chunk = ids.skip(i).take(chunkSize).toList();
-      await _client.from('message_deletions').upsert(
-        [
-          for (final id in chunk)
-            {
-              'message_id': id,
-              'conversation_id': conversationId,
-              'user_id': uid,
-            },
-        ],
-        onConflict: 'message_id,user_id',
-        ignoreDuplicates: true,
-      ).timeout(const Duration(seconds: 15));
-      // Verifye pa konvèsasyon (pa 500 UUID nan URL la: 414).
-      // Konte liy efase pou mwen nan diskisyon sa a; li dwe
-      // kouvri omwen pakè ki fenk pase yo.
-      final kept = await _client
-          .from('message_deletions')
-          .select('message_id')
-          .eq('user_id', uid)
-          .eq('conversation_id', conversationId)
-          .timeout(const Duration(seconds: 15));
-      if (kept.length < i + chunk.length) {
-        throw StateError(AppSettings.instance.t('deleteRefused'));
-      }
-      // Retire lokalman pakè pa pakè: yon echèk nan mitan pa
-      // kite ekran an entak pandan sèvè a deja efase yon pati.
-      _deletedForMeIds.addAll(chunk);
-      final receiversNow = _localMessageReceivers[conversationId];
-      if (receiversNow != null) {
-        for (final id in chunk) {
-          for (final cb
-              in List<void Function(Map<String, dynamic>)>.from(
-                  receiversNow)) {
-            cb({'id': id, '_pending_removed': true});
+    final uniqueIds = ids.toSet().toList();
+    var removedLocally = 0;
+    try {
+      // Make yo efase pou mwen sou sèvè a, pakè pa pakè.
+      // ignoreDuplicates obligatwa: diskisyon an ka deja gen
+      // mesaj ki te efase pou mwen anvan (liy yo deja nan
+      // message_deletions). San li, upsert la eseye UPDATE liy
+      // ki egziste yo, men tab la pa gen policy UPDATE (SELECT
+      // + INSERT sèlman) — sèvè a refize tout pakè a epi anyen
+      // pa efase. Avèk ignoreDuplicates, liy ki deja la yo
+      // rete jan yo ye (se sa nou vle a), nouvo yo antre.
+      for (final chunk in kenClearChunks(uniqueIds)) {
+        await _client.from('message_deletions').upsert(
+          [
+            for (final id in chunk)
+              {
+                'message_id': id,
+                'conversation_id': conversationId,
+                'user_id': uid,
+              },
+          ],
+          onConflict: 'message_id,user_id',
+          ignoreDuplicates: true,
+        ).timeout(const Duration(seconds: 15));
+        // Verifye PAKÈ A menm (100 UUID nan URL la, lwen limit
+        // longè URL/414 la; ansyen pakè 500 UUID yo te fè URL
+        // verifikasyon an ~18 Ko): chak id dwe nan
+        // message_deletions pou mwen nan diskisyon sa a.
+        final kept = await _client
+            .from('message_deletions')
+            .select('message_id')
+            .eq('user_id', uid)
+            .eq('conversation_id', conversationId)
+            .inFilter('message_id', chunk)
+            .timeout(const Duration(seconds: 15));
+        if (!kenClearChunkVerified(
+            chunk, kept.map((r) => r['message_id'].toString()))) {
+          throw StateError(
+              '${AppSettings.instance.t('deleteRefused')} '
+              '(${kept.length}/${chunk.length})');
+        }
+        // Retire lokalman pakè pa pakè: yon echèk nan mitan pa
+        // kite ekran an entak pandan sèvè a deja efase yon pati.
+        removedLocally += chunk.length;
+        _deletedForMeIds.addAll(chunk);
+        final receiversNow = _localMessageReceivers[conversationId];
+        if (receiversNow != null) {
+          for (final id in chunk) {
+            for (final cb
+                in List<void Function(Map<String, dynamic>)>.from(
+                    receiversNow)) {
+              cb({'id': id, '_pending_removed': true});
+            }
           }
         }
       }
+    } catch (e) {
+      // Echas pasyèl: sa sèvè a deja konfime a rete efase
+      // lokalman + nan kach la, aperçu a mete ajou, epi erè a
+      // remonte klè (pa an silans, pa resirèksyon).
+      if (removedLocally > 0) {
+        _applyClearedLocalState(conversationId);
+        persistNow();
+        _notifySummaryWatchers();
+      }
+      logError('clearConversation', e,
+          detail: 'removed=$removedLocally/${uniqueIds.length}');
+      rethrow;
     }
+    // cleared_at: Kat Souvni an li l pou medya efase yo pa
+    // reparèt. Best-effort dokimante: si kolòn/policy a manke,
+    // efasman mesaj yo deja konfime sou sèvè a, nou log li
+    // (pwopozisyon SQL IA Studio) olye nou di tout bagay echwe.
     try {
       await _setChatFlag(conversationId,
           {'cleared_at': DateTime.now().toUtc().toIso8601String()});
-    } catch (_) {}
-    _deletedForMeIds.addAll(ids);
-    // Retire sa ki nan kach la touswit: diskisyon an vid, aperçu a
-    // vid tou, anvan kach la sove. Lòt moun lan pa afekte.
+    } catch (e) {
+      logError('clearConversationClearedAt', e);
+    }
+    _deletedForMeIds.addAll(uniqueIds);
+    _applyClearedLocalState(conversationId);
+    persistNow();
+    _chatResyncCallbacks[conversationId]?.call();
+    _notifySummaryWatchers();
+  }
+
+  /// Eta lokal apre efasman konplè/pasyèl: kach mesaj la vide
+  /// (sèlman sa ki pa efase a rete, pa egzanp mesaj ki fenk
+  /// rive pandan efasman an), aperçu a vid, kontè a 0.
+  void _applyClearedLocalState(String conversationId) {
     final cached = _cachedMessagesByConv[conversationId];
     if (cached != null) {
+      final remaining = kenWithoutDeletedForMe(cached, _deletedForMeIds);
       final receivers = _localMessageReceivers[conversationId];
       if (receivers != null) {
-        for (final message in List<ChatMessage>.from(cached)) {
-          for (final cb
-              in List<void Function(Map<String, dynamic>)>.from(receivers)) {
-            cb({'id': message.id, '_pending_removed': true});
+        for (final message in cached) {
+          if (_deletedForMeIds.contains(message.id)) {
+            for (final cb
+                in List<void Function(Map<String, dynamic>)>.from(
+                    receivers)) {
+              cb({'id': message.id, '_pending_removed': true});
+            }
           }
         }
       }
-      _cachedMessagesByConv[conversationId] = const [];
+      _cachedMessagesByConv[conversationId] = remaining;
     }
     final summaries = _cachedSummaries;
     if (summaries != null) {
       final index =
           summaries.indexWhere((s) => s.conversationId == conversationId);
-      if (index >= 0) {
+      if (index >= 0 &&
+          (summaries[index].lastMessage == null ||
+              _deletedForMeIds.contains(summaries[index].lastMessage!.id))) {
         final next = List<ConversationSummary>.from(summaries);
         next[index] =
             summaries[index].withoutLastMessage().copyWith(unreadCount: 0);
@@ -4276,41 +4682,26 @@ class ChatService {
     }
     _summariesOnLocalChange?.call();
     _supportOnLocalChange?.call();
-    persistNow();
-    _chatResyncCallbacks[conversationId]?.call();
-    _notifySummaryWatchers();
   }
 
-  /// Efase pou tout moun: sèvè a efase kontni an nèt epi li kite
-  /// sèlman tras la (eta « mesaj siprime » a), fichye medya a efase
-  /// tou. Sèlman moun ki voye l la ka fè sa (RPC a veye sa).
+  /// Efase pou tout moun: tras la parèt optimisteman touswit;
+  /// executor offline la rele RPC a (sèlman moun ki voye l la)
+  /// epi efase fichye medya a. San net li pati lè net la tounen.
   Future<void> deleteForEveryone(ChatMessage message) async {
     if (message.pending) {
       await discardPending(message.id);
       return;
     }
     if (message.deletedForEveryone) return;
-    final result = await _client.rpc(
-      'delete_message_for_everyone',
-      params: {'p_message_id': message.id},
-    ).timeout(const Duration(seconds: 15));
-    // RPC a retounen URL medya a ki te la a (oswa null) pou fichye
-    // a efase sou sèvè a tou, san depo ki konsome plan gratis la.
-    final mediaUrl = result?.toString();
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
     _removeMessageLocally(message, forEveryone: true);
-    final url = (mediaUrl != null && mediaUrl.isNotEmpty && mediaUrl != 'null')
-        ? mediaUrl
-        : message.mediaUrl;
-    if (url != null && R2MediaService.isRef(url)) {
-      await R2MediaService.instance.deleteRef(url);
-    } else if (url != null && url.contains('/chat-media/')) {
-      try {
-        final path = url.split('/chat-media/').last.split('?').first;
-        await _client.storage.from('chat-media').remove([path]);
-      } catch (e) {
-        logError('deleteForEveryoneMedia', e);
-      }
-    }
+    await _enqueueChatAction(
+        uid, 'delete_everyone', 'delete:${message.id}', {
+      'message_id': message.id,
+      'conversation_id': message.conversationId,
+      'media_url': message.mediaUrl,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -4703,34 +5094,23 @@ class ChatService {
   Future<void> block(String otherId) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
-    final rows = await _client
-        .from('chat_blocks')
-        .upsert({
-          'blocker_id': uid,
-          'blocked_id': otherId,
-        }, onConflict: 'blocker_id,blocked_id')
-        .select()
-        .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty) throw StateError(AppSettings.instance.t('blockRefused'));
     _cachedBlockedByOther[otherId] = true;
     _persistSoon();
+    await _enqueueChatAction(uid, 'block', 'block:$otherId', {
+      'other_id': otherId,
+      'blocked': true,
+    });
   }
 
   Future<void> unblock(String otherId) async {
     final uid = myId;
     if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
-    final rows = await _client
-        .from('chat_blocks')
-        .delete()
-        .eq('blocker_id', uid)
-        .eq('blocked_id', otherId)
-        .select()
-        .timeout(const Duration(seconds: 15));
-    if (rows.isEmpty && _cachedBlockedByOther[otherId] == true) {
-      throw StateError(AppSettings.instance.t('unblockRefused'));
-    }
     _cachedBlockedByOther[otherId] = false;
     _persistSoon();
+    await _enqueueChatAction(uid, 'block', 'block:$otherId', {
+      'other_id': otherId,
+      'blocked': false,
+    });
   }
 
   /// Verrouillage: modpas + mo kle, hash sou sèvè a sèlman.

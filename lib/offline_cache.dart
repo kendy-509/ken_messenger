@@ -23,11 +23,16 @@ class OfflineCache {
   Future<Directory> _directory() async =>
       overrideDirectory ?? await getApplicationDocumentsDirectory();
 
-  /// Vag 2: kach la dekoupe an 3 fichye (core / chat / status).
+  /// Vag 2: kach la dekoupe an fichye pa shard (core / chat /
+  /// status, epi `_ken` depi Vag 1 Offline: `ken_actions` file
+  /// aksyon an + `ken_cache` done Travay C yo + `vibes`).
   /// Yon ti chanjman statut pa re-ekri tout mesaj yo ankò, epi
-  /// yon mesaj pa re-ekri statut yo. Fichye core la kenbe ansyen
-  /// non an: ansyen kach monolitik la li nòmalman (migrasyon),
-  /// epi premye ekriti a separe l an 3 fichye yo otomatikman.
+  /// yon aksyon (koche lis, pin...) ki dwe pèsiste TOUSWIT pa
+  /// re-ekri tout shard chat la (30 diskisyon x 150 mesaj).
+  /// Fichye core la kenbe ansyen non an: ansyen kach monolitik
+  /// la li nòmalman (migrasyon), epi premye ekriti a separe l
+  /// an shard yo otomatikman. Shard `_ken` absan (ansyen kach)
+  /// li nòmalman: li kreye sou premye ekriti aksyon an.
   static const _chatKeys = {
     'summaries', 'messages', 'deleted_ids', 'deleted_everyone_ids',
     'pending', 'conv_by_other', 'wallpapers', 'locks', 'blocked',
@@ -36,12 +41,17 @@ class OfflineCache {
   static const _statusKeys = {
     'status_items', 'status_seen', 'status_profiles',
   };
+  static const _kenKeys = {
+    'ken_actions', 'ken_cache', 'vibes',
+  };
 
   String _shardOf(String key) => _chatKeys.contains(key)
       ? '_chat'
       : _statusKeys.contains(key)
           ? '_status'
-          : '';
+          : _kenKeys.contains(key)
+              ? '_ken'
+              : '';
 
   Future<File> _shardFile(String ownerId, String shard) async {
     final dir = await _directory();
@@ -98,13 +108,14 @@ class OfflineCache {
     final generation = _generation;
     return _loading = () async {
       try {
-        // 3 fichye yo an paralèl; ansyen kach monolitik la (tout
+        // Fichye shard yo an paralèl; ansyen kach monolitik la (tout
         // kle nan core la) li menm jan an: migrasyon an fèt sou
         // premye ekriti a, san pèdi anyen.
         final shards = await Future.wait([
           _readShard(ownerId, ''),
           _readShard(ownerId, '_chat'),
           _readShard(ownerId, '_status'),
+          _readShard(ownerId, '_ken'),
         ]);
         if (shards.every((s) => s == null)) return null;
         final data = <String, dynamic>{'owner': ownerId};
@@ -151,7 +162,7 @@ class OfflineCache {
   Future<void> _saveShards(String ownerId, Map<String, dynamic> data,
       {Set<String>? only}) async {
     try {
-      for (final shard in const ['', '_chat', '_status']) {
+      for (final shard in const ['', '_chat', '_status', '_ken']) {
         if (only != null && !only.contains(shard)) continue;
         final part = <String, dynamic>{'owner': ownerId};
         for (final entry in data.entries) {
@@ -204,6 +215,7 @@ class OfflineCache {
         _readShard(ownerId, ''),
         _readShard(ownerId, '_chat'),
         _readShard(ownerId, '_status'),
+        _readShard(ownerId, '_ken'),
       ]);
       if (shards.every((shard) => shard == null)) return;
       final existing = <String, dynamic>{'owner': ownerId};
@@ -237,7 +249,7 @@ class OfflineCache {
         _loadedData = null;
       }
       try {
-        for (final shard in const ['', '_chat', '_status']) {
+        for (final shard in const ['', '_chat', '_status', '_ken']) {
           final file = await _shardFile(ownerId, shard);
           if (await file.exists()) await file.delete();
           final tmp = File('${file.path}.tmp');

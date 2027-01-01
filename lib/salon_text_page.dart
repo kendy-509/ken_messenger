@@ -781,6 +781,11 @@ class _SalonTextPageState extends State<SalonTextPage> {
       final members = results[1] as List<SalonMember>;
       setState(() {
         _messages = messages;
+        // Dedouble (pwen 13b): lokal ki deja sou sèvè a retire,
+        // failed ki pa sou sèvè a rete.
+        final serverIds = {for (final m in messages) m.id};
+        _local.removeWhere((m) => serverIds.contains(m.id));
+        _retry.removeWhere((id, _) => serverIds.contains(id));
         if (members.isNotEmpty) _members = members;
         _loading = false;
         _error = null;
@@ -884,7 +889,8 @@ class _SalonTextPageState extends State<SalonTextPage> {
     String? localMediaPath,
   }) async {
     final replyTo = _replyTo;
-    final localId = 'local-${SalonService.newId()}';
+    // Menm UUID lokal + sèvè (pwen 13b), san prefiks local-.
+    final localId = SalonService.newId();
     final local = SalonMessage(
       id: localId,
       salonId: _salon.id,
@@ -909,6 +915,7 @@ class _SalonTextPageState extends State<SalonTextPage> {
         durationMs: durationMs,
         replyToId: replyTo?.id,
         existingMediaUrl: existingMediaUrl,
+        messageId: localId,
       );
     }
 
@@ -1487,10 +1494,12 @@ class _SalonTextPageState extends State<SalonTextPage> {
                               title: salonT('reportReason'),
                               reportedUserId: message.senderId,
                               salonId: _salon.id,
-                              // Mesaj lokal (failed) pa gen id sèvè.
-                              messageId: message.id.startsWith('local-')
-                                  ? null
-                                  : message.id,
+                              // Mesaj lokal pending/failed poko konfime
+                              // sou sèvè a: pa voye id a bay report la.
+                              messageId:
+                                  (message.pending || message.failed)
+                                      ? null
+                                      : message.id,
                             );
                           },
                         ),
@@ -1615,7 +1624,7 @@ class _SalonTextPageState extends State<SalonTextPage> {
 
   @override
   Widget build(BuildContext context) {
-    final all = [..._messages, ..._local];
+    final all = SalonLogic.mergeMessages(_messages, _local);
     return Scaffold(
       backgroundColor: _bg,
       appBar: AppBar(
@@ -2198,7 +2207,7 @@ class _SalonTextPageState extends State<SalonTextPage> {
 
   Widget _replyQuote(SalonMessage message) {
     SalonMessage? quoted;
-    for (final m in [..._messages, ..._local]) {
+    for (final m in SalonLogic.mergeMessages(_messages, _local)) {
       if (m.id == message.replyToId) {
         quoted = m;
         break;

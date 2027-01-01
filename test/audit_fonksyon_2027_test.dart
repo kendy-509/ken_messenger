@@ -23,9 +23,9 @@ void main() {
   test('Clear discussion: pakè 100, verifye pa konvèsasyon, anti-resirèksyon',
       () {
     final s = src('lib/chat_service.dart');
-    expect(s, contains('const chunkSize = 100;'));
+    expect(s, contains('kenClearChunks'));
     expect(s, contains(".eq('conversation_id', conversationId)"));
-    expect(s, contains('deletedIds.addAll(_deletedForMeIds)'));
+    expect(s, contains('_deletedForMeIds.addAll(chunk)'));
     expect(s, contains('visibleLast'));
   });
   test('Clear discussion admin sèlman + erè vizib', () {

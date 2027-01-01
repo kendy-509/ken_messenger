@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'offline_cache.dart';
+
 /// Ken Motion — bibliyotèk animasyon natif 60fps pou Ken Messenger.
 ///
 /// Règ dirab:
@@ -171,6 +173,61 @@ double kenScratchCoverage(Set<int> cells, int grid) {
   return cells.length / (grid * grid);
 }
 
+/// Pèsistans revelasyon Gratter a (pwen 13b): id mesaj revele
+/// yo nan OfflineCache (kle `scratch_revealed`, mare ak kont
+/// lan, plafon 500 dènye yo), chaje an memwa pou voile la pa
+/// janm flache apre defile/soti/re-antre/relouvri. Limit onèt:
+/// lokal sèlman — nouvo telefòn = grate ankò.
+class ScratchRevealStore {
+  ScratchRevealStore._();
+  static final ScratchRevealStore instance = ScratchRevealStore._();
+
+  static const int maxRevealed = 500;
+  final Map<String, List<String>> _byOwner = {};
+  final Set<String> _loadedOwners = {};
+
+  bool isRevealed(String? ownerId, String? messageId) {
+    if (ownerId == null || messageId == null) return false;
+    return _byOwner[ownerId]?.contains(messageId) ?? false;
+  }
+
+  Future<void> load(String? ownerId) async {
+    if (ownerId == null || ownerId.isEmpty) return;
+    if (_loadedOwners.contains(ownerId)) return;
+    _loadedOwners.add(ownerId);
+    try {
+      final data = await OfflineCache.instance.load(ownerId);
+      final raw = data?['scratch_revealed'];
+      if (raw is List) {
+        _byOwner[ownerId] = [
+          for (final e in raw) e.toString(),
+        ];
+      }
+    } catch (_) {}
+  }
+
+  Future<void> markRevealed(String? ownerId, String? messageId) async {
+    if (ownerId == null || ownerId.isEmpty || messageId == null) return;
+    await load(ownerId);
+    final list = _byOwner.putIfAbsent(ownerId, () => []);
+    if (list.contains(messageId)) return;
+    list.add(messageId);
+    while (list.length > maxRevealed) {
+      list.removeAt(0);
+    }
+    try {
+      await OfflineCache.instance
+          .saveMerged(ownerId, {'scratch_revealed': List.of(list)});
+    } catch (_) {}
+  }
+
+  /// Pou tès yo sèlman.
+  void resetForTest() {
+    _byOwner.clear();
+    _loadedOwners.clear();
+  }
+}
+
 /// « Gratter pou wè » : yon voile dore shimmer kouvri [child] la,
 /// itilizatè a grate l ak dwèt li (gomme `BlendMode.clear`).
 /// Lè ~70% sifas la grate, voile la fonn, telefòn lan vibre
@@ -194,6 +251,9 @@ class ScratchReveal extends StatefulWidget {
     this.hint = 'Gratter pou wè',
     this.hintColor = const Color(0xFF4A3800),
     this.borderRadius = const BorderRadius.all(Radius.circular(16)),
+    this.initialRevealed = false,
+    this.messageId,
+    this.ownerId,
   });
 
   /// Kontni kache anba voile la (defini gwosè widget la).
@@ -220,6 +280,15 @@ class ScratchReveal extends StatefulWidget {
   final Color hintColor;
   final BorderRadius borderRadius;
 
+  /// Deja revele (pa egzanp pwòp kat moun ki voye a): voile la
+  /// pa janm parèt.
+  final bool initialRevealed;
+
+  /// Pèsistans (pwen 13b): si toude la, revelasyon an sove nan
+  /// OfflineCache mare ak kont lan epi li rete revele.
+  final String? messageId;
+  final String? ownerId;
+
   @override
   State<ScratchReveal> createState() => _ScratchRevealState();
 }
@@ -237,6 +306,26 @@ class _ScratchRevealState extends State<ScratchReveal>
   @override
   void initState() {
     super.initState();
+    if (widget.initialRevealed ||
+        ScratchRevealStore.instance
+            .isRevealed(widget.ownerId, widget.messageId)) {
+      _revealed = true;
+      _veilGone = true;
+    } else if (widget.ownerId != null && widget.messageId != null) {
+      // Kach la poko chaje an memwa: chaje l, si kat la te deja
+      // revele voile la disparèt san animasyon (pa grate ankò).
+      ScratchRevealStore.instance.load(widget.ownerId).then((_) {
+        if (!mounted || _revealed) return;
+        if (ScratchRevealStore.instance
+            .isRevealed(widget.ownerId, widget.messageId)) {
+          setState(() {
+            _revealed = true;
+            _veilGone = true;
+          });
+          _shimmer.stop();
+        }
+      });
+    }
     _shimmer = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
@@ -280,8 +369,10 @@ class _ScratchRevealState extends State<ScratchReveal>
     }
     if (_points.isEmpty || dist > 3) {
       _points.add(point);
-      // Plafon pou memwa a rete lejè sou arm32.
-      if (_points.length > 600) _points.removeRange(0, 200);
+      // Plafon wo san retire kou vizib yo (pwen 13b): ansyen
+      // plafon 600/200 la te re-kouvri zòn deja grate yo.
+      // Pwen yo ajoute sèlman chak >3px, 2000 rete lejè arm32.
+      if (_points.length > 2000) _points.removeRange(0, 500);
     }
     setState(() {});
     if (kenScratchCoverage(_cells, widget.grid) >= widget.threshold) {
@@ -294,6 +385,8 @@ class _ScratchRevealState extends State<ScratchReveal>
     _revealed = true;
     _shimmer.stop();
     HapticFeedback.mediumImpact();
+    ScratchRevealStore.instance
+        .markRevealed(widget.ownerId, widget.messageId);
     widget.onRevealed?.call();
     if (kenAnimationsDisabled(context)) {
       setState(() => _veilGone = true);

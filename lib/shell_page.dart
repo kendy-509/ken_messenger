@@ -65,7 +65,9 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     if (lang != null && AppSettings.languageNames.containsKey(lang)) {
       AppSettings.instance.language.value = lang;
     }
-    AppSettings.instance.dark.value = s['dark'] == true;
+    // Tèm lan: yon sèl sous (choice + konfo/ore derive dark la),
+    // migrasyon ansyen `dark` sèlman anndan loadFromSettings.
+    AppSettings.instance.loadFromSettings(s);
     CallService.instance.startListening();
     AuthService.instance.startProfilesRealtime();
     ChatService.instance.startGlobal();
@@ -153,6 +155,11 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // Orè: telefòn lan te ka dòmi atravè fwontyè lè a —
+      // re-derive Clair/Sombre a apati lè aktyèl la.
+      if (AppSettings.instance.choice.value == ThemeChoice.ore) {
+        AppSettings.instance.refreshOre();
+      }
       // Retounen nan APK a: badj ikon an soti.
       PushService.instance.clearMessageNotifications();
       CallService.instance.onAppResumed();
@@ -184,10 +191,18 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
       valueListenable: AppSettings.instance.language,
-      builder: (context, _, __) => ValueListenableBuilder<bool>(
+      builder: (context, _, __) => ValueListenableBuilder<ThemeChoice>(
+        // Koute choice la anplis dark: OLED→Sombre kenbe dark=true,
+        // san sa shell la pa ta rebati epi fon nwa pi a ta rete.
+        valueListenable: AppSettings.instance.choice,
+        builder: (context, choice, __) => ValueListenableBuilder<bool>(
         valueListenable: AppSettings.instance.dark,
         builder: (context, dark, __) {
-          final bg = dark ? const Color(0xFF0B0B0D) : Colors.white;
+          final bg = choice == ThemeChoice.oled
+              ? Colors.black
+              : dark
+                  ? const Color(0xFF0B0B0D)
+                  : Colors.white;
           if (_banned) {
             // Kont bloke sou sèvè a: ekran klè, sèlman dekonekte.
             final t = AppSettings.instance.t;
@@ -300,6 +315,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -1667,6 +1683,8 @@ String chatPreview(ConversationSummary summary) {
     'capsule' => '$prefix⏳ ${t('capsuleTitle')}',
     'scratch' || 'letter' || 'promise' || 'checklist' =>
       '$prefix${kenKindPreview(m.kind, m.body) ?? body}',
+    'ephemeral' || 'ephemeral_change' =>
+      '$prefix⏳ ${t('ephemeralTitle')}',
     'safe_checkin' => '$prefix🛡️ ${t('safeInProgress')}',
     'safe_alert' => '$prefix🚨 ${t('safeAlertTitle')}',
     'theme' => '$prefix🎨 ${t('themeChatTitle')}',

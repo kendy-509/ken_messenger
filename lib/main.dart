@@ -16,9 +16,11 @@ import 'chat_service.dart';
 import 'call_page.dart';
 import 'call_service.dart';
 import 'config.dart';
+import 'deep_link_service.dart';
 import 'push_service.dart';
 import 'security_service.dart';
 import 'status_service.dart';
+import 'ui_polish.dart';
 import 'update_service.dart';
 import 'voice_bubble_overlay.dart';
 import 'welcome_page.dart';
@@ -87,11 +89,17 @@ Future<void> main() async {
   }
   // Lang kont lan depi demaraj la: app la louvri nan lang moun
   // lan te chwazi a, san flache fransè anvan. San kont = fransè.
-  final savedLanguage =
-      Supabase.instance.client.auth.currentUser?.userMetadata?['language'];
+  final savedMetadata = Supabase.instance.client.auth.currentUser?.userMetadata;
+  final savedLanguage = savedMetadata?['language'];
   if (savedLanguage is String &&
       AppSettings.languageNames.containsKey(savedLanguage)) {
     AppSettings.instance.language.value = savedLanguage;
+  }
+  // Tèm kont lan depi demaraj la tou (theme_mode/konfo/ore):
+  // premye ekran an deja bon koulè a, san flache. San kont =
+  // Clair defò a, jan l te ye a.
+  if (savedMetadata != null) {
+    AppSettings.instance.loadFromSettings(savedMetadata);
   }
   unawaited(firebaseReady);
   runApp(const KenMessengerApp());
@@ -111,8 +119,14 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
   @override
   void initState() {
     super.initState();
-    _wasSignedIn =
-        Supabase.instance.client.auth.currentSession != null;
+    _wasSignedIn = Supabase.instance.client.auth.currentSession != null;
+    // Deep-link QR a: branche kanal natif la apre premye frame
+    // lan; lyen an tann login + pòt PIN lan anvan l louvri.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(
+        DeepLinkService.instance.init(navigatorKey: CallService.navigatorKey),
+      );
+    });
     // Sesyon ekspire oswa dekoneksyon lòt kote: efase tout paj
     // ki anlè yo (chat, admin...) epi retounen Welcome, olye
     // kite yo ak yon sesyon mouri. Sèlman sou tranzisyon
@@ -126,12 +140,23 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
         if (lang is String && AppSettings.languageNames.containsKey(lang)) {
           AppSettings.instance.language.value = lang;
         }
+        if (state.event == AuthChangeEvent.signedIn) {
+          // Tèm kont lan nan login lan sèlman (pa sou chak
+          // tokenRefreshed, pou l pa defèt yon chanjman an kou).
+          AppSettings.instance.loadFromSettings(AuthService.instance.settings);
+        }
+        // Lyen QR ki t ap tann login lan ka louvri kounya a
+        // (apre pòt PIN lan, sèvis la verifye l li menm).
+        DeepLinkService.instance.notifySignedIn();
         return;
       }
       if (state.event == AuthChangeEvent.signedOut && _wasSignedIn) {
         _wasSignedIn = false;
-        // Dekoneksyon: retounen fransè defò a.
+        // Dekoneksyon: retounen fransè + Clair defò a, timer
+        // Orè a anile, lyen QR an atant la efase.
         AppSettings.instance.language.value = 'fr';
+        AppSettings.instance.resetTheme();
+        DeepLinkService.instance.clearPending();
         final navigator = CallService.navigatorKey.currentState;
         navigator?.pushAndRemoveUntil(
           MaterialPageRoute<void>(builder: (_) => const WelcomePage()),
@@ -154,53 +179,79 @@ class _KenMessengerAppState extends State<KenMessengerApp> {
     // onglet yo. Locale sistèm lan swiv lang app la tou.
     return ValueListenableBuilder<String>(
       valueListenable: AppSettings.instance.language,
-      builder: (context, language, _) => MaterialApp(
-      title: 'Ken Messenger',
-      // Flutter pa sipòte kreyòl (ht) nan delegasyon sistèm yo:
-      // si locale sistèm lan ta ht, MaterialLocalizations pa chaje
-      // epi ekran an vin gri. Kidonk ht pase an fransè pou widget
-      // sistèm yo sèlman; tout tèks app la rete kreyòl atravè t().
-      locale: systemLocaleFor(language),
-      supportedLocales: const [
-        Locale('fr'),
-        Locale('en'),
-        Locale('es'),
-      ],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      navigatorKey: CallService.navigatorKey,
-      builder: (context, child) => Stack(
-        children: [
-          UpdateGate(
+      builder: (context, language, _) => ListenableBuilder(
+        // Chwa tèm lan + gwosè Konfò a + bool derive a nan
+        // rasin lan: ThemeData ak textScaler a swiv touswit,
+        // menm OLED -> Sombre kote bool la pa chanje.
+        listenable: Listenable.merge([
+          AppSettings.instance.choice,
+          AppSettings.instance.konfoSize,
+          AppSettings.instance.dark,
+        ]),
+        builder: (context, _) {
+          final dark = AppSettings.instance.dark.value;
+          final textFactor = AppSettings.instance.textScaleFactor;
+          return MaterialApp(
+            title: 'Ken Messenger',
+            // Flutter pa sipòte kreyòl (ht) nan delegasyon sistèm yo:
+            // si locale sistèm lan ta ht, MaterialLocalizations pa chaje
+            // epi ekran an vin gri. Kidonk ht pase an fransè pou widget
+            // sistèm yo sèlman; tout tèks app la rete kreyòl atravè t().
+            locale: systemLocaleFor(language),
+            supportedLocales: const [
+              Locale('fr'),
+              Locale('en'),
+              Locale('es'),
+            ],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
             navigatorKey: CallService.navigatorKey,
-            child: child ?? const SizedBox.shrink(),
-          ),
-          // Pwen 2: ti bul apèl la anlè tout paj yo.
-          const CallBubbleOverlay(),
-          // Pwen 1: ti bul voice anlè a, X anba.
-          const VoiceBubbleOverlay(),
-        ],
-      ),
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFF0B0B0D),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF8B7CF0),
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: StreamBuilder<AuthState>(
-        stream: AuthService.instance.authChanges,
-        builder: (context, snapshot) {
-          final session = Supabase.instance.client.auth.currentSession;
-          if (session != null) return const AuthGate();
-          return const WelcomePage();
+            builder: (context, child) {
+              final media = MediaQuery.of(context);
+              return Stack(
+                children: [
+                  UpdateGate(
+                    navigatorKey: CallService.navigatorKey,
+                    child: MediaQuery(
+                      data: media.copyWith(
+                        textScaler: TextScaler.linear(
+                          media.textScaler.scale(1) * textFactor,
+                        ),
+                      ),
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                  // Pwen 2: ti bul apèl la anlè tout paj yo.
+                  const CallBubbleOverlay(),
+                  // Pwen 1: ti bul voice anlè a, X anba.
+                  const VoiceBubbleOverlay(),
+                ],
+              );
+            },
+            debugShowCheckedModeBanner: false,
+            // ThemeData a swiv chwa a: dialog/picker sistèm yo pa
+            // rete dark an Clair ankò, OLED bay fon nwa pi a.
+            theme: ThemeData(
+              useMaterial3: true,
+              scaffoldBackgroundColor: kenScaffoldBg(dark),
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: const Color(0xFF8B7CF0),
+                brightness: dark ? Brightness.dark : Brightness.light,
+              ),
+            ),
+            home: StreamBuilder<AuthState>(
+              stream: AuthService.instance.authChanges,
+              builder: (context, snapshot) {
+                final session = Supabase.instance.client.auth.currentSession;
+                if (session != null) return const AuthGate();
+                return const WelcomePage();
+              },
+            ),
+          );
         },
-      ),
       ),
     );
   }

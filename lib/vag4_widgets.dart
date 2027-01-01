@@ -41,8 +41,8 @@ class _Vag4Sheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = originalSoundStyle ||
-        Theme.of(context).brightness == Brightness.dark;
+    final dark =
+        originalSoundStyle || Theme.of(context).brightness == Brightness.dark;
     final sub = originalSoundStyle
         ? const Color(0xFFC9C9CE)
         : (dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93));
@@ -126,8 +126,8 @@ class _ChoiceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = originalSoundStyle ||
-        Theme.of(context).brightness == Brightness.dark;
+    final dark =
+        originalSoundStyle || Theme.of(context).brightness == Brightness.dark;
     final sub = originalSoundStyle
         ? const Color(0xFFC9C9CE)
         : (dark ? const Color(0xFF9A9AA2) : const Color(0xFF8A8A93));
@@ -151,9 +151,7 @@ class _ChoiceRow extends StatelessWidget {
                   size: 24,
                   color: selected
                       ? _accent
-                      : (originalSoundStyle
-                          ? const Color(0xFFB9B9C0)
-                          : sub)),
+                      : (originalSoundStyle ? const Color(0xFFB9B9C0) : sub)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -256,23 +254,23 @@ Future<EphemeralChoice?> showEphemeralSheet(
             }
           }
 
+          final t = AppSettings.instance.t;
           return _Vag4Sheet(
             icon: Icons.timer_outlined,
-            title: 'Messages éphémères',
-            subtitle: 'Les nouveaux messages disparaîtront automatiquement '
-                'après le délai choisi, pour vous deux.',
+            title: t('ephemeralTitle'),
+            subtitle: t('ephemeralSub'),
             children: [
               _ChoiceRow(
                 icon: Icons.timer_off_outlined,
-                title: 'Désactivé',
-                subtitle: 'Les messages restent dans la discussion',
+                title: t('ephemeralOff'),
+                subtitle: t('ephemeralOffSub'),
                 selected: current == null,
                 onTap: busy ? null : () => unawaited(choose(null)),
               ),
               _ChoiceRow(
                 icon: Icons.schedule_rounded,
-                title: '24 heures',
-                subtitle: 'Disparaissent après un jour',
+                title: t('ephemeralDay'),
+                subtitle: t('ephemeralDaySub'),
                 selected: current == EphemeralLogic.daySec,
                 onTap: busy
                     ? null
@@ -280,8 +278,8 @@ Future<EphemeralChoice?> showEphemeralSheet(
               ),
               _ChoiceRow(
                 icon: Icons.date_range_rounded,
-                title: '7 jours',
-                subtitle: 'Disparaissent après une semaine',
+                title: t('ephemeralWeek'),
+                subtitle: t('ephemeralWeekSub'),
                 selected: current == EphemeralLogic.weekSec,
                 onTap: busy
                     ? null

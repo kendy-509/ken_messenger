@@ -2361,72 +2361,6 @@ int? kenBirthdayDaysUntil(int? day, int? month, {DateTime? now}) {
   return next.difference(base).inDays;
 }
 
-String _kenMonthName(int month) {
-  const fr = [
-    'janvier',
-    'février',
-    'mars',
-    'avril',
-    'mai',
-    'juin',
-    'juillet',
-    'août',
-    'septembre',
-    'octobre',
-    'novembre',
-    'décembre',
-  ];
-  const ht = [
-    'janvye',
-    'fevriye',
-    'mas',
-    'avril',
-    'me',
-    'jen',
-    'jiyè',
-    'out',
-    'septanm',
-    'oktòb',
-    'novanm',
-    'desanm',
-  ];
-  const en = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
-  const es = [
-    'enero',
-    'febrero',
-    'marzo',
-    'abril',
-    'mayo',
-    'junio',
-    'julio',
-    'agosto',
-    'septiembre',
-    'octubre',
-    'noviembre',
-    'diciembre',
-  ];
-  final list = switch (AppSettings.instance.language.value) {
-    'ht' => ht,
-    'en' => en,
-    'es' => es,
-    _ => fr,
-  };
-  return list[month - 1];
-}
-
 String _kenTr(String fr, String ht, String en, String es) =>
     switch (AppSettings.instance.language.value) {
       'ht' => ht,
@@ -2487,8 +2421,8 @@ class KenIdentityCard extends StatelessWidget {
     final meta = <String>[
       if (daysUntil != null)
         AppSettings.instance.language.value == 'en'
-            ? '🎂 ${_kenMonthName(bMonth!)} $bDay'
-            : '🎂 $bDay ${_kenMonthName(bMonth!)}',
+            ? '🎂 ${kenMonthName(bMonth!, AppSettings.instance.language.value)} $bDay'
+            : '🎂 $bDay ${kenMonthName(bMonth!, AppSettings.instance.language.value)}',
       if (auraColors != null) 'Aura ${kenAuraLabel(auraId)}',
     ];
     return Container(

@@ -14,8 +14,10 @@ import 'r2_media_service.dart';
 import 'chat_service.dart';
 import 'ken_motion.dart';
 import 'nav.dart';
+import 'offline_actions.dart';
 import 'offline_cache.dart';
 import 'shared_stream.dart';
+import 'vibe_service.dart';
 
 /// Cache [SharedStream] pa kle (SocketJoin): menm kle a bay
 /// EGZAKTEMAN menm objè stream lan, kidonk yon rebuild
@@ -106,11 +108,293 @@ Map<String, List<String>> kenBadgesCacheMerged(
   return out;
 }
 
+/// Liy apati yon antre kach `ken_cache` (lis liy sèvè yo jan
+/// yo te voye yo). `hit:false` = pa gen antre pou kle sa a.
+({bool hit, List<Map<String, dynamic>> value}) kenListFromCache(Object? raw) {
+  if (raw is! List) return (hit: false, value: const []);
+  return (
+    hit: true,
+    value: [
+      for (final e in raw)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ],
+  );
+}
+
+/// Yon sèl liy apati kach la (pwomès/anbyans/anivèsè).
+({bool hit, Map<String, dynamic>? value}) kenRowFromCache(Object? raw) {
+  if (raw is! Map) return (hit: false, value: null);
+  return (hit: true, value: Map<String, dynamic>.from(raw));
+}
+
+/// Antre `ken_cache[section][id]` la, oswa null.
+Object? kenCacheEntry(Object? rawCache, String section, String id) {
+  if (rawCache is! Map) return null;
+  final rawSection = rawCache[section];
+  if (rawSection is! Map) return null;
+  return rawSection[id];
+}
+
+/// Mete/retire yon antre nan `ken_cache` (pi, testab): antre
+/// a monte an premye (LRU pa dènye ekriti), seksyon an koupe
+/// a [limit] antre, lòt seksyon yo pa manyen. `entry:null`
+/// retire antre a (liy sèvè a disparèt/ekspire).
+Map<String, dynamic> kenCacheWithEntry(
+  Object? rawCache,
+  String section,
+  String id,
+  Object? entry, {
+  required int limit,
+}) {
+  final out = <String, dynamic>{};
+  if (rawCache is Map) {
+    for (final e in rawCache.entries) {
+      out[e.key.toString()] = e.value;
+    }
+  }
+  final rawSection = out[section];
+  final sectionMap = <String, dynamic>{};
+  if (rawSection is Map) {
+    for (final e in rawSection.entries) {
+      sectionMap[e.key.toString()] = e.value;
+    }
+  }
+  sectionMap.remove(id);
+  if (entry != null) sectionMap[id] = entry;
+  while (sectionMap.length > limit) {
+    sectionMap.remove(sectionMap.keys.first);
+  }
+  out[section] = sectionMap;
+  return out;
+}
+
+Map<String, dynamic>? _lastKenAction(
+    List<Map<String, dynamic>> actions, String type, String key) {
+  Map<String, dynamic>? found;
+  for (final a in actions) {
+    if (a['type']?.toString() == type && a['key']?.toString() == key) {
+      found = a;
+    }
+  }
+  return found;
+}
+
+Map<String, dynamic> _kenPayload(Map<String, dynamic> action) {
+  final payload = action['payload'];
+  return payload is Map
+      ? Map<String, dynamic>.from(payload)
+      : <String, dynamic>{};
+}
+
+/// Overlay pwomès: aksyon status an atant lan genyen sou liy
+/// sèvè/kach la (bouton yo chanje touswit offline, emisyon
+/// sèvè ansyen an pa efase chanjman an). San liy, yon liy
+/// minimòm fèt apati aksyon an pou kat la montre eta a.
+Map<String, dynamic>? kenPromiseOverlay(
+  Map<String, dynamic>? row,
+  List<Map<String, dynamic>> actions,
+  String promiseId,
+) {
+  final action = _lastKenAction(actions, 'promise_status', 'promise:$promiseId');
+  if (action == null) return row;
+  final p = _kenPayload(action);
+  return {
+    ...?row,
+    'id': promiseId,
+    'status': p['status'],
+    if (p['accepted_by'] != null) 'accepted_by': p['accepted_by'],
+    if (p['accepted_at'] != null) 'accepted_at': p['accepted_at'],
+    if (p['resolved_by'] != null) 'resolved_by': p['resolved_by'],
+    if (p['resolved_at'] != null) 'resolved_at': p['resolved_at'],
+  };
+}
+
+/// Overlay lis: koche/dekoche an atant + atik ajoute offline
+/// yo (menm UUID kliyan an, dedup pa id kont emisyon sèvè a).
+List<Map<String, dynamic>> kenChecklistOverlay(
+  List<Map<String, dynamic>> rows,
+  List<Map<String, dynamic>> actions,
+  String checklistId,
+) {
+  final out = [for (final r in rows) Map<String, dynamic>.from(r)];
+  for (final a in actions) {
+    final p = _kenPayload(a);
+    if (a['type'] == 'checklist_toggle') {
+      final itemId = p['item_id']?.toString();
+      for (var i = 0; i < out.length; i++) {
+        if (out[i]['id']?.toString() == itemId) {
+          out[i] = {
+            ...out[i],
+            'is_done': p['is_done'] == true,
+            'done_by': p['done_by'],
+            'done_at': p['done_at'],
+          };
+        }
+      }
+    } else if (a['type'] == 'checklist_add' &&
+        p['checklist_id']?.toString() == checklistId) {
+      final id = p['id']?.toString() ?? '';
+      if (id.isNotEmpty && !out.any((r) => r['id']?.toString() == id)) {
+        out.add({
+          'id': id,
+          'checklist_id': checklistId,
+          'author_id': p['author_id'],
+          'label': p['label'],
+          'position': p['position'],
+          'is_done': false,
+        });
+      }
+    }
+  }
+  final decorated = [
+    for (var i = 0; i < out.length; i++) (i, out[i]),
+  ]..sort((a, b) {
+      final pa = (a.$2['position'] as num?)?.toInt() ?? 0;
+      final pb = (b.$2['position'] as num?)?.toInt() ?? 0;
+      return pa != pb ? pa.compareTo(pb) : a.$1.compareTo(b.$1);
+    });
+  return [for (final e in decorated) e.$2];
+}
+
+/// Overlay pin: pin ajoute offline parèt, pin efase disparèt.
+List<Map<String, dynamic>> kenPinsOverlay(
+  List<Map<String, dynamic>> rows,
+  List<Map<String, dynamic>> actions,
+  String messageId,
+) {
+  var out = [for (final r in rows) Map<String, dynamic>.from(r)];
+  for (final a in actions) {
+    final p = _kenPayload(a);
+    if (a['type'] == 'pin_add' && p['message_id']?.toString() == messageId) {
+      final id = p['id']?.toString() ?? '';
+      if (id.isNotEmpty && !out.any((r) => r['id']?.toString() == id)) {
+        out.add({
+          'id': id,
+          'conversation_id': p['conversation_id'],
+          'message_id': messageId,
+          'author_id': p['author_id'],
+          'x': p['x'],
+          'y': p['y'],
+          'note': p['note'],
+          'created_at': a['created_at'],
+        });
+      }
+    } else if (a['type'] == 'pin_delete') {
+      final id = p['pin_id']?.toString();
+      out = [for (final r in out) if (r['id']?.toString() != id) r];
+    }
+  }
+  return out;
+}
+
+/// Overlay Moments Or: zetwal la chanje touswit offline.
+List<Map<String, dynamic>> kenGoldenOverlay(
+  List<Map<String, dynamic>> rows,
+  List<Map<String, dynamic>> actions,
+  String conv,
+) {
+  var out = [for (final r in rows) Map<String, dynamic>.from(r)];
+  for (final a in actions) {
+    if (a['type'] != 'golden') continue;
+    final p = _kenPayload(a);
+    if (p['conversation_id']?.toString() != conv) continue;
+    final messageId = p['message_id']?.toString() ?? '';
+    if (p['on'] == true) {
+      if (!out.any((r) => r['message_id']?.toString() == messageId)) {
+        out.add({
+          'message_id': messageId,
+          'conversation_id': conv,
+          'marked_at': a['created_at'],
+        });
+      }
+    } else {
+      out = [
+        for (final r in out)
+          if (r['message_id']?.toString() != messageId) r,
+      ];
+    }
+  }
+  return out;
+}
+
+/// Overlay chronologie: evènman ajoute offline parèt touswit,
+/// triye dat desandan menm jan ak stream sèvè a.
+List<Map<String, dynamic>> kenTimelineOverlay(
+  List<Map<String, dynamic>> rows,
+  List<Map<String, dynamic>> actions,
+  String conv,
+) {
+  final out = [for (final r in rows) Map<String, dynamic>.from(r)];
+  for (final a in actions) {
+    if (a['type'] != 'timeline_add') continue;
+    final p = _kenPayload(a);
+    if (p['conversation_id']?.toString() != conv) continue;
+    final id = p['id']?.toString() ?? '';
+    if (id.isEmpty || out.any((r) => r['id']?.toString() == id)) continue;
+    out.add({
+      'id': id,
+      'conversation_id': conv,
+      'title': p['title'],
+      'note': p['note'],
+      'event_at': p['event_at'],
+      'created_at': a['created_at'],
+    });
+  }
+  out.sort((a, b) => (b['event_at']?.toString() ?? '')
+      .compareTo(a['event_at']?.toString() ?? ''));
+  return out;
+}
+
+/// Overlay anbyans: mete/retire offline parèt touswit
+/// (patikil yo kòmanse san net); aksyon ekspire a inyore.
+Map<String, dynamic>? kenAmbianceOverlay(
+  Map<String, dynamic>? row,
+  List<Map<String, dynamic>> actions,
+  String conv, {
+  DateTime? now,
+}) {
+  final action = _lastKenAction(actions, 'ambiance', 'ambiance:$conv');
+  if (action == null) return row;
+  if (offlineActionExpired(action, now ?? DateTime.now())) return row;
+  final p = _kenPayload(action);
+  if (p['ambiance_id'] == null) return null;
+  return {
+    'conversation_id': conv,
+    'ambiance_id': p['ambiance_id'],
+    'updated_by': p['updated_by'],
+    'expires_at': p['expires_at'],
+  };
+}
+
+/// Overlay anivèsè: dat mete/efase offline parèt touswit.
+Map<String, dynamic>? kenAnniversaryOverlay(
+  Map<String, dynamic>? row,
+  List<Map<String, dynamic>> actions,
+  String conv,
+) {
+  final action = _lastKenAction(actions, 'anniversary', 'anniversary:$conv');
+  if (action == null) return row;
+  final p = _kenPayload(action);
+  if (p['anniversary_date'] == null) return null;
+  return {
+    'conversation_id': conv,
+    'anniversary_date': p['anniversary_date'],
+    'set_by': p['set_by'],
+  };
+}
+
 /// Fonksyon « Moments » Ken Messenger (gwo travay 2026-12-31):
 /// Gratter pou wè, Lèt ki Respire, Kat Pwomès, Lis a Koche Live,
 /// Pin sur Photo, Moments Or, Chronologie, Anbyans 24h, Anivèsè,
 /// Mood Glow, Bio/Aura/Triptyque/Badges. SQL v2 a kouri deja;
 /// tout done sou sèvè a, realtime, RLS patisipan sèlman.
+///
+/// Vag 1 Offline (Pwen 3+4): tout aksyon sou done ki egziste
+/// deja yo pase nan file pèsistan [OfflineActions] la ak eta
+/// absoli (yo pa pèdi san net ankò), epi tout stream yo se
+/// kach-anvan-sèvè (`ken_cache`, shard `_ken`) ak overlay
+/// aksyon an atant yo: apre relouvri app la san net, kat yo
+/// montre dènye eta a ak bouton yo, pa eta vid/pending.
 class KenFeatures {
   KenFeatures._();
   static final KenFeatures instance = KenFeatures._();
@@ -131,6 +415,32 @@ class KenFeatures {
 
   /// Ekriti kach badj yo youn apre lòt (fizyone san kous).
   Future<void> _badgesSaveChain = Future<void>.value();
+
+  /// Ekriti `ken_cache` yo youn apre lòt (menm chèn pou tout
+  /// seksyon yo: fizyone-lekti-ekriti san kous).
+  Future<void> _kenCacheSaveChain = Future<void>.value();
+
+  bool _executorsRegistered = false;
+
+  /// Anrejistre executor aksyon Ken yo nan motè offline la.
+  /// Shell/chat ekip la ka rele l nan demaraj la; sinon chak
+  /// aksyon/stream anrejistre yo anvan premye itilizasyon an,
+  /// epi kou yo anrejistre flush la re-deklanche pou kont li.
+  void ensureOfflineExecutors() {
+    if (_executorsRegistered) return;
+    _executorsRegistered = true;
+    final actions = OfflineActions.instance;
+    actions.register('promise_status', _execPromiseStatus);
+    actions.register('checklist_toggle', _execChecklistToggle);
+    actions.register('checklist_add', _execChecklistAdd);
+    actions.register('pin_add', _execPinAdd);
+    actions.register('pin_delete', _execPinDelete);
+    actions.register('golden', _execGolden);
+    actions.register('timeline_add', _execTimelineAdd);
+    actions.register('ambiance', _execAmbiance);
+    actions.register('anniversary', _execAnniversary);
+    actions.register('profile', _execProfile);
+  }
 
   /// Menm lojik ak tout mesaj yo: file pending ChatService la.
   /// Bul la parèt touswit, si siyal la ale li rete ak ti revèy
@@ -195,213 +505,1012 @@ class KenFeatures {
     });
   }
 
-  Stream<Map<String, dynamic>?> promiseStream(String id) =>
-      _shared.stream('promise:$id', () {
-        try {
-          return _c
-              .from('promise_cards')
-              .stream(primaryKey: ['id'])
-              .eq('id', id)
-              .map((r) => r.isEmpty ? null : r.first);
-        } catch (_) {
-          return Stream<Map<String, dynamic>?>.value(null);
-        }
-      });
+  // ---- Motè kach-anvan-sèvè + overlay (Pwen 4) ----
 
-  Future<void> setPromiseStatus(String id, String status) async {
-    await _c.from('promise_cards').update({
-      'status': status,
-      if (status == 'accepted') 'accepted_by': _uid,
-      if (status == 'accepted')
-        'accepted_at': DateTime.now().toUtc().toIso8601String(),
-      if (status == 'kept' || status == 'broken' || status == 'cancelled')
-        'resolved_by': _uid,
-      if (status == 'kept' || status == 'broken' || status == 'cancelled')
-        'resolved_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', id);
+  /// Stream kach-anvan-sèvè jeneralize apati modèl badj yo:
+  /// (1) kach `ken_cache[section][cacheId]` la emèt an premye
+  /// si sèvè a poko reponn, (2) chak emisyon sèvè sove nan
+  /// kach la (eta AFICHE a, overlay ladan l, pou kach la pa
+  /// janm regresye dèyè yon aksyon an atant), (3) erè rezo pa
+  /// efase afichaj kach la, (4) overlay aksyon an atant yo
+  /// aplike anvan chak emisyon epi [OfflineActions.revision]
+  /// re-emèt kou file a chanje (enqueue/flush/failed).
+  Stream<T> _cachedKenStream<T>({
+    required String sharedKey,
+    required String section,
+    required String cacheId,
+    required int sectionLimit,
+    required T emptyValue,
+    required ({bool hit, T value}) Function(Object? cached) fromCache,
+    required Object? Function(T value) toCache,
+    required Stream<T> Function() server,
+    required T Function(T value, List<Map<String, dynamic>> actions) overlay,
+  }) {
+    ensureOfflineExecutors();
+    return _shared.stream(sharedKey, () {
+      return Stream<T>.multi((multi) {
+        var closed = false;
+        var hasBase = false;
+        var serverEmitted = false;
+        var cacheDone = false;
+        var emitted = false;
+        String? lastEmittedJson;
+        T? lastBase;
+        Object? heldError;
+        StackTrace? heldStack;
+        final owner = _uid;
+
+        void emit(T value) {
+          if (closed || multi.isClosed) return;
+          final encoded = jsonEncode(value);
+          if (encoded == lastEmittedJson) return;
+          lastEmittedJson = encoded;
+          emitted = true;
+          multi.add(value);
+        }
+
+        void emitOverlay() {
+          if (owner == null || owner.isEmpty) {
+            if (hasBase) emit(overlay(lastBase as T, const []));
+            return;
+          }
+          final actions = OfflineActions.instance.overlaySync(owner);
+          if (hasBase) {
+            emit(overlay(lastBase as T, actions));
+          } else {
+            // Poko gen baz (kach/sèvè): si yon aksyon an atant
+            // chanje eta vid la, montre l touswit kanmenm.
+            final candidate = overlay(emptyValue, actions);
+            if (jsonEncode(candidate) != jsonEncode(emptyValue)) {
+              emit(candidate);
+            }
+          }
+        }
+
+        void onRevision() => emitOverlay();
+        OfflineActions.instance.revision.addListener(onRevision);
+
+        if (owner != null && owner.isNotEmpty) {
+          // Chaje file a (overlay a) epi deklanche flush la:
+          // aksyon ki te rete apre relouvri yo pati pou kont yo.
+          unawaited(OfflineActions.instance.ensureLoaded(owner).then((_) {
+            emitOverlay();
+            return OfflineActions.instance.flush(owner);
+          }).catchError((_) {}));
+          OfflineCache.instance.load(owner).then((data) {
+            cacheDone = true;
+            if (closed || serverEmitted) return;
+            final cached =
+                fromCache(kenCacheEntry(data?['ken_cache'], section, cacheId));
+            if (cached.hit) {
+              lastBase = cached.value;
+              hasBase = true;
+              emitOverlay();
+            } else {
+              emitOverlay();
+            }
+            if (heldError != null && !hasBase && !emitted) {
+              if (!multi.isClosed) multi.addError(heldError!, heldStack);
+            }
+          }).catchError((_) {
+            cacheDone = true;
+          });
+        } else {
+          cacheDone = true;
+        }
+
+        StreamSubscription<T>? sub;
+        try {
+          sub = server().listen(
+            (value) {
+              serverEmitted = true;
+              lastBase = value;
+              hasBase = true;
+              emitOverlay();
+              if (owner != null && owner.isNotEmpty) {
+                final displayed = overlay(
+                    value, OfflineActions.instance.overlaySync(owner));
+                _saveKenCache(
+                    owner, section, cacheId, toCache(displayed), sectionLimit);
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              // Kach/overlay deja afiche: erè rezo a pa efase l.
+              if (closed || hasBase || emitted) return;
+              if (!cacheDone) {
+                heldError = error;
+                heldStack = stack;
+              } else if (!multi.isClosed) {
+                multi.addError(error, stack);
+              }
+            },
+          );
+        } catch (_) {
+          // Supabase poko inisyalize (tès): kach/overlay a sèlman.
+          cacheDone = true;
+        }
+        multi.onCancel = () async {
+          closed = true;
+          OfflineActions.instance.revision.removeListener(onRevision);
+          await sub?.cancel();
+        };
+      });
+    });
   }
+
+  void _saveKenCache(String owner, String section, String cacheId,
+      Object? entry, int sectionLimit) {
+    _kenCacheSaveChain = _kenCacheSaveChain.then((_) async {
+      try {
+        final data = await OfflineCache.instance.load(owner);
+        await OfflineCache.instance.saveMerged(owner, {
+          'ken_cache': kenCacheWithEntry(data?['ken_cache'], section, cacheId,
+              entry,
+              limit: sectionLimit),
+        });
+      } catch (_) {
+        // Kach la pa janm bloke afichaj la.
+      }
+    });
+  }
+
+  /// Enqueue + kach optimis: eta afiche a sove nan `ken_cache`
+  /// touswit, konsa apre relouvri offline (oswa apre flush la
+  /// anvan realtime la) afichaj la pa regresye ansyen eta a.
+  Future<void> _enqueueKen<T>({
+    required String ownerId,
+    required String type,
+    required String key,
+    required Map<String, dynamic> payload,
+    required String section,
+    required String cacheId,
+    required int sectionLimit,
+    required T emptyValue,
+    required ({bool hit, T value}) Function(Object? cached) fromCache,
+    required Object? Function(T value) toCache,
+    required T Function(T value, List<Map<String, dynamic>> actions) overlay,
+  }) async {
+    ensureOfflineExecutors();
+    await OfflineActions.instance.enqueue(
+        ownerId: ownerId, type: type, key: key, payload: payload);
+    _kenCacheSaveChain = _kenCacheSaveChain.then((_) async {
+      try {
+        final data = await OfflineCache.instance.load(ownerId);
+        final cached =
+            fromCache(kenCacheEntry(data?['ken_cache'], section, cacheId));
+        final base = cached.hit ? cached.value : emptyValue;
+        final displayed =
+            overlay(base, OfflineActions.instance.overlaySync(ownerId));
+        await OfflineCache.instance.saveMerged(ownerId, {
+          'ken_cache': kenCacheWithEntry(
+              data?['ken_cache'], section, cacheId, toCache(displayed),
+              limit: sectionLimit),
+        });
+      } catch (_) {}
+    });
+  }
+
+  /// Jwenn kle seksyon kach la ki gen yon liy ak [field]=[value]
+  /// (egz. checklist ki gen atik sa a, mesaj ki gen pin sa a):
+  /// aksyon ki resevwa sèlman id liy la ka mete kach optimis la
+  /// ajou kanmenm. Null si kach la pa konnen l.
+  Future<String?> _findKenCacheKey(
+      String owner, String section, String field, String value) async {
+    try {
+      final data = await OfflineCache.instance.load(owner);
+      final rawSection = (data?['ken_cache'] as Map?)?[section];
+      if (rawSection is! Map) return null;
+      for (final entry in rawSection.entries) {
+        final rows = entry.value;
+        if (rows is List &&
+            rows.any((r) => r is Map && r[field]?.toString() == value)) {
+          return entry.key.toString();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // ---- Executor yo (eta absoli, .select() verifye) ----
+
+  void _checkActor(Map<String, dynamic> payload) {
+    final actor = payload['actor_id']?.toString();
+    if (actor != null && actor.isNotEmpty && actor != _uid) {
+      // Se pa kont mèt aksyon an ki konekte: difere, pa refize.
+      throw const OfflineActionDeferred('wrong_account');
+    }
+  }
+
+  // Verifye an lis, pa maybeSingle: yon PK konpoze (egz.
+  // golden_moments message_id+user) ka bay plizyè liy.
+  Future<void> _verifyRowExists(
+      String table, String column, Object value) async {
+    final rows = await _c
+        .from(table)
+        .select(column)
+        .eq(column, value)
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw OfflineActionRefusal('$table row missing after write');
+    }
+  }
+
+  Future<void> _verifyRowGone(
+      String table, String column, Object value) async {
+    final rows = await _c
+        .from(table)
+        .select(column)
+        .eq(column, value)
+        .timeout(const Duration(seconds: 15));
+    if (rows.isNotEmpty) {
+      // Delete la touche 0 liy alòske liy la la: RLS refize.
+      throw OfflineActionRefusal('$table delete refused (0 rows)');
+    }
+  }
+
+  Future<void> _execPromiseStatus(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final id = p['promise_id']?.toString() ?? '';
+    final status = p['status']?.toString() ?? '';
+    // Tranzisyon otorize yo sèlman: si lòt moun lan deja chanje
+    // eta a pandan w offline, update la touche 0 liy = konfli.
+    final allowedFrom = switch (status) {
+      'accepted' => const ['pending', 'kept'],
+      'kept' => const ['accepted'],
+      'broken' => const ['pending', 'accepted'],
+      'cancelled' => const ['pending', 'accepted'],
+      'pending' => const ['accepted', 'cancelled'],
+      _ => null,
+    };
+    var query = _c.from('promise_cards').update({
+      'status': status,
+      if (p['accepted_by'] != null) 'accepted_by': p['accepted_by'],
+      if (p['accepted_at'] != null) 'accepted_at': p['accepted_at'],
+      if (p['resolved_by'] != null) 'resolved_by': p['resolved_by'],
+      if (p['resolved_at'] != null) 'resolved_at': p['resolved_at'],
+    }).eq('id', id);
+    if (allowedFrom != null) query = query.inFilter('status', allowedFrom);
+    final rows = await query.select('id').timeout(const Duration(seconds: 15));
+    if (rows.isNotEmpty) return;
+    final existing = await _c
+        .from('promise_cards')
+        .select('id, status')
+        .eq('id', id)
+        .maybeSingle()
+        .timeout(const Duration(seconds: 15));
+    if (existing == null) {
+      // Kat la poko sou sèvè a (mesaj pwomès la poko pati).
+      throw const OfflineActionDeferred('promise_not_created_yet');
+    }
+    if (existing['status']?.toString() == status) return; // deja fèt
+    throw const OfflineActionConflict('promise_status_conflict');
+  }
+
+  Future<void> _execChecklistToggle(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final itemId = p['item_id']?.toString() ?? '';
+    final rows = await _c
+        .from('checklist_items')
+        .update({
+          'is_done': p['is_done'] == true,
+          'done_by': p['done_by'],
+          'done_at': p['done_at'],
+        })
+        .eq('id', itemId)
+        .select('id')
+        .timeout(const Duration(seconds: 15));
+    if (rows.isNotEmpty) return;
+    final existing = await _c
+        .from('checklist_items')
+        .select('id')
+        .eq('id', itemId)
+        .maybeSingle()
+        .timeout(const Duration(seconds: 15));
+    if (existing == null) {
+      // Atik la poko sou sèvè a (lis la poko pati).
+      throw const OfflineActionDeferred('checklist_item_not_created_yet');
+    }
+    throw const OfflineActionRefusal('checklist toggle refused (0 rows)');
+  }
+
+  Future<void> _execChecklistAdd(Map<String, dynamic> p) async {
+    _checkActor(p);
+    try {
+      await _c
+          .from('checklist_items')
+          .upsert(
+            {
+              'id': p['id'],
+              'checklist_id': p['checklist_id'],
+              'author_id': p['author_id'],
+              'label': p['label'],
+              'position': p['position'],
+            },
+            onConflict: 'id',
+            ignoreDuplicates: true,
+          )
+          .timeout(const Duration(seconds: 15));
+    } on PostgrestException catch (e) {
+      if (e.code == '23503') {
+        // Lis paran an poko sou sèvè a (mesaj lis la poko pati).
+        throw const OfflineActionDeferred('checklist_not_created_yet');
+      }
+      rethrow;
+    }
+    await _verifyRowExists('checklist_items', 'id', p['id'] as Object);
+  }
+
+  Future<void> _execPinAdd(Map<String, dynamic> p) async {
+    _checkActor(p);
+    await _c
+        .from('photo_pins')
+        .upsert(
+          {
+            'id': p['id'],
+            'conversation_id': p['conversation_id'],
+            'message_id': p['message_id'],
+            'author_id': p['author_id'],
+            'x': p['x'],
+            'y': p['y'],
+            'note': p['note'],
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        )
+        .timeout(const Duration(seconds: 15));
+    await _verifyRowExists('photo_pins', 'id', p['id'] as Object);
+  }
+
+  Future<void> _execPinDelete(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final id = p['pin_id']?.toString() ?? '';
+    final rows = await _c
+        .from('photo_pins')
+        .delete()
+        .eq('id', id)
+        .select('id')
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) await _verifyRowGone('photo_pins', 'id', id);
+  }
+
+  Future<void> _execGolden(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final messageId = p['message_id']?.toString() ?? '';
+    if (p['on'] == true) {
+      await _c
+          .from('golden_moments')
+          .upsert({
+            'message_id': messageId,
+            'conversation_id': p['conversation_id'],
+          })
+          .timeout(const Duration(seconds: 15));
+      await _verifyRowExists('golden_moments', 'message_id', messageId);
+    } else {
+      final rows = await _c
+          .from('golden_moments')
+          .delete()
+          .eq('message_id', messageId)
+          .select('message_id')
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        await _verifyRowGone('golden_moments', 'message_id', messageId);
+      }
+    }
+  }
+
+  Future<void> _execTimelineAdd(Map<String, dynamic> p) async {
+    _checkActor(p);
+    await _c
+        .from('timeline_events')
+        .upsert(
+          {
+            'id': p['id'],
+            'conversation_id': p['conversation_id'],
+            'title': p['title'],
+            'note': p['note'],
+            'event_at': p['event_at'],
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        )
+        .timeout(const Duration(seconds: 15));
+    await _verifyRowExists('timeline_events', 'id', p['id'] as Object);
+  }
+
+  Future<void> _execAmbiance(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final conv = p['conversation_id']?.toString() ?? '';
+    if (p['ambiance_id'] == null) {
+      final rows = await _c
+          .from('conversation_ambiance')
+          .delete()
+          .eq('conversation_id', conv)
+          .select('conversation_id')
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        await _verifyRowGone('conversation_ambiance', 'conversation_id', conv);
+      }
+      return;
+    }
+    await _c
+        .from('conversation_ambiance')
+        .upsert({
+          'conversation_id': conv,
+          'ambiance_id': p['ambiance_id'],
+          'updated_by': p['updated_by'],
+          // Ekspirasyon an kalkile nan enqueue a (desizyon an),
+          // pa nan flush la: 24h la kòmanse lè moun lan chwazi.
+          'expires_at': p['expires_at'],
+        })
+        .timeout(const Duration(seconds: 15));
+    await _verifyRowExists('conversation_ambiance', 'conversation_id', conv);
+  }
+
+  Future<void> _execAnniversary(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final conv = p['conversation_id']?.toString() ?? '';
+    if (p['anniversary_date'] == null) {
+      final rows = await _c
+          .from('conversation_anniversaries')
+          .delete()
+          .eq('conversation_id', conv)
+          .select('conversation_id')
+          .timeout(const Duration(seconds: 15));
+      if (rows.isEmpty) {
+        await _verifyRowGone(
+            'conversation_anniversaries', 'conversation_id', conv);
+      }
+      return;
+    }
+    await _c
+        .from('conversation_anniversaries')
+        .upsert({
+          'conversation_id': conv,
+          'anniversary_date': p['anniversary_date'],
+          'set_by': p['set_by'],
+        })
+        .timeout(const Duration(seconds: 15));
+    await _verifyRowExists(
+        'conversation_anniversaries', 'conversation_id', conv);
+  }
+
+  Future<void> _execProfile(Map<String, dynamic> p) async {
+    _checkActor(p);
+    final uid = p['user_id']?.toString() ?? '';
+    final values = p['values'] is Map
+        ? Map<String, dynamic>.from(p['values'] as Map)
+        : <String, dynamic>{};
+    if (values.isEmpty) return;
+    final rows = await _c
+        .from('profiles')
+        .update(values)
+        .eq('id', uid)
+        .select('id')
+        .timeout(const Duration(seconds: 15));
+    if (rows.isEmpty) {
+      throw const OfflineActionRefusal('profile update refused (0 rows)');
+    }
+  }
+
+  // ---- Pwomès ----
+
+  Stream<Map<String, dynamic>?> promiseStream(String id) =>
+      _cachedKenStream<Map<String, dynamic>?>(
+        sharedKey: 'promise:${_uid ?? ''}:$id',
+        section: 'promises',
+        cacheId: id,
+        sectionLimit: 200,
+        emptyValue: null,
+        fromCache: kenRowFromCache,
+        toCache: (row) => row,
+        server: () {
+          try {
+            return _c
+                .from('promise_cards')
+                .stream(primaryKey: ['id'])
+                .eq('id', id)
+                .map((r) => r.isEmpty ? null : r.first);
+          } catch (_) {
+            return const Stream<Map<String, dynamic>?>.empty();
+          }
+        },
+        overlay: (row, actions) => kenPromiseOverlay(row, actions, id),
+      );
+
+  /// Accept/kept/cancel/dekoche: antre nan file a ak eta absoli
+  /// + lè desizyon an, optimis touswit, pati lè net la la.
+  Future<void> setPromiseStatus(String id, String status) async {
+    final uid = _uid;
+    if (uid == null || id.isEmpty) return;
+    final now = DateTime.now().toUtc().toIso8601String();
+    await _enqueueKen<Map<String, dynamic>?>(
+      ownerId: uid,
+      type: 'promise_status',
+      key: 'promise:$id',
+      payload: {
+        'promise_id': id,
+        'status': status,
+        'actor_id': uid,
+        if (status == 'accepted') 'accepted_by': uid,
+        if (status == 'accepted') 'accepted_at': now,
+        if (status == 'kept' || status == 'broken' || status == 'cancelled')
+          'resolved_by': uid,
+        if (status == 'kept' || status == 'broken' || status == 'cancelled')
+          'resolved_at': now,
+      },
+      section: 'promises',
+      cacheId: id,
+      sectionLimit: 200,
+      emptyValue: null,
+      fromCache: kenRowFromCache,
+      toCache: (row) => row,
+      overlay: (row, actions) => kenPromiseOverlay(row, actions, id),
+    );
+  }
+
+  // ---- Lis a koche ----
 
   Stream<List<Map<String, dynamic>>> checklistItemsStream(String id) =>
-      _shared.stream('checklist:$id', () {
-        try {
-          return _c
-              .from('checklist_items')
-              .stream(primaryKey: ['id'])
-              .eq('checklist_id', id)
-              .order('position');
-        } catch (_) {
-          return Stream<List<Map<String, dynamic>>>.value(const []);
-        }
-      });
+      _cachedKenStream<List<Map<String, dynamic>>>(
+        sharedKey: 'checklist:${_uid ?? ''}:$id',
+        section: 'checklists',
+        cacheId: id,
+        sectionLimit: 200,
+        emptyValue: const [],
+        fromCache: kenListFromCache,
+        toCache: (rows) => rows,
+        server: () {
+          try {
+            return _c
+                .from('checklist_items')
+                .stream(primaryKey: ['id'])
+                .eq('checklist_id', id)
+                .order('position');
+          } catch (_) {
+            return const Stream<List<Map<String, dynamic>>>.empty();
+          }
+        },
+        overlay: (rows, actions) => kenChecklistOverlay(rows, actions, id),
+      );
 
   Future<void> toggleChecklistItem(String itemId, bool done) async {
-    await _c.from('checklist_items').update({
+    final uid = _uid;
+    if (uid == null || itemId.isEmpty) return;
+    final payload = <String, dynamic>{
+      'item_id': itemId,
       'is_done': done,
-      'done_by': done ? _uid : null,
+      'done_by': done ? uid : null,
       'done_at': done ? DateTime.now().toUtc().toIso8601String() : null,
-    }).eq('id', itemId);
+      'actor_id': uid,
+    };
+    final checklistId =
+        await _findKenCacheKey(uid, 'checklists', 'id', itemId);
+    if (checklistId == null) {
+      // Lis la poko nan kach la (egz. mesaj lis la pending):
+      // overlay kat la aplike sou atik body yo kanmenm.
+      ensureOfflineExecutors();
+      await OfflineActions.instance.enqueue(
+          ownerId: uid,
+          type: 'checklist_toggle',
+          key: 'check_item:$itemId',
+          payload: payload);
+      return;
+    }
+    await _enqueueKen<List<Map<String, dynamic>>>(
+      ownerId: uid,
+      type: 'checklist_toggle',
+      key: 'check_item:$itemId',
+      payload: payload,
+      section: 'checklists',
+      cacheId: checklistId,
+      sectionLimit: 200,
+      emptyValue: const [],
+      fromCache: kenListFromCache,
+      toCache: (rows) => rows,
+      overlay: (rows, actions) =>
+          kenChecklistOverlay(rows, actions, checklistId),
+    );
   }
 
-  Future<void> addChecklistItem(String checklistId, String label, int pos) =>
-      _c.from('checklist_items').insert({
+  /// Ajoute atik: UUID kliyan + author_id depi enqueue a
+  /// (menm resèt ak atik konpayon mesaj lis la), upsert
+  /// idempotent nan executor a — retry a pa kreye doublon.
+  Future<void> addChecklistItem(
+      String checklistId, String label, int pos) async {
+    final uid = _uid;
+    if (uid == null || checklistId.isEmpty) return;
+    final itemId = ChatService.instance.newMessageId();
+    await _enqueueKen<List<Map<String, dynamic>>>(
+      ownerId: uid,
+      type: 'checklist_add',
+      key: 'check_item_add:$itemId',
+      payload: {
+        'id': itemId,
         'checklist_id': checklistId,
+        'author_id': uid,
         'label': label.trim(),
-        'position': pos
-      });
+        'position': pos,
+        'actor_id': uid,
+      },
+      section: 'checklists',
+      cacheId: checklistId,
+      sectionLimit: 200,
+      emptyValue: const [],
+      fromCache: kenListFromCache,
+      toCache: (rows) => rows,
+      overlay: (rows, actions) =>
+          kenChecklistOverlay(rows, actions, checklistId),
+    );
+  }
+
+  // ---- Pin sou foto ----
 
   Stream<List<Map<String, dynamic>>> pinsStream(String messageId) =>
-      _shared.stream('pins:$messageId', () {
-        try {
-          return _c
-              .from('photo_pins')
-              .stream(primaryKey: ['id']).eq('message_id', messageId);
-        } catch (_) {
-          return Stream<List<Map<String, dynamic>>>.value(const []);
-        }
-      });
+      _cachedKenStream<List<Map<String, dynamic>>>(
+        sharedKey: 'pins:${_uid ?? ''}:$messageId',
+        section: 'pins',
+        cacheId: messageId,
+        sectionLimit: 200,
+        emptyValue: const [],
+        fromCache: kenListFromCache,
+        toCache: (rows) => rows.take(50).toList(),
+        server: () {
+          try {
+            return _c
+                .from('photo_pins')
+                .stream(primaryKey: ['id']).eq('message_id', messageId);
+          } catch (_) {
+            return const Stream<List<Map<String, dynamic>>>.empty();
+          }
+        },
+        overlay: (rows, actions) => kenPinsOverlay(rows, actions, messageId),
+      );
 
   Future<void> addPin(
-          String conv, String messageId, double x, double y, String note) =>
-      _c.from('photo_pins').insert({
+      String conv, String messageId, double x, double y, String note) async {
+    final uid = _uid;
+    if (uid == null || messageId.isEmpty) return;
+    final pinId = ChatService.instance.newMessageId();
+    await _enqueueKen<List<Map<String, dynamic>>>(
+      ownerId: uid,
+      type: 'pin_add',
+      key: 'pin:$pinId',
+      payload: {
+        'id': pinId,
         'conversation_id': conv,
         'message_id': messageId,
+        'author_id': uid,
         'x': x.clamp(0, 1),
         'y': y.clamp(0, 1),
         'note': note.trim(),
-      });
+        'actor_id': uid,
+      },
+      section: 'pins',
+      cacheId: messageId,
+      sectionLimit: 200,
+      emptyValue: const [],
+      fromCache: kenListFromCache,
+      toCache: (rows) => rows.take(50).toList(),
+      overlay: (rows, actions) => kenPinsOverlay(rows, actions, messageId),
+    );
+  }
 
-  Future<void> deletePin(String id) =>
-      _c.from('photo_pins').delete().eq('id', id);
+  Future<void> deletePin(String id) async {
+    final uid = _uid;
+    if (uid == null || id.isEmpty) return;
+    final payload = <String, dynamic>{'pin_id': id, 'actor_id': uid};
+    final messageId = await _findKenCacheKey(uid, 'pins', 'id', id);
+    if (messageId == null) {
+      ensureOfflineExecutors();
+      await OfflineActions.instance.enqueue(
+          ownerId: uid, type: 'pin_delete', key: 'pin:$id', payload: payload);
+      return;
+    }
+    await _enqueueKen<List<Map<String, dynamic>>>(
+      ownerId: uid,
+      type: 'pin_delete',
+      key: 'pin:$id',
+      payload: payload,
+      section: 'pins',
+      cacheId: messageId,
+      sectionLimit: 200,
+      emptyValue: const [],
+      fromCache: kenListFromCache,
+      toCache: (rows) => rows.take(50).toList(),
+      overlay: (rows, actions) => kenPinsOverlay(rows, actions, messageId),
+    );
+  }
+
+  // ---- Moments Or ----
 
   /// Derive apati [goldenRowsStream]: chat la (id yo) ak fèy
   /// Moments Or la (liy yo) pataje YON sèl join golden_moments.
   Stream<Set<String>> goldenStream(String conv) =>
-      _shared.stream('golden:$conv', () => goldenRowsStream(conv).map(
-          (rows) => rows.map((r) => r['message_id'].toString()).toSet()));
+      _shared.stream('golden:${_uid ?? ''}:$conv', () => goldenRowsStream(conv)
+          .map((rows) => rows.map((r) => r['message_id'].toString()).toSet()));
 
   Future<void> toggleGolden(String conv, String messageId, bool on) async {
-    if (on) {
-      await _c
-          .from('golden_moments')
-          .upsert({'message_id': messageId, 'conversation_id': conv});
-    } else {
-      await _c.from('golden_moments').delete().eq('message_id', messageId);
-    }
+    final uid = _uid;
+    if (uid == null || messageId.isEmpty) return;
+    await _enqueueKen<List<Map<String, dynamic>>>(
+      ownerId: uid,
+      type: 'golden',
+      key: 'golden:$messageId',
+      payload: {
+        'conversation_id': conv,
+        'message_id': messageId,
+        'on': on,
+        'actor_id': uid,
+      },
+      section: 'golden',
+      cacheId: conv,
+      sectionLimit: 30,
+      emptyValue: const [],
+      fromCache: kenListFromCache,
+      toCache: (rows) => rows,
+      overlay: (rows, actions) => kenGoldenOverlay(rows, actions, conv),
+    );
   }
 
   /// Liy Moments Or yo nèt (pou fèy lis la: dat + ki moun).
   Stream<List<Map<String, dynamic>>> goldenRowsStream(String conv) =>
-      _shared.stream('goldenRows:$conv', () {
-        try {
-          return _c
-              .from('golden_moments')
-              .stream(primaryKey: ['message_id'])
-              .eq('conversation_id', conv)
-              .order('marked_at', ascending: false);
-        } catch (_) {
-          // Supabase poko inisyalize (tès): eta vid, pa krash.
-          return Stream<List<Map<String, dynamic>>>.value(const []);
-        }
-      });
+      _cachedKenStream<List<Map<String, dynamic>>>(
+        sharedKey: 'goldenRows:${_uid ?? ''}:$conv',
+        section: 'golden',
+        cacheId: conv,
+        sectionLimit: 30,
+        emptyValue: const [],
+        fromCache: kenListFromCache,
+        toCache: (rows) => rows,
+        server: () {
+          try {
+            return _c
+                .from('golden_moments')
+                .stream(primaryKey: ['message_id'])
+                .eq('conversation_id', conv)
+                .order('marked_at', ascending: false);
+          } catch (_) {
+            return const Stream<List<Map<String, dynamic>>>.empty();
+          }
+        },
+        overlay: (rows, actions) => kenGoldenOverlay(rows, actions, conv),
+      );
+
+  // ---- Chronologie ----
 
   Stream<List<Map<String, dynamic>>> timelineStream(String conv) =>
-      _shared.stream('timeline:$conv', () {
-        try {
-          return _c
-              .from('timeline_events')
-              .stream(primaryKey: ['id'])
-              .eq('conversation_id', conv)
-              .order('event_at', ascending: false);
-        } catch (_) {
-          return Stream<List<Map<String, dynamic>>>.value(const []);
-        }
-      });
+      _cachedKenStream<List<Map<String, dynamic>>>(
+        sharedKey: 'timeline:${_uid ?? ''}:$conv',
+        section: 'timeline',
+        cacheId: conv,
+        sectionLimit: 30,
+        emptyValue: const [],
+        fromCache: kenListFromCache,
+        toCache: (rows) => rows.take(100).toList(),
+        server: () {
+          try {
+            return _c
+                .from('timeline_events')
+                .stream(primaryKey: ['id'])
+                .eq('conversation_id', conv)
+                .order('event_at', ascending: false);
+          } catch (_) {
+            return const Stream<List<Map<String, dynamic>>>.empty();
+          }
+        },
+        overlay: (rows, actions) => kenTimelineOverlay(rows, actions, conv),
+      );
 
   Future<void> addTimelineEvent(String conv, String title, String note,
-          {DateTime? at}) =>
-      _c.from('timeline_events').insert({
+      {DateTime? at}) async {
+    final uid = _uid;
+    if (uid == null) return;
+    final eventId = ChatService.instance.newMessageId();
+    await _enqueueKen<List<Map<String, dynamic>>>(
+      ownerId: uid,
+      type: 'timeline_add',
+      key: 'timeline:$eventId',
+      payload: {
+        'id': eventId,
         'conversation_id': conv,
         'title': title.trim(),
         'note': note.trim(),
+        // Dat evènman an chwazi a, pa lè flush la.
         'event_at': (at ?? DateTime.now()).toUtc().toIso8601String(),
-      });
+        'actor_id': uid,
+      },
+      section: 'timeline',
+      cacheId: conv,
+      sectionLimit: 30,
+      emptyValue: const [],
+      fromCache: kenListFromCache,
+      toCache: (rows) => rows.take(100).toList(),
+      overlay: (rows, actions) => kenTimelineOverlay(rows, actions, conv),
+    );
+  }
+
+  // ---- Anbyans 24h ----
 
   /// Banyè + overlay + fèy anbyans: menm kle a, YON sèl join.
   Stream<Map<String, dynamic>?> ambianceStream(String conv) =>
-      _shared.stream('ambiance:$conv', () {
-        try {
-          return _c
-              .from('conversation_ambiance')
-              .stream(primaryKey: ['conversation_id'])
-              .eq('conversation_id', conv)
-              .map((r) {
-            if (r.isEmpty) return null;
-            final exp =
-                DateTime.tryParse(r.first['expires_at']?.toString() ?? '');
-            if (exp != null && exp.isBefore(DateTime.now().toUtc())) {
-              return null;
-            }
-            return r.first;
-          });
-        } catch (_) {
-          return Stream<Map<String, dynamic>?>.value(null);
-        }
-      });
+      _cachedKenStream<Map<String, dynamic>?>(
+        sharedKey: 'ambiance:${_uid ?? ''}:$conv',
+        section: 'ambiance',
+        cacheId: conv,
+        sectionLimit: 30,
+        emptyValue: null,
+        fromCache: (raw) {
+          final cached = kenRowFromCache(raw);
+          if (!cached.hit) return cached;
+          final exp =
+              DateTime.tryParse(cached.value?['expires_at']?.toString() ?? '');
+          if (exp != null && exp.isBefore(DateTime.now().toUtc())) {
+            return (hit: true, value: null);
+          }
+          return cached;
+        },
+        toCache: (row) => row,
+        server: () {
+          try {
+            return _c
+                .from('conversation_ambiance')
+                .stream(primaryKey: ['conversation_id'])
+                .eq('conversation_id', conv)
+                .map((r) {
+              if (r.isEmpty) return null;
+              final exp =
+                  DateTime.tryParse(r.first['expires_at']?.toString() ?? '');
+              if (exp != null && exp.isBefore(DateTime.now().toUtc())) {
+                return null;
+              }
+              return r.first;
+            });
+          } catch (_) {
+            return const Stream<Map<String, dynamic>?>.empty();
+          }
+        },
+        overlay: (row, actions) => kenAmbianceOverlay(row, actions, conv),
+      );
 
   Future<void> setAmbiance(String conv, String? ambianceId) async {
-    if (ambianceId == null) {
-      await _c
-          .from('conversation_ambiance')
-          .delete()
-          .eq('conversation_id', conv);
-      return;
-    }
-    await _c.from('conversation_ambiance').upsert({
-      'conversation_id': conv,
-      'ambiance_id': ambianceId,
-      'updated_by': _uid,
-      'expires_at': DateTime.now()
-          .toUtc()
-          .add(const Duration(hours: 24))
-          .toIso8601String(),
-    });
+    final uid = _uid;
+    if (uid == null) return;
+    await _enqueueKen<Map<String, dynamic>?>(
+      ownerId: uid,
+      type: 'ambiance',
+      key: 'ambiance:$conv',
+      payload: {
+        'conversation_id': conv,
+        'ambiance_id': ambianceId,
+        'updated_by': uid,
+        'actor_id': uid,
+        // 24h la kòmanse nan desizyon an (enqueue), pa flush la:
+        // si net la tounen apre ekspirasyon an, aksyon an jete.
+        if (ambianceId != null)
+          'expires_at': DateTime.now()
+              .toUtc()
+              .add(const Duration(hours: 24))
+              .toIso8601String(),
+      },
+      section: 'ambiance',
+      cacheId: conv,
+      sectionLimit: 30,
+      emptyValue: null,
+      fromCache: kenRowFromCache,
+      toCache: (row) => row,
+      overlay: (row, actions) => kenAmbianceOverlay(row, actions, conv),
+    );
   }
 
-  Stream<Map<String, dynamic>?> anniversaryStream(String conv) =>
-      _shared.stream('anniversary:$conv', () {
-        try {
-          return _c
-              .from('conversation_anniversaries')
-              .stream(primaryKey: ['conversation_id'])
-              .eq('conversation_id', conv)
-              .map((r) => r.isEmpty ? null : r.first);
-        } catch (_) {
-          return Stream<Map<String, dynamic>?>.value(null);
-        }
-      });
+  // ---- Anivèsè ----
 
-  Future<void> setAnniversary(String conv, DateTime date) =>
-      _c.from('conversation_anniversaries').upsert({
+  Stream<Map<String, dynamic>?> anniversaryStream(String conv) =>
+      _cachedKenStream<Map<String, dynamic>?>(
+        sharedKey: 'anniversary:${_uid ?? ''}:$conv',
+        section: 'anniversary',
+        cacheId: conv,
+        sectionLimit: 30,
+        emptyValue: null,
+        fromCache: kenRowFromCache,
+        toCache: (row) => row,
+        server: () {
+          try {
+            return _c
+                .from('conversation_anniversaries')
+                .stream(primaryKey: ['conversation_id'])
+                .eq('conversation_id', conv)
+                .map((r) => r.isEmpty ? null : r.first);
+          } catch (_) {
+            return const Stream<Map<String, dynamic>?>.empty();
+          }
+        },
+        overlay: (row, actions) => kenAnniversaryOverlay(row, actions, conv),
+      );
+
+  Future<void> setAnniversary(String conv, DateTime date) async {
+    final uid = _uid;
+    if (uid == null) return;
+    await _enqueueKen<Map<String, dynamic>?>(
+      ownerId: uid,
+      type: 'anniversary',
+      key: 'anniversary:$conv',
+      payload: {
         'conversation_id': conv,
         'anniversary_date':
             '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
-        'set_by': _uid,
-      });
-
-  /// Efase anivèsè diskisyon an (RLS delete patisipan nan SQL v2).
-  Future<void> deleteAnniversary(String conv) =>
-      _c.from('conversation_anniversaries').delete().eq('conversation_id', conv);
-
-  Future<void> setGlow(String glow) async {
-    final uid = _uid;
-    if (uid == null) return;
-    await _c.from('user_vibes').update({'glow': glow}).eq('user_id', uid);
+        'set_by': uid,
+        'actor_id': uid,
+      },
+      section: 'anniversary',
+      cacheId: conv,
+      sectionLimit: 30,
+      emptyValue: null,
+      fromCache: kenRowFromCache,
+      toCache: (row) => row,
+      overlay: (row, actions) => kenAnniversaryOverlay(row, actions, conv),
+    );
   }
 
-  Future<void> updateProfile(Map<String, dynamic> values) async {
+  /// Efase anivèsè diskisyon an (RLS delete patisipan nan SQL v2).
+  Future<void> deleteAnniversary(String conv) async {
     final uid = _uid;
     if (uid == null) return;
-    await _c.from('profiles').update(values).eq('id', uid);
+    await _enqueueKen<Map<String, dynamic>?>(
+      ownerId: uid,
+      type: 'anniversary',
+      key: 'anniversary:$conv',
+      payload: {
+        'conversation_id': conv,
+        'anniversary_date': null,
+        'set_by': uid,
+        'actor_id': uid,
+      },
+      section: 'anniversary',
+      cacheId: conv,
+      sectionLimit: 30,
+      emptyValue: null,
+      fromCache: kenRowFromCache,
+      toCache: (row) => row,
+      overlay: (row, actions) => kenAnniversaryOverlay(row, actions, conv),
+    );
+  }
+
+  // ---- Mood Glow + pwofil ----
+
+  /// Glow la pase nan file vibe a (eta absoli konplè, menm
+  /// ekspirasyon an): ansyen update dirèk la sou yon liy ki
+  /// ka pa egziste te yon 0-liy silans.
+  Future<void> setGlow(String glow) => VibeService.instance.setGlow(glow);
+
+  /// Bio/aura/birthday/triptych: antre nan file a (coalescing
+  /// fizyone chan yo an yon sèl update), epi `my_profile` kach
+  /// la mete ajou optimis pou relouvri offline montre nouvo
+  /// valè yo. Ekip profile la branche afichaj an dirèk la.
+  Future<void> updateProfile(Map<String, dynamic> values) async {
+    final uid = _uid;
+    if (uid == null || values.isEmpty) return;
+    ensureOfflineExecutors();
+    await OfflineActions.instance.enqueue(
+      ownerId: uid,
+      type: 'profile',
+      key: 'profile:$uid',
+      payload: {
+        'user_id': uid,
+        'actor_id': uid,
+        'values': Map<String, dynamic>.from(values),
+      },
+    );
+    _kenCacheSaveChain = _kenCacheSaveChain.then((_) async {
+      try {
+        final data = await OfflineCache.instance.load(uid);
+        final profile = data?['my_profile'];
+        if (profile is Map && profile['id']?.toString() == uid) {
+          await OfflineCache.instance.saveMerged(uid, {
+            'my_profile': {...Map<String, dynamic>.from(profile), ...values},
+          });
+        }
+      } catch (_) {}
+    });
   }
 
   /// Badj yo, kach anvan sèvè: offline, dènye badj sèvè a te
@@ -491,6 +1600,7 @@ class KenFeatures {
     });
   }
 }
+
 
 Map<String, dynamic> kenDecodeBody(String body) {
   try {
@@ -600,9 +1710,11 @@ class KenScratchHaptics extends StatelessWidget {
 }
 
 class KenScratchCard extends StatelessWidget {
-  const KenScratchCard({super.key, required this.body, required this.mine});
+  const KenScratchCard({super.key, required this.body, required this.mine, this.messageId, this.ownerId});
   final String body;
   final bool mine;
+  final String? messageId;
+  final String? ownerId;
   @override
   Widget build(BuildContext context) {
     final text = kenDecodeBody(body)['text']?.toString() ?? '';
@@ -610,6 +1722,9 @@ class KenScratchCard extends StatelessWidget {
       width: _cardW,
       child: KenScratchHaptics(
           child: ScratchReveal(
+        initialRevealed: mine,
+        messageId: messageId,
+        ownerId: ownerId,
         hint: '${kenScratchName()} ✨',
         // Revele a 55% grate (lòd Kendy), pa 70% defò a.
         threshold: 0.55,
@@ -742,6 +1857,20 @@ Future<void> _showLetterSheet(BuildContext context, bool dark, String title,
           ));
 }
 
+/// Eta aksyon an atant pou yon kat: 'failed' si yon aksyon
+/// ki matche a refize sou sèvè a, 'queued' si l ap tann net
+/// la, null si anyen pa an atant. Endikatè 🕓/⚠️ kat yo.
+String? kenPendingState(List<Map<String, dynamic>> actions,
+    bool Function(Map<String, dynamic>) matches) {
+  String? state;
+  for (final a in actions) {
+    if (!matches(a)) continue;
+    if (a['state']?.toString() == 'failed') return 'failed';
+    state = 'queued';
+  }
+  return state;
+}
+
 class KenPromiseCard extends StatelessWidget {
   const KenPromiseCard({super.key, required this.body, required this.mine});
   final String body;
@@ -752,10 +1881,19 @@ class KenPromiseCard extends StatelessWidget {
     final id = m['promise_id']?.toString() ?? '';
     return SizedBox(
       width: _cardW,
-      child: StreamBuilder<Map<String, dynamic>?>(
+      child: ValueListenableBuilder<int>(
+        // File aksyon an chanje (enqueue/flush/failed): kat la
+        // re-bati menm si stream sèvè a poko emèt (offline).
+        valueListenable: OfflineActions.instance.revision,
+        builder: (context, _, __) => StreamBuilder<Map<String, dynamic>?>(
         stream: id.isEmpty ? null : KenFeatures.instance.promiseStream(id),
         builder: (context, snap) {
-          final row = snap.data;
+          final uid0 = KenFeatures.instance.currentUserId ?? '';
+          final row = kenPromiseOverlay(
+              snap.data, OfflineActions.instance.overlaySync(uid0), id);
+          final pendingState = kenPendingState(
+              OfflineActions.instance.pendingSync(uid0),
+              (a) => a['key']?.toString() == 'promise:$id');
           final title =
               row?['title']?.toString() ??
               m['title']?.toString() ??
@@ -834,6 +1972,9 @@ class KenPromiseCard extends StatelessWidget {
                               color: expired ? const Color(0xFFF59E0B) : fg,
                               fontSize: 13,
                               fontWeight: FontWeight.w700)),
+                      if (pendingState != null)
+                        Text(pendingState == 'failed' ? '⚠️' : '🕓',
+                            style: const TextStyle(fontSize: 13)),
                       if (status == 'accepted' && due != null && !expired)
                         Text(
                             '⏳ ${_tr('reste', 'rete', 'left', 'quedan')} '
@@ -904,6 +2045,7 @@ class KenPromiseCard extends StatelessWidget {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -921,24 +2063,47 @@ class KenChecklistCard extends StatelessWidget {
     final id = m['checklist_id']?.toString() ?? '';
     return SizedBox(
       width: _cardW,
-      child: StreamBuilder<List<Map<String, dynamic>>>(
+      child: ValueListenableBuilder<int>(
+        valueListenable: OfflineActions.instance.revision,
+        builder: (context, _, __) =>
+            StreamBuilder<List<Map<String, dynamic>>>(
         stream:
             id.isEmpty ? null : KenFeatures.instance.checklistItemsStream(id),
         builder: (context, snap) {
           var rows = snap.data ?? const <Map<String, dynamic>>[];
-          if (rows.isEmpty && m['items'] is List) {
-            // Mesaj la an atant / san net: atik yo parèt apati
-            // body a, lis la pa parèt vid ni li pa disparèt.
+          if (m['items'] is List) {
+            // Mesaj la an atant / san net: atik body yo fizyone
+            // ak liy stream/kach yo (dedup pa id), lis la pa
+            // parèt vid ni atik ajoute offline yo pa kache yo.
+            final known = {for (final r in rows) r['id']?.toString()};
             rows = [
+              ...rows,
               for (final raw in m['items'] as List)
-                if (raw is Map)
+                if (raw is Map && !known.contains(raw['id']?.toString()))
                   {
                     'id': raw['id']?.toString() ?? '',
                     'label': raw['label']?.toString() ?? '',
+                    'position': (raw['position'] as num?)?.toInt() ?? 0,
                     'is_done': false,
                   },
             ];
           }
+          final uid0 = KenFeatures.instance.currentUserId ?? '';
+          rows = kenChecklistOverlay(
+              rows, OfflineActions.instance.overlaySync(uid0), id);
+          final rowIds = {for (final r in rows) r['id']?.toString()};
+          final pendingState = kenPendingState(
+              OfflineActions.instance.pendingSync(uid0), (a) {
+            final payload = a['payload'];
+            if (payload is! Map) return false;
+            if (a['type'] == 'checklist_add') {
+              return payload['checklist_id']?.toString() == id;
+            }
+            if (a['type'] == 'checklist_toggle') {
+              return rowIds.contains(payload['item_id']?.toString());
+            }
+            return false;
+          });
           final doneCount = rows.where((r) => r['is_done'] == true).length;
           // Fon ble fonse pou A ak B toude: tèks atik BLAN,
           // koche white70, chèk vèt, bare lè fini.
@@ -952,11 +2117,18 @@ class KenChecklistCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('✅ ${m['title'] ?? 'Lis a Koche'}',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
-                        color: Colors.white)),
+                Row(children: [
+                  Expanded(
+                    child: Text('✅ ${m['title'] ?? 'Lis a Koche'}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                            color: Colors.white)),
+                  ),
+                  if (pendingState != null)
+                    Text(pendingState == 'failed' ? '⚠️' : '🕓',
+                        style: const TextStyle(fontSize: 14)),
+                ]),
                 if (rows.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -1026,6 +2198,7 @@ class KenChecklistCard extends StatelessWidget {
             ),
           );
         },
+            ),
       ),
     );
   }
@@ -3946,6 +5119,23 @@ class KenUniverseSection extends StatelessWidget {
                                   _tr('✨ Anneau Aura', '✨ Bag Aura',
                                       '✨ Aura Ring', '✨ Anillo Aura'),
                                   dark))),
+                              ListTile(
+                                  leading: Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                              color: _fg(dark).withValues(alpha: .35))),
+                                      child: (aura == null || aura == 'none')
+                                          ? Icon(Icons.check, color: _fg(dark))
+                                          : Icon(Icons.block, color: _fg(dark))),
+                                  title: Text(
+                                      _tr('Aucune', 'Okenn', 'None', 'Ninguna'),
+                                      style: TextStyle(
+                                          color: _fg(dark),
+                                          fontWeight: FontWeight.w700)),
+                                  onTap: () => Navigator.pop(c2, 'none')),
                               for (final e in kenAuraColors.entries)
                                 ListTile(
                                     leading: Container(

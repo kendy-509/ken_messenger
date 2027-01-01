@@ -326,6 +326,20 @@ class SalonFriend {
 
 /// Lojik pi, testab.
 class SalonLogic {
+  /// Fizyon mesaj sèvè + lokal pending (pwen 13b): menm UUID a
+  /// depi bul lokal la jous sèvè a, kidonk fizyon an dedouble
+  /// pa id — sèvè a genyen, lokal ki deja sou sèvè a disparèt,
+  /// failed lokal ki pa sou sèvè a rete.
+  static List<SalonMessage> mergeMessages(
+      List<SalonMessage> server, List<SalonMessage> local) {
+    final serverIds = {for (final m in server) m.id};
+    return [
+      ...server,
+      for (final m in local)
+        if (!serverIds.contains(m.id)) m,
+    ];
+  }
+
   static const int maxTextMembers = 20;
   static const int maxTextFriends = maxTextMembers - 1; // + kreyatè
   static const int minTextFriends = 1;
@@ -1020,9 +1034,12 @@ class SalonService {
     int durationMs = 0,
     String? replyToId,
     String? existingMediaUrl,
+    String? messageId,
   }) async {
     final uid = _requireMe();
-    final id = newId();
+    // Menm UUID bul lokal la (pwen 13b): retry a re-itilize l,
+    // kle medya a menm, konfli PK = mesaj la deja sou sèvè a.
+    final id = messageId ?? newId();
     final safeDurationMs = SalonLogic.clampDurationMs(kind, durationMs);
     String? mediaUrl = existingMediaUrl;
     if (mediaUrl == null && (mediaBytes != null || mediaFile != null)) {
@@ -1076,6 +1093,27 @@ class SalonService {
       unawaited(_pushSalonMessage(message.id));
       return message;
     } catch (e) {
+      final raw = e.toString().toLowerCase();
+      final duplicate = raw.contains('23505') ||
+          raw.contains('duplicate key') ||
+          raw.contains('already exists');
+      if (duplicate) {
+        // Mesaj la te deja rive (repons pèdi/timeout): re-li
+        // liy sèvè a, siksè san doublon, san dezyèm push.
+        try {
+          final rows = await _client
+              .from('salon_messages')
+              .select(
+                  'id, salon_id, sender_id, kind, body, media_url, duration_ms, reply_to, created_at, deleted_at')
+              .eq('id', id)
+              .limit(1)
+              .timeout(const Duration(seconds: 15));
+          if (rows.isNotEmpty) {
+            return SalonMessage.fromRow(
+                Map<String, dynamic>.from(rows.first))!;
+          }
+        } catch (_) {}
+      }
       final detail = SalonLogic.errorDetailFor(e);
       logError('salon-send-insert', e, detail: 'kind=$kind $detail');
       throw SalonException(_t('salonSendFailed'), detail: detail);

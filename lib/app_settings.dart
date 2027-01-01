@@ -1,4 +1,87 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+/// Chwa tèm itilizatè a chwazi a (sove `theme_mode` sou sèvè a).
+/// `dark` anba a se pwojeksyon derive li: tout paj ki resevwa
+/// bool la kontinye mache jan yo te ye a.
+enum ThemeChoice { light, dark, oled, konfo, ore }
+
+/// Non mwa yo nan 4 lang yo, yon sèl sous pou tout app la
+/// (dropdown anivèsè, etikèt anivèsè, kontak). Lis la an
+/// miniskil (en kapitalize jan etikèt yo te ye a);
+/// [capitalized] mete premye lèt la an majiskil pou dropdown yo.
+List<String> kenMonthNames(String lang, {bool capitalized = false}) {
+  const names = <String, List<String>>{
+    'fr': [
+      'janvier',
+      'février',
+      'mars',
+      'avril',
+      'mai',
+      'juin',
+      'juillet',
+      'août',
+      'septembre',
+      'octobre',
+      'novembre',
+      'décembre',
+    ],
+    'ht': [
+      'janvye',
+      'fevriye',
+      'mas',
+      'avril',
+      'me',
+      'jen',
+      'jiyè',
+      'out',
+      'septanm',
+      'oktòb',
+      'novanm',
+      'desanm',
+    ],
+    'en': [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ],
+    'es': [
+      'enero',
+      'febrero',
+      'marzo',
+      'abril',
+      'mayo',
+      'junio',
+      'julio',
+      'agosto',
+      'septiembre',
+      'octubre',
+      'noviembre',
+      'diciembre',
+    ],
+  };
+  final list = names[lang] ?? names['fr']!;
+  if (!capitalized) return List<String>.unmodifiable(list);
+  return List<String>.unmodifiable([
+    for (final name in list)
+      name.isEmpty ? name : '${name[0].toUpperCase()}${name.substring(1)}',
+  ]);
+}
+
+/// Non mwa [month] (1..12) nan [lang]. Valè deyò 1..12 yo
+/// clamp, yo pa janm crash (sèvè a ka voye 0 oswa 13).
+String kenMonthName(int month, String lang, {bool capitalized = false}) =>
+    kenMonthNames(lang, capitalized: capitalized)[month.clamp(1, 12) - 1];
 
 /// Paramèt app la: lang + tèm. Yo rete sou sèvè a (metadata kont lan),
 /// okenn done lokal. Chanjman an parèt touswit nan tout app la.
@@ -9,8 +92,186 @@ class AppSettings {
   /// 'fr' | 'ht' | 'en' | 'es'
   final ValueNotifier<String> language = ValueNotifier<String>('fr');
 
-  /// false = Clair, true = Sombre
+  /// false = Clair, true = Sombre. DERIVE depi [choice] nan
+  /// [applyChoice] sèlman: pa ekri l dirèkteman lòt kote.
   final ValueNotifier<bool> dark = ValueNotifier<bool>(false);
+
+  /// Chwa tèm aktyèl la: sous desizyon an anlè bool la.
+  final ValueNotifier<ThemeChoice> choice =
+      ValueNotifier<ThemeChoice>(ThemeChoice.light);
+
+  /// Gwosè Konfò Je a (13..20, defò 16 = gwosè nòmal).
+  final ValueNotifier<double> konfoSize = ValueNotifier<double>(16);
+
+  /// Baz Clair/Sombre Konfò Je a kenbe a (true = Sombre).
+  final ValueNotifier<bool> konfoDark = ValueNotifier<bool>(false);
+
+  /// Orè: Clair apati èdtan sa a, Sombre apati lòt la (0..23).
+  final ValueNotifier<int> oreDay = ValueNotifier<int>(7);
+  final ValueNotifier<int> oreNight = ValueNotifier<int>(19);
+
+  Timer? _oreTimer;
+
+  /// Faktè gwosè tèks Konfò Je a: 1,0 egzakteman si Konfò pa
+  /// aktive (tab bar/login/jwèt pa bouje), sinon konfoSize/16
+  /// borne 0,85..1,25.
+  double get textScaleFactor => choice.value == ThemeChoice.konfo
+      ? (konfoSize.value / 16).clamp(0.85, 1.25).toDouble()
+      : 1.0;
+
+  /// Èske [now] nan peryòd Clair la, ant [dayStart]h (enkli)
+  /// ak [nightStart]h (eskli)? Jere ka envèse a tou
+  /// (dayStart > nightStart, eg. Clair 19h -> 7h).
+  static bool isDayAt(DateTime now, int dayStart, int nightStart) {
+    final day = dayStart % 24;
+    final night = nightStart % 24;
+    if (day == night) return true;
+    final minutes = now.hour * 60 + now.minute;
+    final dayMinutes = day * 60;
+    final nightMinutes = night * 60;
+    if (day < night) return minutes >= dayMinutes && minutes < nightMinutes;
+    return minutes >= dayMinutes || minutes < nightMinutes;
+  }
+
+  /// Tan ki rete jous pwochen fwontyè Orè a (dayStarth oswa
+  /// nightStarth), pou timer a re-derive `dark` egzakteman la.
+  static Duration untilNextBoundary(
+    DateTime now,
+    int dayStart,
+    int nightStart,
+  ) {
+    Duration? best;
+    for (final hour in {dayStart % 24, nightStart % 24}) {
+      var candidate = DateTime(now.year, now.month, now.day, hour);
+      if (!candidate.isAfter(now)) {
+        candidate = candidate.add(const Duration(days: 1));
+      }
+      final diff = candidate.difference(now);
+      if (best == null || diff < best) best = diff;
+    }
+    return best ?? const Duration(hours: 24);
+  }
+
+  /// Derive bool `dark` la depi yon chwa: fonksyon pi, testab.
+  static bool deriveDark(
+    ThemeChoice choice, {
+    DateTime? now,
+    bool konfoDark = false,
+    int oreDay = 7,
+    int oreNight = 19,
+  }) =>
+      switch (choice) {
+        ThemeChoice.light => false,
+        ThemeChoice.dark || ThemeChoice.oled => true,
+        ThemeChoice.konfo => konfoDark,
+        ThemeChoice.ore => !isDayAt(now ?? DateTime.now(), oreDay, oreNight),
+      };
+
+  /// Sèl ekri `dark` la: mete chwa a + paramèt li yo, derive
+  /// bool la ansanm, epi pwograme/anile timer Orè a. Lè chwa a
+  /// chanje san bool la pa chanje (OLED -> Sombre), se [choice]
+  /// ki notifye rasin lan pou palèt la rafrechi.
+  void applyChoice(
+    ThemeChoice newChoice, {
+    double? konfoSize,
+    bool? konfoDark,
+    int? oreDay,
+    int? oreNight,
+    DateTime? now,
+  }) {
+    if (konfoSize != null) {
+      this.konfoSize.value = konfoSize.clamp(13, 20).toDouble();
+    }
+    if (konfoDark != null) this.konfoDark.value = konfoDark;
+    if (oreDay != null) this.oreDay.value = oreDay % 24;
+    if (oreNight != null) this.oreNight.value = oreNight % 24;
+    choice.value = newChoice;
+    dark.value = deriveDark(
+      newChoice,
+      now: now,
+      konfoDark: this.konfoDark.value,
+      oreDay: this.oreDay.value,
+      oreNight: this.oreNight.value,
+    );
+    _scheduleOre();
+  }
+
+  /// Re-derive `dark` Orè a kounya a (retou devan, revèy, elatriye)
+  /// epi re-pwograme pwochen fwontyè a. San efè si chwa a pa Orè.
+  void refreshOre({DateTime? now}) {
+    if (choice.value != ThemeChoice.ore) return;
+    dark.value = deriveDark(
+      ThemeChoice.ore,
+      now: now,
+      oreDay: oreDay.value,
+      oreNight: oreNight.value,
+    );
+    _scheduleOre();
+  }
+
+  void _scheduleOre() {
+    _oreTimer?.cancel();
+    _oreTimer = null;
+    if (choice.value != ThemeChoice.ore) return;
+    // +1 segond pou nou fin travèse fwontyè a lè timer a tire.
+    _oreTimer = Timer(
+      untilNextBoundary(DateTime.now(), oreDay.value, oreNight.value) +
+          const Duration(seconds: 1),
+      () => refreshOre(),
+    );
+  }
+
+  /// Anile timer Orè a san chanje chwa a (dekoneksyon, tès).
+  void cancelOreTimer() {
+    _oreTimer?.cancel();
+    _oreTimer = null;
+  }
+
+  /// Retounen defò a (dekoneksyon): Clair, timer anile.
+  void resetTheme() {
+    cancelOreTimer();
+    konfoSize.value = 16;
+    konfoDark.value = false;
+    oreDay.value = 7;
+    oreNight.value = 19;
+    choice.value = ThemeChoice.light;
+    dark.value = false;
+  }
+
+  /// Chaje tèm lan depi metadata kont lan (sèvè). Migrasyon:
+  /// `theme_mode` absan/enkoni -> `dark` sove a deside
+  /// (true = Sombre, sinon Clair), janm crash.
+  void loadFromSettings(Map<dynamic, dynamic>? settings, {DateTime? now}) {
+    final s = settings ?? const {};
+    double? size;
+    final rawSize = s['konfo_size'];
+    if (rawSize is num) size = rawSize.toDouble();
+    int? day;
+    int? night;
+    final rawDay = s['ore_day'];
+    if (rawDay is num) day = rawDay.toInt();
+    final rawNight = s['ore_night'];
+    if (rawNight is num) night = rawNight.toInt();
+    final savedDark = s['dark'] == true;
+    final savedKonfoDark =
+        s['konfo_dark'] is bool ? s['konfo_dark'] as bool : savedDark;
+    final parsed = switch (s['theme_mode']) {
+      'light' => ThemeChoice.light,
+      'dark' => ThemeChoice.dark,
+      'oled' => ThemeChoice.oled,
+      'konfo' => ThemeChoice.konfo,
+      'ore' => ThemeChoice.ore,
+      _ => savedDark ? ThemeChoice.dark : ThemeChoice.light,
+    };
+    applyChoice(
+      parsed,
+      konfoSize: size,
+      konfoDark: savedKonfoDark,
+      oreDay: day,
+      oreNight: night,
+      now: now,
+    );
+  }
 
   static const Map<String, String> languageNames = {
     'fr': 'Français',
@@ -21,6 +282,14 @@ class AppSettings {
 
   String t(String key) =>
       _strings[language.value]?[key] ?? _strings['fr']![key] ?? key;
+
+  /// Tradiksyon yon kle nan yon lang presi (tès parite yo).
+  static String tFor(String lang, String key) =>
+      _strings[lang]?[key] ?? _strings['fr']![key] ?? key;
+
+  /// Tout kle yon lang genyen (tès parite 4 lang yo).
+  static Set<String> translationKeys(String lang) =>
+      _strings[lang]?.keys.toSet() ?? <String>{};
 
   static const Map<String, Map<String, String>> _strings = {
     'fr': {
@@ -437,7 +706,8 @@ class AppSettings {
       'avViewed': 'Vu · média effacé',
       'avVideoTooLong': 'Vidéo trop longue : 5 secondes maximum.',
       'trimVideoAv': 'Choisissez les 5 secondes à envoyer',
-      'avVideoTooLarge': 'Vidéo trop lourde : réessaie avec une vidéo plus légère.',
+      'avVideoTooLarge':
+          'Vidéo trop lourde : réessaie avec une vidéo plus légère.',
       'avLastResult': 'Dernière vérité',
       'avOpenGame': 'Ouvrir le jeu',
       'avWriteQuestion': 'À toi d\'écrire ta question Vérité',
@@ -484,20 +754,26 @@ class AppSettings {
       'adminQuestionsCount': 'questions',
       'adminQuestionsInstant': 'changements immédiats, sans mise à jour',
       'adminQuestionsEmpty': 'Aucune question ici pour le moment.',
-      'adminQuestionsSqlMissing': 'Questions indisponibles : le SQL Questions doit être exécuté sur le serveur.',
+      'adminQuestionsSqlMissing':
+          'Questions indisponibles : le SQL Questions doit être exécuté sur le serveur.',
       'adminQuestionDeleteTitle': 'Supprimer cette question ?',
       'adminQuestionFr': 'Question (français)',
       'adminQuestionHt': 'Question (kreyòl, optionnel)',
       'adminAnswerFr': 'Réponse (français)',
       'adminAnswerHt': 'Réponse (kreyòl, optionnel)',
-      'adminQuestionCorrectHint': 'Touche le cercle vert pour marquer la bonne réponse.',
-      'adminQuestionFillAll': 'Remplis la question et toutes les réponses en français.',
-      'adminQuestionPlaceholderHint': 'Garde [Son prénom] dans la question : chaque joueur verra le prénom de son partenaire, comme avant.',
+      'adminQuestionCorrectHint':
+          'Touche le cercle vert pour marquer la bonne réponse.',
+      'adminQuestionFillAll':
+          'Remplis la question et toutes les réponses en français.',
+      'adminQuestionPlaceholderHint':
+          'Garde [Son prénom] dans la question : chaque joueur verra le prénom de son partenaire, comme avant.',
       'adminQuestionTest': 'Tester',
       'adminQuestionDuplicate': 'Dupliquer',
       'adminQuestionAllCategories': 'Toutes',
-      'adminQuestionPreviewHint': 'Aperçu comme le joueur le voit. Touche une réponse pour vérifier.',
-      'adminQuestionSavedPreview': 'Enregistré. Voici la question comme le joueur la verra.',
+      'adminQuestionPreviewHint':
+          'Aperçu comme le joueur le voit. Touche une réponse pour vérifier.',
+      'adminQuestionSavedPreview':
+          'Enregistré. Voici la question comme le joueur la verra.',
       'adminQuestionModified': 'Modifié',
       'adminQuestionRecents': 'Récents',
       'gameFilterAll': 'Tout',
@@ -1115,9 +1391,12 @@ class AppSettings {
       "salonNewText": "Nouveau salon texte",
       "salonNameHint": "Nom du salon",
       "salonNameRequired": "Donnez un nom au salon.",
-      "salonChooseFriendsVocal": "Choisissez 1 à 9 amis ({count} choisi(s)) — 10 max avec vous",
-      "salonChooseFriendsText": "Choisissez entre 1 et 19 amis pour le salon (20 max avec vous).",
-      "salonChooseFriendsTextCount": "Choisissez 1 à 19 amis ({count} choisi(s)) — 20 max avec vous",
+      "salonChooseFriendsVocal":
+          "Choisissez 1 à 9 amis ({count} choisi(s)) — 10 max avec vous",
+      "salonChooseFriendsText":
+          "Choisissez entre 1 et 19 amis pour le salon (20 max avec vous).",
+      "salonChooseFriendsTextCount":
+          "Choisissez 1 à 19 amis ({count} choisi(s)) — 20 max avec vous",
       "salonSearchFriends": "Rechercher un ami",
       "salonNoFriends": "Aucun ami disponible pour le moment.",
       "salonCreateFailed": "Création du salon impossible. Réessayez.",
@@ -1140,13 +1419,16 @@ class AppSettings {
       "salonLeaveText": "Vous ne recevrez plus les messages de ce salon.",
       "salonLeaveForever": "Quitter définitivement",
       "salonLeaveForeverTitle": "Quitter définitivement ce salon vocal ?",
-      "salonLeaveForeverText": "Vous ne serez plus membre de ce salon vocal et il disparaîtra de votre liste.",
-      "salonLeaveForeverFailed": "Impossible de quitter définitivement le salon. Réessayez.",
+      "salonLeaveForeverText":
+          "Vous ne serez plus membre de ce salon vocal et il disparaîtra de votre liste.",
+      "salonLeaveForeverFailed":
+          "Impossible de quitter définitivement le salon. Réessayez.",
       "salonEndTitle": "Terminer le salon ?",
       "salonEnd": "Terminer",
       "salonEndText": "Le salon sera fermé pour tous les membres.",
       "salonEndFailed": "Impossible de fermer le salon.",
-      "salonMicPermission": "Autorisez le microphone pour parler dans le salon.",
+      "salonMicPermission":
+          "Autorisez le microphone pour parler dans le salon.",
       "salonMuteMic": "Couper le micro",
       "salonUnmuteMic": "Réactiver le micro",
       "salonCreator": "Créateur",
@@ -1191,6 +1473,27 @@ class AppSettings {
       "salonCopy": "Copier",
       "salonVideoTooLong": "La vidéo doit durer 15 secondes maximum.",
       "salonPreviewPhoto": "📷 Photo",
+      'safeStartWithoutLocation': 'Démarrer sans position',
+      'safePositionNotShared': 'Position non partagée',
+      'safeGpsOffAlert':
+          'Le GPS est désactivé : l\'alerte partira sans position.',
+      'vaultNotifMessages': 'Notifications des messages',
+      'vaultNotifMessagesSub':
+          'Sonner pour les messages des discussions cachées',
+      'vaultNotifCalls': 'Notifications des appels',
+      'vaultNotifCallsSub': 'Sonner pour les appels des discussions cachées',
+      'vaultNotifPreview': 'Aperçu des messages',
+      'vaultNotifPreviewSub':
+          'Afficher le texte des messages cachés dans les notifications',
+      'ephemeralTitle': 'Messages éphémères',
+      'ephemeralSub':
+          'Les nouveaux messages disparaîtront automatiquement après le délai choisi, pour vous deux.',
+      'ephemeralOff': 'Désactivé',
+      'ephemeralOffSub': 'Les messages restent dans la discussion',
+      'ephemeralDay': '24 heures',
+      'ephemeralDaySub': 'Disparaissent après un jour',
+      'ephemeralWeek': '7 jours',
+      'ephemeralWeekSub': 'Disparaissent après une semaine',
       "salonPreviewVideo": "🎥 Vidéo",
       "salonPreviewVoice": "🎤 Message vocal",
       "salonPreviewContact": "👤 Contact",
@@ -1372,7 +1675,7 @@ class AppSettings {
       'permissionBodyVideo':
           'Ken Messenger bezwen mikwofòn ak kamera pou fè apèl videyo.',
       'openSettings': 'Paramèt',
-      'status': 'Statut',
+      'status': 'Estati',
       'yourStatus': 'Statut ou',
       'you': 'Ou',
       'addStatus': 'Ajoute yon statut',
@@ -1398,7 +1701,7 @@ class AppSettings {
       'views': 'moun wè l',
       'viewers': 'Moun ki gade l',
       'noViews': 'Pèsonn poko gade l.',
-      'likes': 'J\'aime',
+      'likes': 'Mwen renmen',
       'likedBy': 'Moun ki renmen l',
       'noLikes': 'Pèsonn poko renmen l.',
       'replies': 'Repons',
@@ -1662,7 +1965,8 @@ class AppSettings {
       'adminQuestionsCount': 'kesyon',
       'adminQuestionsInstant': 'chanjman touswit, san mizajou',
       'adminQuestionsEmpty': 'Pa gen kesyon isit la pou kounya.',
-      'adminQuestionsSqlMissing': 'Kesyon yo pa disponib: SQL Questions la dwe kouri sou sèvè a.',
+      'adminQuestionsSqlMissing':
+          'Kesyon yo pa disponib: SQL Questions la dwe kouri sou sèvè a.',
       'adminQuestionDeleteTitle': 'Efase kesyon sa a ?',
       'adminQuestionFr': 'Kesyon (franse)',
       'adminQuestionHt': 'Kesyon (kreyòl, opsyonèl)',
@@ -1670,12 +1974,15 @@ class AppSettings {
       'adminAnswerHt': 'Repons (kreyòl, opsyonèl)',
       'adminQuestionCorrectHint': 'Touche sèk vèt la pou make bon repons la.',
       'adminQuestionFillAll': 'Ranpli kesyon an ak tout repons franse yo.',
-      'adminQuestionPlaceholderHint': 'Kenbe [Son prénom] nan kesyon an: chak jwè ap wè prenon patnè l, jan li te ye a.',
+      'adminQuestionPlaceholderHint':
+          'Kenbe [Son prénom] nan kesyon an: chak jwè ap wè prenon patnè l, jan li te ye a.',
       'adminQuestionTest': 'Teste',
       'adminQuestionDuplicate': 'Duplike',
       'adminQuestionAllCategories': 'Tout',
-      'adminQuestionPreviewHint': 'Aperçu jan jwè a wè l. Touche yon repons pou verifye.',
-      'adminQuestionSavedPreview': 'Anrejistre. Men kesyon an jan jwè a ap wè l.',
+      'adminQuestionPreviewHint':
+          'Aperçu jan jwè a wè l. Touche yon repons pou verifye.',
+      'adminQuestionSavedPreview':
+          'Anrejistre. Men kesyon an jan jwè a ap wè l.',
       'adminQuestionModified': 'Modifye',
       'adminQuestionRecents': 'Resan',
       'gameFilterAll': 'Tout',
@@ -1772,7 +2079,7 @@ class AppSettings {
       'balonPoints': 'pwen',
       'balonAimHint': 'Vise ak dwèt, lage pou tire',
       'chatSettings': 'Paramèt diskisyon an',
-      'wallpaper': "Fond d'écran",
+      'wallpaper': 'Fon ekran',
       'wallpaperPhoto': 'Foto nan galri a',
       'block': 'Bloke',
       'unblock': 'Debloke',
@@ -1840,8 +2147,7 @@ class AppSettings {
       'adminCleanupConfirmSupport':
           'Retire diskisyon Support seleksyone yo nan panel ou a ? Moun lan kenbe diskisyon pa l la, epi yon nouvo mesaj ap fè l reparèt.',
       'adminCleanupDone': 'Netwayaj la fini.',
-      'adminCleanupTreatedOnly':
-          'Sèlman siyalman trete yo ka netwaye.',
+      'adminCleanupTreatedOnly': 'Sèlman siyalman trete yo ka netwaye.',
       'adminStats': 'Estatistik',
       'adminDiscussions': 'Diskisyon',
       'banUser': 'Bloke kont lan',
@@ -2250,9 +2556,12 @@ class AppSettings {
       "salonNewText": "Nouvo salon tèks",
       "salonNameHint": "Non salon an",
       "salonNameRequired": "Bay salon an yon non.",
-      "salonChooseFriendsVocal": "Chwazi 1 a 9 zanmi ({count} chwazi) — 10 max avè w",
-      "salonChooseFriendsText": "Chwazi ant 1 ak 19 zanmi pou salon an (20 max avè w).",
-      "salonChooseFriendsTextCount": "Chwazi 1 a 19 zanmi ({count} chwazi) — 20 max avè w",
+      "salonChooseFriendsVocal":
+          "Chwazi 1 a 9 zanmi ({count} chwazi) — 10 max avè w",
+      "salonChooseFriendsText":
+          "Chwazi ant 1 ak 19 zanmi pou salon an (20 max avè w).",
+      "salonChooseFriendsTextCount":
+          "Chwazi 1 a 19 zanmi ({count} chwazi) — 20 max avè w",
       "salonSearchFriends": "Chèche yon zanmi",
       "salonNoFriends": "Pa gen zanmi disponib pou kounya.",
       "salonCreateFailed": "Kreyasyon salon an pa pase. Re-eseye.",
@@ -2274,9 +2583,12 @@ class AppSettings {
       "salonLeaveTitle": "Kite salon an ?",
       "salonLeaveText": "Ou p ap resevwa mesaj salon sa a ankò.",
       "salonLeaveForever": "Kite définitivement",
-      "salonLeaveForeverTitle": "Èske w ap kite salon vokal sa a définitivement ?",
-      "salonLeaveForeverText": "Ou p ap manm salon vokal sa a ankò epi l ap disparèt nan lis ou a.",
-      "salonLeaveForeverFailed": "Nou pa ka kite salon an définitivement. Re-eseye.",
+      "salonLeaveForeverTitle":
+          "Èske w ap kite salon vokal sa a définitivement ?",
+      "salonLeaveForeverText":
+          "Ou p ap manm salon vokal sa a ankò epi l ap disparèt nan lis ou a.",
+      "salonLeaveForeverFailed":
+          "Nou pa ka kite salon an définitivement. Re-eseye.",
       "salonEndTitle": "Fèmen salon an ?",
       "salonEnd": "Fèmen",
       "salonEndText": "Salon an ap fèmen pou tout manm yo.",
@@ -2293,7 +2605,7 @@ class AppSettings {
       "salonYou": "Ou",
       "salonInfo": "Enfo salon an",
       "salonEditName": "Non salon an",
-      "salonMute": "Muet",
+      "salonMute": "Silansye",
       "salonUnmute": "Relouvri notifikasyon yo",
       "salonMuteSub": "Pa gen notifikasyon pou salon sa a",
       "salonAdd": "Ajoute",
@@ -2326,6 +2638,46 @@ class AppSettings {
       "salonCopy": "Kopye",
       "salonVideoTooLong": "Videyo a dwe 15 segond maksimòm.",
       "salonPreviewPhoto": "📷 Foto",
+      'safeTitle': 'Trajè sekirize',
+      'safeSub':
+          'Si w pa konfime w rive atan, kontak ou a resevwa yon alèt ak dènye pozisyon w lan.',
+      'safeLabelHint': 'Egz : Lakay, Trajè kay…',
+      'safeCustomHint': 'Oswa nan … minit',
+      'safeStart': 'Kòmanse trajè a',
+      'safeInProgress': 'Trajè an kou',
+      'safeArrived': 'Mwen rive !',
+      'safeAlertTitle': 'Alèt sekirite',
+      'openMaps': 'Louvri nan Maps',
+      'vaultHide': 'Kache nan kòf la',
+      'vaultRemove': 'Retire nan kòf la',
+      'vaultEmpty': 'Pa gen diskisyon kache pou kounye a.',
+      'vaultCreatePin': 'Kreye PIN kòf la (4 a 8 chif)',
+      'vaultEnterPin': 'Antre PIN kòf la',
+      'vaultOpen': 'Louvri',
+      'vaultPinShort': 'PIN twò kout (4 chif minimòm)',
+      'vaultPinWrong': 'PIN pa kòrèk',
+      'introSub': 'Yon ti bonjou 5 segond maksimòm sou pwofil ou a.',
+      'introListen': 'Koute',
+      'introDelete': 'Efase entwo mwen an',
+      'introShort': 'Entwo',
+      'safeStartWithoutLocation': 'Kòmanse san pozisyon',
+      'safePositionNotShared': 'Pozisyon pa pataje',
+      'safeGpsOffAlert': 'GPS la dezaktive : alèt la ap pati san pozisyon.',
+      'vaultNotifMessages': 'Notifikasyon mesaj yo',
+      'vaultNotifMessagesSub': 'Sonnen pou mesaj diskisyon kache yo',
+      'vaultNotifCalls': 'Notifikasyon apèl yo',
+      'vaultNotifCallsSub': 'Sonnen pou apèl diskisyon kache yo',
+      'vaultNotifPreview': 'Aperçu mesaj yo',
+      'vaultNotifPreviewSub': 'Montre tèks mesaj kache yo nan notifikasyon yo',
+      'ephemeralTitle': 'Mesaj efemè',
+      'ephemeralSub':
+          'Nouvo mesaj yo ap disparèt otomatikman apre delè ou chwazi a, pou nou toude.',
+      'ephemeralOff': 'Dezaktive',
+      'ephemeralOffSub': 'Mesaj yo rete nan diskisyon an',
+      'ephemeralDay': '24 èdtan',
+      'ephemeralDaySub': 'Yo disparèt apre yon jou',
+      'ephemeralWeek': '7 jou',
+      'ephemeralWeekSub': 'Yo disparèt apre yon semèn',
       "salonPreviewVideo": "🎥 Videyo",
       "salonPreviewVoice": "🎤 Mesaj vokal",
       "salonPreviewContact": "👤 Kontak",
@@ -2799,20 +3151,25 @@ class AppSettings {
       'adminQuestionsCount': 'questions',
       'adminQuestionsInstant': 'instant changes, no update needed',
       'adminQuestionsEmpty': 'No questions here yet.',
-      'adminQuestionsSqlMissing': 'Questions unavailable: the Questions SQL must run on the server.',
+      'adminQuestionsSqlMissing':
+          'Questions unavailable: the Questions SQL must run on the server.',
       'adminQuestionDeleteTitle': 'Delete this question?',
       'adminQuestionFr': 'Question (French)',
       'adminQuestionHt': 'Question (Kreyòl, optional)',
       'adminAnswerFr': 'Answer (French)',
       'adminAnswerHt': 'Answer (Kreyòl, optional)',
-      'adminQuestionCorrectHint': 'Tap the green circle to mark the correct answer.',
+      'adminQuestionCorrectHint':
+          'Tap the green circle to mark the correct answer.',
       'adminQuestionFillAll': 'Fill in the question and all French answers.',
-      'adminQuestionPlaceholderHint': 'Keep [Son prénom] in the question: each player sees their partner first name, as before.',
+      'adminQuestionPlaceholderHint':
+          'Keep [Son prénom] in the question: each player sees their partner first name, as before.',
       'adminQuestionTest': 'Test',
       'adminQuestionDuplicate': 'Duplicate',
       'adminQuestionAllCategories': 'All',
-      'adminQuestionPreviewHint': 'Preview as the player sees it. Tap an answer to check.',
-      'adminQuestionSavedPreview': 'Saved. Here is the question as the player will see it.',
+      'adminQuestionPreviewHint':
+          'Preview as the player sees it. Tap an answer to check.',
+      'adminQuestionSavedPreview':
+          'Saved. Here is the question as the player will see it.',
       'adminQuestionModified': 'Modified',
       'adminQuestionRecents': 'Recent',
       'gameFilterAll': 'All',
@@ -2975,8 +3332,7 @@ class AppSettings {
       'adminCleanupConfirmSupport':
           'Remove the selected Support discussions from your panel? The person keeps their discussion, and a new message will make it reappear.',
       'adminCleanupDone': 'Cleanup done.',
-      'adminCleanupTreatedOnly':
-          'Only handled reports can be cleaned up.',
+      'adminCleanupTreatedOnly': 'Only handled reports can be cleaned up.',
       'adminStats': 'Statistics',
       'adminDiscussions': 'Discussions',
       'banUser': 'Block account',
@@ -3331,7 +3687,7 @@ class AppSettings {
       "themeChangeFailed": "Couldn't change the theme. Try again.",
       "themeChangedBy": "{name} changed the theme to {theme}",
       "themeDefault": "Default",
-      "themeNoir": "Noir Classic",
+      "themeNoir": "Classic Black",
       "themeBleuNuit": "Midnight Blue",
       "themeCoucher": "Sunset",
       "themeEmeraude": "Emerald",
@@ -3387,9 +3743,12 @@ class AppSettings {
       "salonNewText": "New text room",
       "salonNameHint": "Room name",
       "salonNameRequired": "Give the room a name.",
-      "salonChooseFriendsVocal": "Choose 1 to 9 friends ({count} chosen) — 10 max with you",
-      "salonChooseFriendsText": "Choose between 1 and 19 friends for the room (20 max with you).",
-      "salonChooseFriendsTextCount": "Choose 1 to 19 friends ({count} chosen) — 20 max with you",
+      "salonChooseFriendsVocal":
+          "Choose 1 to 9 friends ({count} chosen) — 10 max with you",
+      "salonChooseFriendsText":
+          "Choose between 1 and 19 friends for the room (20 max with you).",
+      "salonChooseFriendsTextCount":
+          "Choose 1 to 19 friends ({count} chosen) — 20 max with you",
       "salonSearchFriends": "Search for a friend",
       "salonNoFriends": "No friends available right now.",
       "salonCreateFailed": "Could not create the room. Try again.",
@@ -3412,8 +3771,10 @@ class AppSettings {
       "salonLeaveText": "You will no longer receive messages from this room.",
       "salonLeaveForever": "Leave permanently",
       "salonLeaveForeverTitle": "Leave this voice room permanently?",
-      "salonLeaveForeverText": "You will no longer be a member of this voice room and it will disappear from your list.",
-      "salonLeaveForeverFailed": "Could not leave the room permanently. Try again.",
+      "salonLeaveForeverText":
+          "You will no longer be a member of this voice room and it will disappear from your list.",
+      "salonLeaveForeverFailed":
+          "Could not leave the room permanently. Try again.",
       "salonEndTitle": "End the room?",
       "salonEnd": "End",
       "salonEndText": "The room will be closed for all members.",
@@ -3463,6 +3824,50 @@ class AppSettings {
       "salonCopy": "Copy",
       "salonVideoTooLong": "The video must be 15 seconds maximum.",
       "salonPreviewPhoto": "📷 Photo",
+      'safeTitle': 'Safe trip',
+      'safeSub':
+          'If you don\'t confirm your arrival in time, your contact gets an alert with your last location.',
+      'safeLabelHint': 'E.g. Home, Trip home…',
+      'safeCustomHint': 'Or in … minutes',
+      'safeStart': 'Start the trip',
+      'safeInProgress': 'Trip in progress',
+      'safeArrived': 'I\'ve arrived!',
+      'safeAlertTitle': 'Safety alert',
+      'openMaps': 'Open in Maps',
+      'vaultTitle': 'Secret vault',
+      'vaultHide': 'Hide in the vault',
+      'vaultRemove': 'Remove from the vault',
+      'vaultEmpty': 'No hidden chats for now.',
+      'vaultCreatePin': 'Create the vault PIN (4 to 8 digits)',
+      'vaultEnterPin': 'Enter the vault PIN',
+      'vaultOpen': 'Open',
+      'vaultPinShort': 'PIN too short (4 digits minimum)',
+      'vaultPinWrong': 'Wrong PIN',
+      'introTitle': 'Voice intro (5 s)',
+      'introSub': 'A short hello of 5 seconds max on your profile.',
+      'introListen': 'Listen',
+      'introDelete': 'Delete my intro',
+      'introShort': 'Intro',
+      'safeStartWithoutLocation': 'Start without location',
+      'safePositionNotShared': 'Location not shared',
+      'safeGpsOffAlert':
+          'GPS is off: the alert will go out without a location.',
+      'vaultNotifMessages': 'Message notifications',
+      'vaultNotifMessagesSub': 'Ring for messages in hidden chats',
+      'vaultNotifCalls': 'Call notifications',
+      'vaultNotifCallsSub': 'Ring for calls in hidden chats',
+      'vaultNotifPreview': 'Message preview',
+      'vaultNotifPreviewSub':
+          'Show the text of hidden messages in notifications',
+      'ephemeralTitle': 'Disappearing messages',
+      'ephemeralSub':
+          'New messages will disappear automatically after the chosen delay, for both of you.',
+      'ephemeralOff': 'Off',
+      'ephemeralOffSub': 'Messages stay in the chat',
+      'ephemeralDay': '24 hours',
+      'ephemeralDaySub': 'Disappear after one day',
+      'ephemeralWeek': '7 days',
+      'ephemeralWeekSub': 'Disappear after one week',
       "salonPreviewVideo": "🎥 Video",
       "salonPreviewVoice": "🎤 Voice message",
       "salonPreviewContact": "👤 Contact",
@@ -3936,19 +4341,24 @@ class AppSettings {
       'adminQuestionsCount': 'preguntas',
       'adminQuestionsInstant': 'cambios inmediatos, sin actualización',
       'adminQuestionsEmpty': 'Aún no hay preguntas aquí.',
-      'adminQuestionsSqlMissing': 'Preguntas no disponibles: el SQL Questions debe ejecutarse en el servidor.',
+      'adminQuestionsSqlMissing':
+          'Preguntas no disponibles: el SQL Questions debe ejecutarse en el servidor.',
       'adminQuestionDeleteTitle': '¿Eliminar esta pregunta?',
       'adminQuestionFr': 'Pregunta (francés)',
       'adminQuestionHt': 'Pregunta (kreyòl, opcional)',
       'adminAnswerFr': 'Respuesta (francés)',
       'adminAnswerHt': 'Respuesta (kreyòl, opcional)',
-      'adminQuestionCorrectHint': 'Toca el círculo verde para marcar la respuesta correcta.',
-      'adminQuestionFillAll': 'Completa la pregunta y todas las respuestas en francés.',
-      'adminQuestionPlaceholderHint': 'Guarda [Son prénom] en la pregunta: cada jugador verá el nombre de su pareja, como antes.',
+      'adminQuestionCorrectHint':
+          'Toca el círculo verde para marcar la respuesta correcta.',
+      'adminQuestionFillAll':
+          'Completa la pregunta y todas las respuestas en francés.',
+      'adminQuestionPlaceholderHint':
+          'Guarda [Son prénom] en la pregunta: cada jugador verá el nombre de su pareja, como antes.',
       'adminQuestionTest': 'Probar',
       'adminQuestionDuplicate': 'Duplicar',
       'adminQuestionAllCategories': 'Todas',
-      'adminQuestionPreviewHint': 'Vista como la ve el jugador. Toca una respuesta para verificar.',
+      'adminQuestionPreviewHint':
+          'Vista como la ve el jugador. Toca una respuesta para verificar.',
       'adminQuestionSavedPreview': 'Guardado. Así verá el jugador la pregunta.',
       'adminQuestionModified': 'Modificado',
       'adminQuestionRecents': 'Recientes',
@@ -4545,9 +4955,12 @@ class AppSettings {
       "salonNewText": "Nueva sala de texto",
       "salonNameHint": "Nombre de la sala",
       "salonNameRequired": "Pon un nombre a la sala.",
-      "salonChooseFriendsVocal": "Elige de 1 a 9 amigos ({count} elegido(s)) — 10 máx contigo",
-      "salonChooseFriendsText": "Elige entre 1 y 19 amigos para la sala (20 máx contigo).",
-      "salonChooseFriendsTextCount": "Elige de 1 a 19 amigos ({count} elegido(s)) — 20 máx contigo",
+      "salonChooseFriendsVocal":
+          "Elige de 1 a 9 amigos ({count} elegido(s)) — 10 máx contigo",
+      "salonChooseFriendsText":
+          "Elige entre 1 y 19 amigos para la sala (20 máx contigo).",
+      "salonChooseFriendsTextCount":
+          "Elige de 1 a 19 amigos ({count} elegido(s)) — 20 máx contigo",
       "salonSearchFriends": "Buscar un amigo",
       "salonNoFriends": "No hay amigos disponibles ahora.",
       "salonCreateFailed": "No se pudo crear la sala. Inténtalo de nuevo.",
@@ -4555,7 +4968,8 @@ class AppSettings {
       "salonVocalTitle": "Salas de voz",
       "salonVocalEmpty": "No hay salas de voz.\nCrea una con 1 a 9 amigos.",
       "salonVocalLoadFailed": "No se pudieron cargar las salas de voz.",
-      "salonTextListEmpty": "No hay salas de texto.\nCrea una con 1 a 19 amigos.",
+      "salonTextListEmpty":
+          "No hay salas de texto.\nCrea una con 1 a 19 amigos.",
       "salonTextLoadFailed": "No se pudieron cargar las salas de texto.",
       "salonLoadFailed": "No se pudo cargar la sala.",
       "salonActive": "Activa",
@@ -4570,8 +4984,10 @@ class AppSettings {
       "salonLeaveText": "Ya no recibirás mensajes de esta sala.",
       "salonLeaveForever": "Salir definitivamente",
       "salonLeaveForeverTitle": "¿Salir definitivamente de esta sala de voz?",
-      "salonLeaveForeverText": "Ya no serás miembro de esta sala de voz y desaparecerá de tu lista.",
-      "salonLeaveForeverFailed": "No se pudo salir definitivamente de la sala. Inténtalo de nuevo.",
+      "salonLeaveForeverText":
+          "Ya no serás miembro de esta sala de voz y desaparecerá de tu lista.",
+      "salonLeaveForeverFailed":
+          "No se pudo salir definitivamente de la sala. Inténtalo de nuevo.",
       "salonEndTitle": "¿Terminar la sala?",
       "salonEnd": "Terminar",
       "salonEndText": "La sala se cerrará para todos los miembros.",
@@ -4621,6 +5037,50 @@ class AppSettings {
       "salonCopy": "Copiar",
       "salonVideoTooLong": "El video debe durar 15 segundos máximo.",
       "salonPreviewPhoto": "📷 Foto",
+      'safeTitle': 'Viaje seguro',
+      'safeSub':
+          'Si no confirmas tu llegada a tiempo, tu contacto recibe una alerta con tu última ubicación.',
+      'safeLabelHint': 'Ej.: Casa, Viaje a casa…',
+      'safeCustomHint': 'O en … minutos',
+      'safeStart': 'Iniciar el viaje',
+      'safeInProgress': 'Viaje en curso',
+      'safeArrived': '¡Ya llegué!',
+      'safeAlertTitle': 'Alerta de seguridad',
+      'openMaps': 'Abrir en Maps',
+      'vaultTitle': 'Cofre secreto',
+      'vaultHide': 'Ocultar en el cofre',
+      'vaultRemove': 'Sacar del cofre',
+      'vaultEmpty': 'No hay chats ocultos por ahora.',
+      'vaultCreatePin': 'Crea el PIN del cofre (4 a 8 dígitos)',
+      'vaultEnterPin': 'Ingresa el PIN del cofre',
+      'vaultOpen': 'Abrir',
+      'vaultPinShort': 'PIN demasiado corto (4 dígitos mínimo)',
+      'vaultPinWrong': 'PIN incorrecto',
+      'introTitle': 'Intro de voz (5 s)',
+      'introSub': 'Un saludo corto de 5 segundos máximo en tu perfil.',
+      'introListen': 'Escuchar',
+      'introDelete': 'Eliminar mi intro',
+      'introShort': 'Intro',
+      'safeStartWithoutLocation': 'Iniciar sin ubicación',
+      'safePositionNotShared': 'Ubicación no compartida',
+      'safeGpsOffAlert':
+          'El GPS está desactivado: la alerta saldrá sin ubicación.',
+      'vaultNotifMessages': 'Notificaciones de mensajes',
+      'vaultNotifMessagesSub': 'Sonar para los mensajes de los chats ocultos',
+      'vaultNotifCalls': 'Notificaciones de llamadas',
+      'vaultNotifCallsSub': 'Sonar para las llamadas de los chats ocultos',
+      'vaultNotifPreview': 'Vista previa de mensajes',
+      'vaultNotifPreviewSub':
+          'Mostrar el texto de los mensajes ocultos en las notificaciones',
+      'ephemeralTitle': 'Mensajes temporales',
+      'ephemeralSub':
+          'Los mensajes nuevos desaparecerán automáticamente después del plazo elegido, para los dos.',
+      'ephemeralOff': 'Desactivado',
+      'ephemeralOffSub': 'Los mensajes quedan en el chat',
+      'ephemeralDay': '24 horas',
+      'ephemeralDaySub': 'Desaparecen después de un día',
+      'ephemeralWeek': '7 días',
+      'ephemeralWeekSub': 'Desaparecen después de una semana',
       "salonPreviewVideo": "🎥 Video",
       "salonPreviewVoice": "🎤 Mensaje de voz",
       "salonPreviewContact": "👤 Contacto",
