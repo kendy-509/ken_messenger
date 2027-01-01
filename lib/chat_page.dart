@@ -1855,13 +1855,58 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             if (!safePop(sheetContext)) return;
                             showDialog<void>(
                               context: context,
-                              builder: (_) => Dialog(
+                              builder: (dialogContext) => Dialog(
                                 backgroundColor: p.bar,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius:
+                                        BorderRadius.circular(28)),
                                 child: Padding(
-                                  padding: const EdgeInsets.all(28),
+                                  padding: const EdgeInsets.fromLTRB(
+                                      28, 18, 28, 24),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              kenTr4(
+                                                  '🧘 Lecture calme',
+                                                  '🧘 Lekti Kalm',
+                                                  '🧘 Calm reading',
+                                                  '🧘 Lectura tranquila'),
+                                              style: TextStyle(
+                                                  color: p.fg,
+                                                  fontSize: 17,
+                                                  fontWeight:
+                                                      FontWeight.w800),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: kenTr4(
+                                                'Fermer',
+                                                'Fèmen',
+                                                'Close',
+                                                'Cerrar'),
+                                            onPressed: () =>
+                                                safePop(dialogContext),
+                                            icon: Icon(Icons.close_rounded,
+                                                color: p.sub),
+                                          ),
+                                        ],
+                                      ),
+                                      Text(
+                                        kenTr4(
+                                            'Le message en très gros, sans distraction, pour le lire tranquillement.',
+                                            'Mesaj la an gwo anpil, san distraksyon, pou w li l trankilman.',
+                                            'The message in very large text, without distraction, to read it calmly.',
+                                            'El mensaje en texto muy grande, sin distracción, para leerlo con calma.'),
+                                        style: TextStyle(
+                                            color: p.sub,
+                                            fontSize: 13,
+                                            height: 1.35),
+                                      ),
+                                      const SizedBox(height: 18),
                                       CalmRead(
                                         expandedChild: Text(message.body,
                                             textAlign: TextAlign.center,
@@ -4761,11 +4806,19 @@ class ChatBubble extends StatelessWidget {
                                       ? 5
                                       : 0,
                                 ),
-                                child: Align(
-                                  alignment: bareCard
-                                      ? Alignment.centerRight
-                                      : Alignment.centerLeft,
-                                  child: Container(
+                                // 7 pwen #4: Align te pran tout lajè
+                                // bul la (0.76 ekran) — ti mo kout
+                                // ak vwa yo te defòme. San Align,
+                                // bul la sere sou kontni an jan
+                                // anvan; kat Moments yo kenbe
+                                // aliyman adwat yo ak Row min.
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: bareCard
+                                      ? MainAxisAlignment.end
+                                      : MainAxisAlignment.start,
+                                  children: [
+                                    Container(
                                     padding: bigEmoji || bareCard
                                         ? const EdgeInsets.symmetric(
                                             horizontal: 8, vertical: 3)
@@ -4826,7 +4879,8 @@ class ChatBubble extends StatelessWidget {
                                         ],
                                       ],
                                     ),
-                                  ),
+                                    ),
+                                  ],
                                 ),
                               ),
                           ],
@@ -5083,7 +5137,11 @@ class ChatBubble extends StatelessWidget {
                           ),
                         ),
                       ),
-              child: ClipRRect(
+              child: _PinOverlay(
+                message: message,
+                dark: dark,
+                otherName: otherName,
+                child: ClipRRect(
                 borderRadius: BorderRadius.circular(18),
                 child: message.localMediaPath != null &&
                         (message.mediaUrl == null || message.mediaUrl!.isEmpty)
@@ -5133,6 +5191,7 @@ class ChatBubble extends StatelessWidget {
                                     ),
                                   ),
                       ),
+                ),
               ),
             ),
             if (message.body.isNotEmpty)
@@ -5186,6 +5245,83 @@ class ChatBubble extends StatelessWidget {
         }
         return _highlightedText(message.body, textColor);
     }
+  }
+}
+
+
+/// 7 pwen #1: endis Pin sou foto a dirèkteman nan diskisyon an.
+/// Si foto a gen pin, yon ti pil diskre 📍 n · Touche parèt anba
+/// adwat foto a (pa deranje anyen); tape l louvri fèy pin yo pou
+/// li mesaj la. San pin: anyen pa parèt, foto a rete pwòp.
+class _PinOverlay extends StatelessWidget {
+  const _PinOverlay({
+    required this.message,
+    required this.dark,
+    required this.otherName,
+    required this.child,
+  });
+
+  final ChatMessage message;
+  final bool dark;
+  final String otherName;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final eligible = !message.deletedForEveryone &&
+        !message.viewOnce &&
+        !message.pending &&
+        message.mediaUrl != null &&
+        message.mediaUrl!.isNotEmpty;
+    if (!eligible) return child;
+    return Stack(
+      children: [
+        child,
+        Positioned(
+          right: 8,
+          bottom: 8,
+          child: StreamBuilder<List<Map<String, dynamic>>>(
+            stream: KenFeatures.instance.pinsStream(message.id),
+            builder: (context, snap) {
+              final pins = snap.data ?? const [];
+              if (pins.isEmpty) return const SizedBox.shrink();
+              final label = kenTr4(
+                  '📍 ${pins.length} · Touche pour lire',
+                  '📍 ${pins.length} · Tape pou li',
+                  '📍 ${pins.length} · Tap to read',
+                  '📍 ${pins.length} · Toca para leer');
+              return Semantics(
+                button: true,
+                label: label,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => showKenPhotoPins(context,
+                        message: message,
+                        dark: dark,
+                        myId: ChatService.instance.myId,
+                        otherName: otherName),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      child: Text(
+                        label,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -6334,6 +6470,10 @@ class _VideoBubbleState extends State<_VideoBubble> {
   bool _error = false;
   bool _weakLoaded = false;
 
+  /// 7 pwen #7: videyo deja nan kach lokal la (voye pa mwen oswa
+  /// deja gade) dwe parèt pare, san kat « telechaje » mòd fèb la.
+  bool _cachedLocal = false;
+
   @override
   void initState() {
     super.initState();
@@ -6345,6 +6485,18 @@ class _VideoBubbleState extends State<_VideoBubble> {
     _thumbTimer = Timer(const Duration(milliseconds: 700), () {
       if (mounted && _controller == null) unawaited(_prepare());
     });
+    unawaited(_checkCachedLocal());
+  }
+
+  Future<void> _checkCachedLocal() async {
+    final uid = ChatService.instance.myId ?? '';
+    if (uid.isEmpty) return;
+    final hit = await OfflineMediaCache.instance.cachedFile(
+        uid, 'video', widget.message.id,
+        extension: widget.message.mediaExtension ?? 'mp4');
+    if (hit != null && mounted && !_cachedLocal) {
+      setState(() => _cachedLocal = true);
+    }
   }
 
   @override
@@ -6448,8 +6600,9 @@ class _VideoBubbleState extends State<_VideoBubble> {
   Widget build(BuildContext context) {
     final controller = _controller;
     final weak = WeakNetworkService.instance.enabled.value;
-    final hasLocal = widget.message.localMediaPath != null &&
-        widget.message.localMediaPath!.isNotEmpty;
+    final hasLocal = _cachedLocal ||
+        (widget.message.localMediaPath != null &&
+            widget.message.localMediaPath!.isNotEmpty);
     if (weak && !_weakLoaded && !hasLocal) {
       return WeakVideoPreviewCard(
         sizeBytes: WeakNetworkLogic.estimateVideoBytes(

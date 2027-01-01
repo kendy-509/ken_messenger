@@ -4529,8 +4529,7 @@ String kenAuraLabel(String? id) => switch (id) {
       'emeraude' => _tr('Émeraude', 'Emwòd', 'Emerald', 'Esmeralda'),
       'corail' => _tr('Corail', 'Koray', 'Coral', 'Coral'),
       'arc_en_ciel' => _tr('Arc-en-ciel', 'Lakansyèl', 'Rainbow', 'Arcoíris'),
-      _ => _tr('Choisir ton aura', 'Chwazi aura w', 'Choose your aura',
-          'Elige tu aura'),
+      _ => _tr('Aucune', 'Okenn', 'None', 'Ninguno'),
     };
 
 /// Non fonksyon Travay C yo nan lang aktif la (zero melanj):
@@ -5157,8 +5156,24 @@ class KenUniverseSection extends StatelessWidget {
                               const SizedBox(height: 16),
                             ]))));
                 if (choice != null) {
-                  await KenFeatures.instance.updateProfile({'aura_id': choice});
-                  if (ctx.mounted) Navigator.pop(ctx);
+                  // 7 pwen #3: « Aucune » = null eksplisit (pa
+                  // 'none'), epi konfimasyon klè ki koulè ki
+                  // chwazi a + kote l parèt, pou opsyon an pa mò.
+                  final auraId = choice == 'none' ? null : choice;
+                  await KenFeatures.instance
+                      .updateProfile({'aura_id': auraId});
+                  if (ctx.mounted) {
+                    _snack(
+                        ctx,
+                        auraId == null
+                            ? _tr(
+                                'Anneau Aura retiré.',
+                                'Bag Aura a retire.',
+                                'Aura Ring removed.',
+                                'Anillo Aura eliminado.')
+                            : '${_tr('Anneau Aura', 'Bag Aura', 'Aura Ring', 'Anillo Aura')} : ${kenAuraLabel(auraId)} — ${_tr('visible sur ton avatar (Discussions, Statut, Profil)', 'vizib sou avatar ou a (Diskisyon, Estati, Pwofil)', 'visible on your avatar (Chats, Status, Profile)', 'visible en tu avatar (Chats, Estado, Perfil)')}');
+                    Navigator.pop(ctx);
+                  }
                 }
               }),
               _tile(

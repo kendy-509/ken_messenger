@@ -943,6 +943,8 @@ class _HomeTabState extends State<_HomeTab> {
                           ),
                         ),
                         IconButton(
+                          tooltip: kenTr4('Fermer', 'Fèmen', 'Close',
+                              'Cerrar'),
                           onPressed: () => setState(
                               () => _storageCardDismissed = true),
                           icon: Icon(

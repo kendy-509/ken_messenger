@@ -635,7 +635,8 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     _bio = TextEditingController(
       text: (widget.profile?['bio'] as String?) ?? '',
     );
-    _auraId = widget.profile?['aura_id']?.toString();
+    final rawAura = widget.profile?['aura_id']?.toString();
+    _auraId = (rawAura == null || rawAura == 'none') ? null : rawAura;
     _bDay = (widget.profile?['birthday_day'] as num?)?.toInt();
     _bMonth = (widget.profile?['birthday_month'] as num?)?.toInt();
     _ownerId = widget.profile?['id']?.toString();
@@ -865,7 +866,11 @@ class _ManageProfilePageState extends State<ManageProfilePage>
             final liveBio = (live['bio'] as String?) ?? '';
             if (_bio.text != liveBio) _bio.text = liveBio;
           }
-          if (!_auraDirty) _auraId = live['aura_id']?.toString();
+          if (!_auraDirty) {
+            final liveAura = live['aura_id']?.toString();
+            _auraId =
+                (liveAura == null || liveAura == 'none') ? null : liveAura;
+          }
           if (!_birthdayDirty) {
             _bMonth = (live['birthday_month'] as num?)?.toInt();
             final liveDay = (live['birthday_day'] as num?)?.toInt();
@@ -893,12 +898,19 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 Center(
                   child: Stack(
                     children: [
-                      PersonAvatar(
-                      name:
-                          (live?['display_name'] as String?) ?? 'Ken Messenger',
-                        radius: 52,
-                        photoUrl: photo,
-                        openOnTap: true,
+                      // 7 pwen #3: preview an dirèk bag Aura a sou
+                      // pwòp avatar ou a — koulè w chwazi a parèt
+                      // touswit isit la, anvan menm save la.
+                      KenAuraRing(
+                        colors: kenAuraColors[_auraId],
+                        width: 3.2,
+                        child: PersonAvatar(
+                          name: (live?['display_name'] as String?) ??
+                              'Ken Messenger',
+                          radius: 52,
+                          photoUrl: photo,
+                          openOnTap: true,
+                        ),
                       ),
                       Positioned(
                         right: 0,
@@ -1053,6 +1065,15 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                               }),
                     ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                kenTr4(
+                    'L\u2019anneau colore ton avatar : visible par tout le monde dans Discussions, Statut et sur ton Profil. Aperçu en direct sur ta photo ci-dessus.',
+                    'Bag la kolore avatar ou a: tout moun wè l nan Diskisyon, Estati ak sou Pwofil ou a. Preview an dirèk sou foto w anlè a.',
+                    'The ring colours your avatar: everyone sees it in Chats, Status and on your Profile. Live preview on your photo above.',
+                    'El anillo colorea tu avatar: todos lo ven en Chats, Estado y en tu Perfil. Vista previa en tu foto de arriba.'),
+                style: TextStyle(fontSize: 13, height: 1.35, color: sub),
               ),
               _editLabel('${kenTr4('Photos de profil', 'Foto pwofil', 'Profile photos', 'Fotos de perfil')} (${triptych.length}/3)'),
               Text(
