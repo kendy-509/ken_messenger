@@ -37,12 +37,37 @@ class UpdateInfo {
     required this.latestVersion,
     required this.downloadUrl,
     required this.releasedAt,
+    this.downloadUrlArm32 = '',
   });
 
   final int latestBuild;
   final String latestVersion;
+
+  /// Lyen arm64 la (download_url konfig la).
   final String downloadUrl;
+
+  /// Lyen arm32 la: download_url_arm32 konfig la si la, sinon
+  /// derive depi lyen arm64 la (KenMessenger.apk ->
+  /// KenMessenger-arm32.apk, menm Release la).
+  final String downloadUrlArm32;
   final DateTime? releasedAt;
+
+  String get arm32Url {
+    if (downloadUrlArm32.trim().isNotEmpty) return downloadUrlArm32.trim();
+    final url = downloadUrl.trim();
+    if (url.endsWith('KenMessenger.apk')) {
+      return url.replaceFirst('KenMessenger.apk', 'KenMessenger-arm32.apk');
+    }
+    return '';
+  }
+
+  UpdateInfo withUrl(String url) => UpdateInfo(
+        latestBuild: latestBuild,
+        latestVersion: latestVersion,
+        downloadUrl: url,
+        releasedAt: releasedAt,
+        downloadUrlArm32: downloadUrlArm32,
+      );
 
   /// Desizyon an: anyen si vèsyon an pa pi nouvo oswa lyen an
   /// vid; obligatwa apre 3 jou depi soti a; sinon opsyonèl.
@@ -62,10 +87,25 @@ class UpdateInfo {
         latestBuild: (row['latest_build'] as num?)?.toInt() ?? 0,
         latestVersion: (row['latest_version'] ?? '').toString(),
         downloadUrl: (row['download_url'] ?? '').toString(),
+        downloadUrlArm32: (row['download_url_arm32'] ?? '').toString(),
         releasedAt: row['released_at'] == null
             ? null
             : DateTime.tryParse(row['released_at'].toString())?.toUtc(),
       );
+}
+
+/// Rezolisyon ABI otomatik: bouton Mettre à jour la telechaje
+/// bon ABI aparèy la pou kont li (arm32 si aparèy la arm32
+/// sèlman, sinon arm64; ABI enkoni = arm64 fallback pwòp).
+/// Dyalòg la rete senp, yon sèl bouton, okenn chwa pou moun lan.
+UpdateInfo resolveUpdateAbi(UpdateInfo info, List<String> abis) {
+  final arm32 = info.arm32Url;
+  final isArm64 = abis.contains('arm64-v8a');
+  final isArm32 = abis.contains('armeabi-v7a') || abis.contains('armeabi');
+  if (!isArm64 && isArm32 && arm32.isNotEmpty) {
+    return info.withUrl(arm32);
+  }
+  return info;
 }
 
 /// Pwogrè telechajman mise à jour a anndan APK a: fraksyon
@@ -106,6 +146,7 @@ class UpdateService {
   UpdateDownloadEvent? _lastEvent;
   String? _readyFilePath;
   int? _readyBuild;
+  String? _readyUrl;
 
   Stream<UpdateDownloadEvent> get progress async* {
     final last = _lastEvent;
@@ -114,14 +155,20 @@ class UpdateService {
   }
 
   bool get isDownloading => _activeSub != null;
-  String? readyFilePathFor(int build) =>
-      _readyBuild == build ? _readyFilePath : null;
+
+  /// Fichye pare a sèlman si se menm build LA ak menm URL la:
+  /// yon fichye arm64 pare pa janm sèvi pou lyen 32 bits la.
+  String? readyFilePathFor(int build, [String? url]) =>
+      _readyBuild == build && (url == null || _readyUrl == url)
+          ? _readyFilePath
+          : null;
 
   void _emit(UpdateDownloadEvent event) {
     _lastEvent = event;
     if (event.filePath != null) {
       _readyFilePath = event.filePath;
       _readyBuild = _downloadingInfo?.latestBuild;
+      _readyUrl = _downloadingInfo?.downloadUrl;
     }
     if (!_progress.isClosed) _progress.add(event);
   }
@@ -138,15 +185,19 @@ class UpdateService {
     UpdateInfo info, {
     Stream<UpdateDownloadEvent> Function(UpdateInfo info)? override,
   }) {
-    if (readyFilePathFor(info.latestBuild) != null) {
+    if (readyFilePathFor(info.latestBuild, info.downloadUrl) != null) {
       final last = _lastEvent;
       if (last != null) _emit(last);
       return;
     }
     if (_activeSub != null &&
-        _downloadingInfo?.latestBuild == info.latestBuild) {
+        _downloadingInfo?.latestBuild == info.latestBuild &&
+        _downloadingInfo?.downloadUrl == info.downloadUrl) {
       return;
     }
+    // Lòt ABI a mande: ansyen fichye pare a pa sèvi, nouvo
+    // telechajman an pati pwòp sou bon URL la.
+    consumeReadyFile();
     _activeSub?.cancel();
     _downloadingInfo = info;
     _lastEvent = null;
@@ -178,6 +229,7 @@ class UpdateService {
   void consumeReadyFile() {
     _readyFilePath = null;
     _readyBuild = null;
+    _readyUrl = null;
     _lastEvent = null;
   }
 
@@ -357,6 +409,21 @@ class UpdateService {
     }
   }
 
+  /// ABI aparèy la (Build.SUPPORTED_ABIS natif la): deteksyon
+  /// otomatik pou bouton prensipal la telechaje bon APK a.
+  /// Erè/kanal absan = lis vid, prensipal la rete arm64.
+  Future<List<String>> deviceAbis() async {
+    try {
+      final raw = await _installChannel
+          .invokeMethod<List<dynamic>>('deviceAbis')
+          .timeout(const Duration(milliseconds: 200));
+      return (raw ?? const []).map((e) => e.toString()).toList();
+    } catch (e) {
+      logError('updateAbis', e);
+      return const [];
+    }
+  }
+
   /// Li konfigirasyon an sou sèvè a. Erè/rezo = silansye, null.
   Future<UpdateInfo?> check() async {
     try {
@@ -389,6 +456,7 @@ class UpdateGate extends StatefulWidget {
     this.downloadOverride,
     this.installOverride,
     this.canInstallOverride,
+    this.abisOverride,
     this.checkInterval = const Duration(minutes: 5),
     this.enableRealtime = true,
   });
@@ -409,6 +477,9 @@ class UpdateGate extends StatefulWidget {
   final Stream<UpdateDownloadEvent> Function(UpdateInfo info)? downloadOverride;
   final Future<String> Function(String path)? installOverride;
   final Future<bool> Function()? canInstallOverride;
+
+  /// Tès sèlman: ranplase deteksyon ABI aparèy la.
+  final Future<List<String>> Function()? abisOverride;
 
   /// Tchek peryodik pandan app la devan: dialog la parèt san
   /// fèmen-relouvri lè konfigirasyon an chanje sou sèvè a.
@@ -516,6 +587,11 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
 
   Future<void> _showDialog(UpdateInfo info, bool mandatory) async {
     final t = AppSettings.instance.t;
+    // Deteksyon ABI otomatik: prensipal la bon ABI a, segondè
+    // a lòt la anba a kòm ti opsyon.
+    final abis = await (widget.abisOverride?.call() ??
+        UpdateService.instance.deviceAbis());
+    final primary = resolveUpdateAbi(info, abis);
     // Kontèks Navigator a, pa kontèks UpdateGate la (anlè
     // Navigator a nan builder a, dialog la pa t ka parèt).
     final navContext = widget.navigatorKey?.currentContext;
@@ -526,178 +602,195 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
     _dialogOpen = true;
     try {
       await showDialog<void>(
-      context: navContext,
-      barrierDismissible: !mandatory,
-      builder: (dialogContext) {
-        // Dialog la parèt vre: kounya sèlman nou make sesyon an.
-        if (!_shownThisSession) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _shownThisSession = true;
-          });
-        }
-        return PopScope(
-        canPop: !mandatory,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutBack,
-          builder: (context, v, child) => Opacity(
-            opacity: v.clamp(0.0, 1.0),
-            child: Transform.scale(scale: 0.88 + 0.12 * v, child: child),
-          ),
-          child: Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                    colors: [
-                      Color(0xFF2F7CF6),
-                      Color(0xFF7C5CFC),
-                      Color(0xFF3A1D52)
-                    ],
+        context: navContext,
+        barrierDismissible: !mandatory,
+        builder: (dialogContext) {
+          // Dialog la parèt vre: kounya sèlman nou make sesyon an.
+          if (!_shownThisSession) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _shownThisSession = true;
+            });
+          }
+          return PopScope(
+            canPop: !mandatory,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 420),
+              curve: Curves.easeOutBack,
+              builder: (context, v, child) => Opacity(
+                opacity: v.clamp(0.0, 1.0),
+                child: Transform.scale(scale: 0.88 + 0.12 * v, child: child),
               ),
-              borderRadius: BorderRadius.circular(30),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF7C5CFC).withValues(alpha: 0.45),
-                  blurRadius: 34,
-                  offset: const Offset(0, 14),
+              child: Dialog(
+                backgroundColor: Colors.transparent,
+                // SafeArea: dyalòg la pa janm bare ba navigasyon /
+                // tab bar la, menm sou ti ekran.
+                insetPadding: EdgeInsets.fromLTRB(
+                  24,
+                  MediaQuery.viewPaddingOf(dialogContext).top + 16,
+                  24,
+                  MediaQuery.viewPaddingOf(dialogContext).bottom + 16,
                 ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 78,
-                  height: 78,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.45),
-                      width: 1.6,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFF2F7CF6),
+                        Color(0xFF7C5CFC),
+                        Color(0xFF3A1D52)
+                      ],
                     ),
-                  ),
-                  child: const Icon(
-                    Icons.system_update_rounded,
-                    color: Colors.white,
-                    size: 40,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  t('updateTitle'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                      t('updateBody')
-                          .replaceAll('{version}', info.latestVersion),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.88),
-                    fontSize: 15,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                // Vèsyon yo klè: ansyen an jòn, nouvo a ble ak
-                // mak verifye a, pou moun lan wè ki vèsyon l ap
-                // mete a anvan l peze.
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _VersionChip(
-                      version: kCurrentVersion,
-                      color: const Color(0xFFFFC94D),
-                      verified: false,
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 10),
-                      child: Icon(
-                        Icons.arrow_forward_rounded,
-                        color: Colors.white,
-                        size: 22,
+                    borderRadius: BorderRadius.circular(30),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF7C5CFC).withValues(alpha: 0.45),
+                        blurRadius: 34,
+                        offset: const Offset(0, 14),
                       ),
-                    ),
-                    _VersionChip(
-                      version: info.latestVersion,
-                      color: const Color(0xFF2F7CF6),
-                      verified: true,
-                    ),
-                  ],
-                ),
-                if (mandatory) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    t('updateMandatory'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Color(0xFFFFC94D),
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                    ),
+                    ],
                   ),
-                ],
-                const SizedBox(height: 22),
-                _UpdateDownloadButton(
-                  info: info,
-                  mandatory: mandatory,
-                      downloadOverride: widget.downloadOverride,
-                      installOverride: widget.installOverride,
-                      canInstallOverride: widget.canInstallOverride,
-                  label: t('updateNow'),
-                  downloadingLabel: t('updateDownloading'),
-                  doneLabel: t('updateDone'),
-                  onDone: () {
-                    if (!mandatory && dialogContext.mounted) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                  },
-                ),
-                if (!mandatory) ...[
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                          side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.5),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 78,
+                          height: 78,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.45),
+                              width: 1.6,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.system_update_rounded,
+                            color: Colors.white,
+                            size: 40,
                           ),
                         ),
-                      ),
-                      child: Text(
-                        t('updateLater'),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
+                        const SizedBox(height: 18),
+                        Text(
+                          t('updateTitle'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 10),
+                        Text(
+                          t('updateBody')
+                              .replaceAll('{version}', info.latestVersion),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.88),
+                            fontSize: 15,
+                            height: 1.45,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        // Vèsyon yo klè: ansyen an jòn, nouvo a ble ak
+                        // mak verifye a, pou moun lan wè ki vèsyon l ap
+                        // mete a anvan l peze.
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _VersionChip(
+                              version: kCurrentVersion,
+                              color: const Color(0xFFFFC94D),
+                              verified: false,
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 10),
+                              child: Icon(
+                                Icons.arrow_forward_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                            _VersionChip(
+                              version: info.latestVersion,
+                              color: const Color(0xFF2F7CF6),
+                              verified: true,
+                            ),
+                          ],
+                        ),
+                        if (mandatory) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            t('updateMandatory'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Color(0xFFFFC94D),
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 22),
+                        _UpdateDownloadButton(
+                          info: primary,
+                          // Lyen sekou 32 bits la sèlman arm32/enkonu:
+                          // telefòn arm64 konfime pa dwe enstale 32 bits.
+                          arm32Info: abis.contains('arm64-v8a') ||
+                                  info.arm32Url.isEmpty
+                              ? null
+                              : info.withUrl(info.arm32Url),
+                          arm32Label: t('updateArm32'),
+                          mandatory: mandatory,
+                          downloadOverride: widget.downloadOverride,
+                          installOverride: widget.installOverride,
+                          canInstallOverride: widget.canInstallOverride,
+                          label: t('updateNow'),
+                          downloadingLabel: t('updateDownloading'),
+                          doneLabel: t('updateDone'),
+                          onDone: () {
+                            if (!mandatory && dialogContext.mounted) {
+                              Navigator.of(dialogContext).pop();
+                            }
+                          },
+                        ),
+                        if (!mandatory) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 50,
+                            child: TextButton(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                  side: BorderSide(
+                                    color: Colors.white.withValues(alpha: 0.5),
+                                  ),
+                                ),
+                              ),
+                              child: Text(
+                                t('updateLater'),
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
-          ),
-          ),
-          ),
-        );
-      },
+          );
+        },
       );
     } finally {
       _dialogOpen = false;
@@ -758,6 +851,8 @@ class _VersionChip extends StatelessWidget {
 class _UpdateDownloadButton extends StatefulWidget {
   const _UpdateDownloadButton({
     required this.info,
+    this.arm32Info,
+    this.arm32Label = '',
     required this.mandatory,
     required this.label,
     required this.downloadingLabel,
@@ -769,11 +864,17 @@ class _UpdateDownloadButton extends StatefulWidget {
   });
 
   final UpdateInfo info;
+
+  /// Ti lyen sekou 32 bits la anba bouton prensipal la: si
+  /// deteksyon an ta twonpe l, moun lan klike l dirèkteman.
+  final UpdateInfo? arm32Info;
+  final String arm32Label;
   final bool mandatory;
   final String label;
   final String downloadingLabel;
   final String doneLabel;
   final VoidCallback onDone;
+
   final Stream<UpdateDownloadEvent> Function(UpdateInfo info)? downloadOverride;
   final Future<String> Function(String path)? installOverride;
   final Future<bool> Function()? canInstallOverride;
@@ -827,8 +928,8 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     // ap mache (moun lan te soti nan dialog la), pwogrè a
     // reparèt; si fichye a deja pare, enstalasyon an pati
     // pou kont li.
-    final ready =
-        UpdateService.instance.readyFilePathFor(widget.info.latestBuild);
+    final ready = UpdateService.instance
+        .readyFilePathFor(widget.info.latestBuild, widget.info.downloadUrl);
     if (ready != null) {
       _filePath = ready;
       _fraction = 1;
@@ -894,16 +995,17 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     super.dispose();
   }
 
-  Future<void> _start() async {
+  Future<void> _start([UpdateInfo? target]) async {
     if (_downloading || _installing || _done) return;
-    final ready =
-        UpdateService.instance.readyFilePathFor(widget.info.latestBuild);
+    final info = target ?? widget.info;
+    final ready = UpdateService.instance
+        .readyFilePathFor(info.latestBuild, info.downloadUrl);
     if (ready != null) {
       _filePath = ready;
       await _install();
       return;
     }
-    if (!isValidUpdateUrl(widget.info.downloadUrl)) {
+    if (!isValidUpdateUrl(info.downloadUrl)) {
       setState(() => _error = true);
       return;
     }
@@ -919,7 +1021,7 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     // Background: soti nan dialog la / minimize app la pa
     // kanpe telechajman an; fini = enstalasyon otomatik.
     UpdateService.instance.startDownload(
-      widget.info,
+      info,
       override: widget.downloadOverride,
     );
   }
@@ -945,8 +1047,8 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
     if (result == 'ok') {
       UpdateService.instance.consumeReadyFile();
       setState(() => _done = true);
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (mounted) widget.onDone();
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (mounted) widget.onDone();
     } else if (result == 'permission') {
       // Ekran paramèt otorizasyon an louvri: moun lan otorize,
       // retounen, peze bouton an ankò, enstalasyon an pati.
@@ -999,12 +1101,12 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       AnimatedSwitcher(
-              duration: const Duration(milliseconds: 320),
-              transitionBuilder: (child, anim) =>
-                  ScaleTransition(scale: anim, child: child),
-              child: Icon(
-                _done
-                    ? Icons.check_circle_rounded
+                        duration: const Duration(milliseconds: 320),
+                        transitionBuilder: (child, anim) =>
+                            ScaleTransition(scale: anim, child: child),
+                        child: Icon(
+                          _done
+                              ? Icons.check_circle_rounded
                               : Icons.downloading_rounded,
                           key: ValueKey(_done),
                           color: Colors.white,
@@ -1065,7 +1167,7 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                     ),
-              ),
+                  ),
                 ],
               );
             },
@@ -1083,29 +1185,29 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
                   icon: Icon(
                     _done ? Icons.check_circle_rounded : Icons.download_rounded,
                     size: 24,
-            ),
-            label: Text(
+                  ),
+                  label: Text(
                     _done ? widget.doneLabel : widget.label,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w900,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor:
+                        _done ? const Color(0xFF22A06B) : Colors.white,
+                    foregroundColor:
+                        _done ? Colors.white : const Color(0xFF4B2FBF),
+                    disabledBackgroundColor:
+                        _done ? const Color(0xFF22A06B) : Colors.white,
+                    disabledForegroundColor:
+                        _done ? Colors.white : const Color(0xFF4B2FBF),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                ),
               ),
-            ),
-            style: FilledButton.styleFrom(
-              backgroundColor:
-                  _done ? const Color(0xFF22A06B) : Colors.white,
-              foregroundColor:
-                  _done ? Colors.white : const Color(0xFF4B2FBF),
-              disabledBackgroundColor:
-                  _done ? const Color(0xFF22A06B) : Colors.white,
-              disabledForegroundColor:
-                  _done ? Colors.white : const Color(0xFF4B2FBF),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
-          ),
-        ),
             ),
             if (_downloading) ...[
               const SizedBox(width: 10),
@@ -1129,6 +1231,31 @@ class _UpdateDownloadButtonState extends State<_UpdateDownloadButton>
             ],
           ],
         ),
+        if (widget.arm32Info != null &&
+            isValidUpdateUrl(widget.arm32Info!.downloadUrl)) ...[
+          const SizedBox(height: 6),
+          TextButton.icon(
+            key: const ValueKey('update-arm32-link'),
+            onPressed: _downloading || _installing || _done
+                ? null
+                : () => _start(widget.arm32Info),
+            icon: const Icon(Icons.download_rounded, size: 16),
+            label: Text(
+              widget.arm32Label,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white.withValues(alpha: 0.92),
+              disabledForegroundColor: Colors.white.withValues(alpha: 0.45),
+              minimumSize: const Size(48, 44),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+          ),
+        ],
         if (_needPermission) ...[
           const SizedBox(height: 10),
           Text(

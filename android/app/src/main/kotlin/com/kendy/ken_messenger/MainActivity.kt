@@ -140,6 +140,10 @@ class MainActivity : FlutterActivity() {
                         ).setAction(UpdateDownloadService.ACTION_CANCEL)
                     )
                     result.success(true)
+                } else if (call.method == "deviceAbis") {
+                    // ABI aparèy la pou mise à jour a telechaje
+                    // bon APK a otomatikman (arm64/arm32).
+                    result.success(Build.SUPPORTED_ABIS.toList())
                 } else if (call.method == "canInstall") {
                     result.success(
                         Build.VERSION.SDK_INT <
