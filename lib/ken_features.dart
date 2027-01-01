@@ -35,30 +35,30 @@ class KenFeatures {
   /// Id itilizatè konekte a (pou deside bouton A/B yo).
   String? get currentUserId => _uid;
 
+  /// Menm lojik ak tout mesaj yo: file pending ChatService la.
+  /// Bul la parèt touswit, si siyal la ale li rete ak ti revèy
+  /// la, lè siyal la tounen li pati pou kont li. Pa disparèt.
   Future<void> _sendKind(String conv, String kind, Map<String, dynamic> body,
-      {String? mediaUrl}) async {
-    await _c.from('messages').insert({
-      'conversation_id': conv,
-      'sender_id': _uid,
-      'kind': kind,
-      'body': jsonEncode({'v': 1, ...body}),
-      if (mediaUrl != null) 'media_url': mediaUrl,
-    });
+      {String? mediaUrl, List<int>? mediaBytes, String? mediaExtension}) {
+    return ChatService.instance.sendKindMessage(
+      conv,
+      kind: kind,
+      body: jsonEncode({'v': 1, ...body}),
+      mediaUrl: mediaUrl,
+      mediaBytes: mediaBytes,
+      mediaExtension: mediaExtension,
+    );
   }
 
   Future<void> sendScratch(String conv, String text) =>
       _sendKind(conv, 'scratch', {'text': text.trim()});
   Future<void> sendScratchPhoto(
-      String conv, String caption, List<int> bytes, String ext) async {
-    final uid = _uid;
-    if (uid == null) throw StateError('notSignedIn');
-    final ref = await R2MediaService.instance.uploadBytes(
-        kind: 'chat',
-        key: 'chat/$uid/scratch-${DateTime.now().millisecondsSinceEpoch}.$ext',
-        bytes: bytes,
-        contentType: R2MediaService.contentTypeForExtension(ext),
-        conversationId: conv);
-    await _sendKind(conv, 'scratch', {'text': caption.trim()}, mediaUrl: ref);
+      String conv, String caption, List<int> bytes, String ext) {
+    // Foto a rete sou telefòn lan an atant (menm jan ak foto
+    // nòmal yo): upload la fèt lè siyal la la, mesaj la pa
+    // janm pèdi si siyal la ale nan moman anvoi a.
+    return _sendKind(conv, 'scratch', {'text': caption.trim()},
+        mediaBytes: bytes, mediaExtension: ext);
   }
 
   Future<void> sendLetter(String conv, String text,
@@ -67,37 +67,35 @@ class KenFeatures {
           {'text': text.trim(), 'title': title.trim(), 'template': template});
 
   Future<void> sendPromise(String conv, String title, String detail,
-      {DateTime? deadline}) async {
-    final row = await _c
-        .from('promise_cards')
-        // SQL v2: kolòn nan rele due_at (deadline_at te bay
-        // PGRST204 — kolòn nan pa egziste sou promise_cards).
-        .insert({
-          'conversation_id': conv,
-          'title': title.trim(),
-          'detail': detail.trim(),
-          if (deadline != null) 'due_at': deadline.toUtc().toIso8601String()
-        })
-        .select('id')
-        .single();
-    await _sendKind(
-        conv, 'promise', {'promise_id': row['id'], 'title': title.trim()});
+      {DateTime? deadline}) {
+    // UUID kat la fèt sou telefòn lan: mesaj la antre nan file
+    // pending la touswit (li rete si siyal la ale), epi liy
+    // promise_cards la kreye idempotent lè mesaj la pati.
+    // SQL v2: kolòn nan rele due_at (pa deadline_at).
+    return _sendKind(conv, 'promise', {
+      'promise_id': ChatService.instance.newMessageId(),
+      'title': title.trim(),
+      'detail': detail.trim(),
+      if (deadline != null) 'due_at': deadline.toUtc().toIso8601String(),
+    });
   }
 
-  Future<void> sendChecklist(
-      String conv, String title, List<String> items) async {
-    final row = await _c
-        .from('checklists')
-        .insert({'conversation_id': conv, 'title': title.trim()})
-        .select('id')
-        .single();
-    final id = row['id'];
-    for (var i = 0; i < items.length; i++) {
-      await _c.from('checklist_items').insert(
-          {'checklist_id': id, 'label': items[i].trim(), 'position': i});
-    }
-    await _sendKind(
-        conv, 'checklist', {'checklist_id': id, 'title': title.trim()});
+  Future<void> sendChecklist(String conv, String title, List<String> items) {
+    // Menm lojik: UUID lis + atik yo fèt sou telefòn lan,
+    // mesaj la rete an atant si siyal la ale, liy sèvè yo
+    // kreye idempotent lè li pati.
+    return _sendKind(conv, 'checklist', {
+      'checklist_id': ChatService.instance.newMessageId(),
+      'title': title.trim(),
+      'items': [
+        for (var i = 0; i < items.length; i++)
+          {
+            'id': ChatService.instance.newMessageId(),
+            'label': items[i].trim(),
+            'position': i,
+          },
+      ],
+    });
   }
 
   Stream<Map<String, dynamic>?> promiseStream(String id) => _c
@@ -547,10 +545,12 @@ class KenPromiseCard extends StatelessWidget {
               row?['title']?.toString() ??
               m['title']?.toString() ??
               _tr('Promesse', 'Pwomès', 'Promise', 'Promesa');
-          final detail = row?['detail']?.toString() ?? '';
+          final detail =
+              row?['detail']?.toString() ?? m['detail']?.toString() ?? '';
           final status = row?['status']?.toString() ?? 'pending';
           // SQL v2: due_at (pa deadline_at).
-          final due = DateTime.tryParse(row?['due_at']?.toString() ?? '');
+          final due = DateTime.tryParse(
+              row?['due_at']?.toString() ?? m['due_at']?.toString() ?? '');
           final creatorId = row?['creator_id']?.toString();
           final uid = KenFeatures.instance.currentUserId;
           final isCreator = creatorId != null && creatorId == uid;
@@ -710,7 +710,20 @@ class KenChecklistCard extends StatelessWidget {
         stream:
             id.isEmpty ? null : KenFeatures.instance.checklistItemsStream(id),
         builder: (context, snap) {
-          final rows = snap.data ?? const [];
+          var rows = snap.data ?? const <Map<String, dynamic>>[];
+          if (rows.isEmpty && m['items'] is List) {
+            // Mesaj la an atant / san net: atik yo parèt apati
+            // body a, lis la pa parèt vid ni li pa disparèt.
+            rows = [
+              for (final raw in m['items'] as List)
+                if (raw is Map)
+                  {
+                    'id': raw['id']?.toString() ?? '',
+                    'label': raw['label']?.toString() ?? '',
+                    'is_done': false,
+                  },
+            ];
+          }
           final doneCount = rows.where((r) => r['is_done'] == true).length;
           // Fon ble fonse pou A ak B toude: tèks atik BLAN,
           // koche white70, chèk vèt, bare lè fini.

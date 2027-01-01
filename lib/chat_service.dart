@@ -1336,9 +1336,96 @@ class ChatService {
 
   /// Voye yon mesaj an atant sou sèvè a. Retounen liy sèvè a, oswa
   /// null si rezo a poko tounen (li rete an atant, ti revèy la rete).
+  /// Kat konpayon Pwomès/Lis yo: kreye liy sèvè a (idempotent,
+  /// menm UUID kliyan an) ANVAN mesaj la, pou mesaj la pa janm
+  /// rive san kat li. San net: erè a remonte, mesaj la rete an
+  /// atant ak ti revèy la, li re-eseye lè siyal la tounen.
+  Future<void> _ensureKindCompanionRows(ChatMessage message) async {
+    if (message.kind != 'promise' && message.kind != 'checklist') return;
+    Map<String, dynamic> body;
+    try {
+      final decoded = jsonDecode(message.body);
+      if (decoded is! Map) return;
+      body = Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      return;
+    }
+    if (message.kind == 'promise') {
+      final id = body['promise_id']?.toString() ?? '';
+      if (!isUuid(id)) return;
+      await _client.from('promise_cards').upsert(
+        {
+          'id': id,
+          'conversation_id': message.conversationId,
+          'creator_id': message.senderId,
+          'title': (body['title']?.toString() ?? '').trim(),
+          'detail': body['detail']?.toString() ?? '',
+          if (body['due_at'] != null) 'due_at': body['due_at'].toString(),
+        },
+        onConflict: 'id',
+        ignoreDuplicates: true,
+      ).timeout(const Duration(seconds: 15));
+    } else {
+      final id = body['checklist_id']?.toString() ?? '';
+      if (!isUuid(id)) return;
+      await _client.from('checklists').upsert(
+        {
+          'id': id,
+          'conversation_id': message.conversationId,
+          'creator_id': message.senderId,
+          'title': (body['title']?.toString() ?? '').trim(),
+        },
+        onConflict: 'id',
+        ignoreDuplicates: true,
+      ).timeout(const Duration(seconds: 15));
+      final items = body['items'];
+      if (items is List && items.isNotEmpty) {
+        await _client.from('checklist_items').upsert(
+          [
+            for (final raw in items)
+              if (raw is Map && isUuid(raw['id']?.toString()))
+                {
+                  'id': raw['id'].toString(),
+                  'checklist_id': id,
+                  'author_id': message.senderId,
+                  'label': (raw['label']?.toString() ?? '').trim(),
+                  'position': (raw['position'] as num?)?.toInt() ?? 0,
+                },
+          ],
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        ).timeout(const Duration(seconds: 15));
+      }
+    }
+  }
+
   Future<Map<String, dynamic>?> _trySendPending(ChatMessage message) async {
     try {
+      await _ensureKindCompanionRows(message);
       String? mediaUrl = message.mediaUrl;
+      if (message.kind == 'scratch' &&
+          mediaUrl == null &&
+          (message.localMediaPath != null ||
+              _pendingMediaBytes.containsKey(message.id))) {
+        // Foto grate an atant: monte l anvan mesaj la, menm
+        // lojik ak foto nòmal yo. San net: li rete an atant.
+        final ext = message.mediaExtension ?? 'jpg';
+        final localPath = message.localMediaPath;
+        final localFile = localPath == null ? null : File(localPath);
+        final bytes = (localFile != null && await localFile.exists())
+            ? await localFile.readAsBytes()
+            : _pendingMediaBytes[message.id];
+        if (bytes == null) {
+          throw StateError(AppSettings.instance.t('mediaNotFound'));
+        }
+        mediaUrl = await _uploadMedia(
+          bytes,
+          ext,
+          R2MediaService.contentTypeForExtension(ext),
+          messageId: message.id,
+          conversationId: message.conversationId,
+        );
+      }
       int? effectiveStartMs;
       if ((message.kind == 'photo' ||
               message.kind == 'video' ||
@@ -2658,6 +2745,11 @@ class ChatService {
 
     final byId = <String, ChatMessage>{};
     final deletedIds = Set<String>.from(_deletedForMeIds);
+    // Kilè chak mesaj vin konnen lokalman: yon refresh ki te
+    // kòmanse ANVAN yon mesaj rive (realtime/broadcast pandan
+    // siyal la ap ale/vini) pa dwe efase mesaj sa a paske
+    // repons sèvè a pi vye pase li. Mesaj yo rete.
+    final knownSince = <String, DateTime>{};
 
     void emitCurrent() {
       if (closed) return;
@@ -2707,6 +2799,7 @@ class ChatService {
           return;
         }
         final existing = byId[parsed.id];
+        if (existing == null) knownSince[parsed.id] = DateTime.now();
         byId[parsed.id] = existing == null
             ? parsed
             : parsed.withReactions(existing.reactions);
@@ -2757,6 +2850,7 @@ class ChatService {
     }
 
     Future<void> refresh() async {
+      final refreshStartedAt = DateTime.now();
       try {
         final messageRows = await _client
             .from('messages')
@@ -2803,10 +2897,17 @@ class ChatService {
         // sou sèvè a ankò (efase pou tout moun) disparèt; sa ki
         // pi ansyen pase fenèt la rete (pajinasyon/kach).
         if (oldestFetched != null) {
-          byId.removeWhere((id, m) =>
-              !fetchedIds.contains(id) &&
-              !m.pending &&
-              !m.createdAt.isBefore(oldestFetched!));
+          byId.removeWhere((id, m) {
+            if (fetchedIds.contains(id) || m.pending) return false;
+            if (m.createdAt.isBefore(oldestFetched!)) return false;
+            // Mesaj ki rive pandan refresh sa a t ap kouri a
+            // (siyal ale/vini): repons lan pa t ka wè l, li RETE.
+            final known = knownSince[id];
+            if (known != null && !known.isBefore(refreshStartedAt)) {
+              return false;
+            }
+            return true;
+          });
         }
         emitCurrent();
         // Detay yo apre: timeout 10 segond, echèk la pa retire
@@ -3170,6 +3271,51 @@ class ChatService {
       createdAt: DateTime.now(),
       pending: true,
       forwarded: forwarded,
+      expiresAt:
+          EphemeralService.instance.expiresAtForNewMessage(conversationId),
+    );
+    _queuePending(message);
+    unawaited(flushPending());
+  }
+
+  /// Mesaj kat Moments yo (grate, lèt, pwomès, lis): MENM lojik
+  /// ak tout mesaj yo — bul la parèt touswit ak ti revèy la,
+  /// li rete nan kach la si siyal la ale, epi li pati
+  /// otomatikman lè siyal la tounen. Pa janm disparèt.
+  Future<void> sendKindMessage(
+    String conversationId, {
+    required String kind,
+    required String body,
+    String? mediaUrl,
+    List<int>? mediaBytes,
+    String? mediaExtension,
+  }) async {
+    final uid = myId;
+    if (uid == null) throw AuthException(AppSettings.instance.t('notSignedIn'));
+    _ensureCacheOwner(uid);
+    await _ensurePersistedLoaded(uid);
+    final id = _newMessageId();
+    String? localPath;
+    if (mediaBytes != null && mediaBytes.isNotEmpty) {
+      localPath = await _savePendingMediaFile(
+          id, mediaExtension ?? 'jpg', mediaBytes);
+    }
+    final message = ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: uid,
+      kind: kind,
+      body: body,
+      mediaUrl: mediaUrl,
+      mediaStartMs: 0,
+      durationMs: 0,
+      replyToId: null,
+      deliveredAt: null,
+      readAt: null,
+      createdAt: DateTime.now(),
+      pending: true,
+      localMediaPath: localPath,
+      mediaExtension: mediaExtension,
       expiresAt:
           EphemeralService.instance.expiresAtForNewMessage(conversationId),
     );
