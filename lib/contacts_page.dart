@@ -2554,10 +2554,12 @@ class KenIdentityCard extends StatelessWidget {
                         padding: const EdgeInsets.only(top: 2),
                         child: Text(
                           t('founderAdmin'),
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: p.sub,
+                            fontWeight: FontWeight.w800,
+                            // Ble pwofesyonèl: diferan ak lòt tèks yo,
+                            // vizib pou Kendy ak tout moun, tout tèm.
+                            color: Color(0xFF1D6FF2),
                           ),
                         ),
                       )

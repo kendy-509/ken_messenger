@@ -1510,22 +1510,17 @@ class _IntroPillState extends State<IntroPill> {
         final secs = ((snap.data?.durationMs ?? 0) / 1000).ceil();
         return Padding(
           padding: const EdgeInsets.only(top: 10),
-          child: ActionChip(
-            // Pil teinte dous, pa gwo blòk nwa epè.
-            backgroundColor: const Color(0xFF8B7CF0).withValues(alpha: .16),
-            side: BorderSide(
-                color: const Color(0xFF8B7CF0).withValues(alpha: .45)),
-            avatar: Icon(
-                _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 18,
-                color: const Color(0xFF7C3AED)),
-            label: Text('0:0$secs · ${_t('introShort')}',
-                style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppSettings.instance.dark.value
-                        ? Colors.white
-                        : const Color(0xFF111114))),
-            onPressed: () async {
+          child: Material(
+            // Fon vyolèt fonse eksplisit + tèks/ikon BLAN:
+            // lizib 100% Clair, Sombre, OLED (pa nwa sou nwa).
+            color: const Color(0xFF2E1065),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+              side: const BorderSide(color: Color(0xFF7C3AED)),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: () async {
               if (_playing) {
                 await _player.pause();
                 setState(() => _playing = false);
@@ -1538,7 +1533,24 @@ class _IntroPillState extends State<IntroPill> {
               _player.onPlayerComplete.first.then((_) {
                 if (mounted) setState(() => _playing = false);
               });
-            },
+              },
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                      _playing
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 18,
+                      color: Colors.white),
+                  const SizedBox(width: 6),
+                  Text('0:0$secs · ${_t('introShort')}',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, color: Colors.white)),
+                ]),
+              ),
+            ),
           ),
         );
       },

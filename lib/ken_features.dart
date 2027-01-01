@@ -4009,6 +4009,8 @@ class KenUniverseSection extends StatelessWidget {
                         'avatar/$uid/triptych-${DateTime.now().millisecondsSinceEpoch}.$ext',
                     bytes: bytes,
                     contentType: R2MediaService.contentTypeForExtension(ext));
+                await CachedImageCache.storeBytes(ref, bytes,
+                    permanent: true);
                 await KenFeatures.instance.updateProfile({
                   'triptych_urls': [...triptych, ref]
                 });

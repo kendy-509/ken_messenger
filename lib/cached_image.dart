@@ -390,6 +390,34 @@ class CachedImageCache {
     } catch (_) {}
   }
 
+  /// Re-telechaje yon foto ki echwe dekode (kach koronpi oswa
+  /// ansyen URL siyati ekspire): efase kopi lokal yo, fòse nouvo
+  /// rezolisyon R2, telechaje ankò. Yon sèl esè pa widget.
+  static Future<File?> retryDownload(String url,
+      {bool permanent = false}) async {
+    if (url.isEmpty) return null;
+    try {
+      _known.remove(_key(url, permanent));
+      final dirs = <Directory>[
+        await _targetDirectory(permanent),
+        if (permanent) await _directory(),
+      ];
+      for (final dir in dirs) {
+        for (final name in [fileNameFor(url), stableFileNameFor(url)]) {
+          final f = File('${dir.path}/$name');
+          _evictDecoded(f);
+          if (await f.exists()) await f.delete().catchError((_) => f);
+          _index.remove(name);
+          _permanentIndex.remove(name);
+        }
+      }
+      R2MediaService.instance.invalidate(url);
+      return await _downloadExact(url, permanent: permanent);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Prechaje yon foto an background (pwochen statut la, elatriye).
   static void warm(String? url, {bool permanent = false}) {
     if (url == null || url.isEmpty) return;
@@ -551,6 +579,7 @@ class CachedNetImage extends StatefulWidget {
 class _CachedNetImageState extends State<CachedNetImage> {
   File? _file;
   bool _failed = false;
+  bool _retried = false;
   int _seenRevision = 0;
 
   @override
@@ -589,6 +618,7 @@ class _CachedNetImageState extends State<CachedNetImage> {
     if (oldWidget.url != widget.url) {
       // Gapless: ansyen foto a rete jous nouvo a pare.
       _failed = false;
+      _retried = false;
       _seenRevision = CachedImageCache.urlRevisionFor(widget.url);
       _load();
     }
@@ -645,11 +675,30 @@ class _CachedNetImageState extends State<CachedNetImage> {
           child: widget.placeholder,
         );
       },
-      errorBuilder: (context, error, stack) => SizedBox(
-        width: widget.width,
-        height: widget.height,
-        child: widget.errorWidget ?? widget.placeholder,
-      ),
+      errorBuilder: (context, error, stack) {
+        // Dekodaj echwe (kach koronpi / fòma): yon sèl re-telechajman
+        // fòse, apre placeholder pwòp si l toujou echwe.
+        if (!_retried) {
+          _retried = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) async {
+            final f = await CachedImageCache.retryDownload(widget.url,
+                permanent: widget.permanent);
+            if (mounted && f != null) {
+              setState(() {
+                _file = f;
+                _failed = false;
+                _seenRevision =
+                    CachedImageCache.urlRevisionFor(widget.url);
+              });
+            }
+          });
+        }
+        return SizedBox(
+          width: widget.width,
+          height: widget.height,
+          child: widget.errorWidget ?? widget.placeholder,
+        );
+      },
     );
   }
 }

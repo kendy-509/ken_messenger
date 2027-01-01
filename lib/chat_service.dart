@@ -2691,6 +2691,8 @@ class ChatService {
     final deletedRaw = row['deleted_at']?.toString();
     final deletedAt =
         deletedRaw == null ? null : DateTime.tryParse(deletedRaw)?.toLocal();
+    final visibleLast =
+        last != null && _deletedForMeIds.contains(last.id) ? null : last;
     return ConversationSummary(
       conversationId: row['conversation_id'].toString(),
       otherId: row['other_id'].toString(),
@@ -2704,8 +2706,8 @@ class ChatService {
       otherPhone: phone,
       otherPhotoUrl: row['other_photo_url']?.toString(),
       otherAuraId: row['other_aura_id']?.toString(),
-      lastMessage: last,
-      unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
+      lastMessage: visibleLast,
+      unreadCount: visibleLast == null ? 0 : (row['unread_count'] as num?)?.toInt() ?? 0,
       lastMessageAt: lastAt,
       archived: row['archived'] == true,
       pinned: row['pinned'] == true,
@@ -2753,6 +2755,10 @@ class ChatService {
 
     void emitCurrent() {
       if (closed) return;
+      // Senkronize ak ansanm global la: efasman ki fèt deyò
+      // stream lan (clearConversation) pa janm resisite.
+      deletedIds.addAll(_deletedForMeIds);
+      byId.removeWhere((id, _) => deletedIds.contains(id));
       final merged = <String, ChatMessage>{
         for (final m in byId.values) m.id: m,
       };
@@ -4196,7 +4202,7 @@ class ChatService {
     // INSERT sèlman) — sèvè a refize tout pakè a epi anyen pa
     // efase. Avèk ignoreDuplicates, liy ki deja la yo rete jan
     // yo ye (se sa nou vle a), nouvo yo antre.
-    const chunkSize = 500;
+    const chunkSize = 100;
     for (var i = 0; i < ids.length; i += chunkSize) {
       final chunk = ids.skip(i).take(chunkSize).toList();
       await _client.from('message_deletions').upsert(
@@ -4211,16 +4217,30 @@ class ChatService {
         onConflict: 'message_id,user_id',
         ignoreDuplicates: true,
       ).timeout(const Duration(seconds: 15));
-      // Verifye sèvè a kenbe tout pakè a anvan retire lokalman:
-      // si yon liy manke, erè klè, mesaj yo rete.
+      // Verifye pa konvèsasyon (pa 500 UUID nan URL la: 414).
+      // Konte liy efase pou mwen nan diskisyon sa a; li dwe
+      // kouvri omwen pakè ki fenk pase yo.
       final kept = await _client
           .from('message_deletions')
           .select('message_id')
           .eq('user_id', uid)
-          .inFilter('message_id', chunk)
+          .eq('conversation_id', conversationId)
           .timeout(const Duration(seconds: 15));
-      if (kept.length < chunk.length) {
+      if (kept.length < i + chunk.length) {
         throw StateError(AppSettings.instance.t('deleteRefused'));
+      }
+      // Retire lokalman pakè pa pakè: yon echèk nan mitan pa
+      // kite ekran an entak pandan sèvè a deja efase yon pati.
+      _deletedForMeIds.addAll(chunk);
+      final receiversNow = _localMessageReceivers[conversationId];
+      if (receiversNow != null) {
+        for (final id in chunk) {
+          for (final cb
+              in List<void Function(Map<String, dynamic>)>.from(
+                  receiversNow)) {
+            cb({'id': id, '_pending_removed': true});
+          }
+        }
       }
     }
     try {

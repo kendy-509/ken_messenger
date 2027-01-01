@@ -703,6 +703,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
         bytes: bytes,
         contentType: R2MediaService.contentTypeForExtension(ext),
       );
+      await CachedImageCache.storeBytes(ref, bytes, permanent: true);
       await KenFeatures.instance.updateProfile({
         'triptych_urls': [...current, ref]
       });

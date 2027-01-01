@@ -2161,7 +2161,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               contactName: widget.name);
                         },
                       ),
-                    if (_conversationId != null)
+                    if (_conversationId != null &&
+                        !widget.support &&
+                        AdminService.instance.iAmAdmin)
                       _SheetOption(
                         dark: widget.dark,
                         icon: Icons.delete_sweep_rounded,
@@ -2245,7 +2247,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       await ChatService.instance.clearConversation(convId);
     } catch (e) {
       logError('clearChat', e);
-      _showError();
+      _showError(e);
     }
   }
 
