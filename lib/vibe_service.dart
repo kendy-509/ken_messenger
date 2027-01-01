@@ -86,7 +86,7 @@ class UserVibe {
       note: row['note']?.toString() ?? '',
       expiresAt: expiresAt.toLocal(),
       updatedAt: updatedAt.toLocal(),
-      glow: row['glow']?.toString(),
+      glow: VibeLogic.normalizeGlow(row['glow']?.toString()),
     );
   }
 
@@ -163,6 +163,16 @@ class VibeLogic {
   /// pibliye; yon vibe sèvè ak yon lòt emoji (vèsyon pi nouvo)
   /// rete afichab kanmenm — validasyon an se pou piblikasyon.
   static bool isValidEmoji(String emoji) => emojis.contains(emoji);
+
+  /// Nòmalize id glow la sou valè sèvè a aksepte yo
+  /// (constraint user_vibes_glow_check: gold/rose/violet/bleu/
+  /// emeraude/corail). Ansyen kliyan an te voye 'or', sèvè a
+  /// te refize l (check violation) epi chanjman an te make
+  /// erè: 'or' vin 'gold' isit la, lekti kou ekriti.
+  static String? normalizeGlow(String? glow) {
+    if (glow == null || glow.isEmpty) return null;
+    return glow == 'or' ? 'gold' : glow;
+  }
 
   /// Dat ekspirasyon yon vibe ki pibliye nan [now].
   static DateTime expiresAtFrom(DateTime now) => now.add(duration);
@@ -532,7 +542,7 @@ class VibeService {
       note: cleanNote,
       expiresAt: VibeLogic.expiresAtFrom(now),
       updatedAt: now,
-      glow: glow,
+      glow: VibeLogic.normalizeGlow(glow),
     );
     ensureOfflineExecutor();
     await OfflineActions.instance.enqueue(
@@ -592,7 +602,7 @@ class VibeService {
       note: current.note,
       expiresAt: current.expiresAt,
       updatedAt: DateTime.now(),
-      glow: glow,
+      glow: VibeLogic.normalizeGlow(glow),
     );
     ensureOfflineExecutor();
     await OfflineActions.instance.enqueue(

@@ -33,15 +33,16 @@ const Color _surfaceDark = Color(0xFF1C1C20);
 const Color _sheetDark = Color(0xFF0B0B0D);
 const Color _danger = Color(0xFFE5484D);
 
-/// Koulè Mood Glow yo (id sèvè a: or | rose | bleu).
+/// Koulè Mood Glow yo (id sèvè a: gold | rose | bleu).
 const Map<String, Color> _glowColors = {
-  'or': Color(0xFFF5B841),
+  'gold': Color(0xFFF5B841),
   'rose': Color(0xFFF472B6),
   'bleu': Color(0xFF60A5FA),
 };
 
 /// Koulè glow yon vibe, null si pa gen glow aktif.
-Color? vibeGlowColor(String? glow) => _glowColors[glow];
+Color? vibeGlowColor(String? glow) =>
+    _glowColors[VibeLogic.normalizeGlow(glow)];
 
 /// Etikèt Mood Glow yo nan lang aktif la (fr/ht/en/es).
 /// Kle yo pa nan app_settings: yo rete isit la, menm jan ak
@@ -52,7 +53,7 @@ String _glowText(String key) {
       'explain':
           'Un halo coloré autour de ton avatar et de ta bulle pendant 24 h.',
       'none': 'Aucun',
-      'or': 'Or',
+      'gold': 'Or',
       'rose': 'Rose',
       'bleu': 'Bleu',
       'preview': 'Aperçu',
@@ -61,7 +62,7 @@ String _glowText(String key) {
       'explain':
           'Yon halo koulè toutotou avatar ou ak bil ou pandan 24 èdtan.',
       'none': 'San',
-      'or': 'Lò',
+      'gold': 'Lò',
       'rose': 'Woz',
       'bleu': 'Ble',
       'preview': 'Apèsi',
@@ -69,7 +70,7 @@ String _glowText(String key) {
     'en': {
       'explain': 'A colored halo around your avatar and bubble for 24 hours.',
       'none': 'None',
-      'or': 'Gold',
+      'gold': 'Gold',
       'rose': 'Pink',
       'bleu': 'Blue',
       'preview': 'Preview',
@@ -78,7 +79,7 @@ String _glowText(String key) {
       'explain':
           'Un halo de color alrededor de tu avatar y tu burbuja durante 24 horas.',
       'none': 'Ninguno',
-      'or': 'Dorado',
+      'gold': 'Dorado',
       'rose': 'Rosa',
       'bleu': 'Azul',
       'preview': 'Vista previa',
@@ -407,7 +408,7 @@ class _VibeSheetState extends State<_VibeSheet> {
       // epi fèy la rete ouvè pou re-eseye.
       if (result.outcome == OfflineSaveOutcome.failed) {
         setState(() => _busy = false);
-        _showMessage(t('error'));
+        _showMessage(t('vibeFailed'));
         return;
       }
       _showMessage(result.outcome == OfflineSaveOutcome.queued
@@ -431,7 +432,7 @@ class _VibeSheetState extends State<_VibeSheet> {
       if (!mounted) return;
       if (outcome == OfflineSaveOutcome.failed) {
         setState(() => _busy = false);
-        _showMessage(t('error'));
+        _showMessage(t('vibeFailed'));
         return;
       }
       _showMessage(outcome == OfflineSaveOutcome.queued

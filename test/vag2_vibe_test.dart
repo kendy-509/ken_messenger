@@ -443,4 +443,47 @@ void main() {
       expect(avatarTaps, 0);
     });
   });
+
+  group('Mood Glow chanje enstantaneman + ekspirasyon 24h', () {
+    test('normalizeGlow: or vin gold sèvè a aksepte, lòt yo rete', () {
+      expect(VibeLogic.normalizeGlow('or'), 'gold');
+      expect(VibeLogic.normalizeGlow('gold'), 'gold');
+      expect(VibeLogic.normalizeGlow('rose'), 'rose');
+      expect(VibeLogic.normalizeGlow('bleu'), 'bleu');
+      expect(VibeLogic.normalizeGlow(null), isNull);
+    });
+
+    test('chanje koulè plizyè fwa pandan 24h a, dènye a genyen', () {
+      final now = DateTime(2027, 1, 1, 12);
+      var vibes = <String, UserVibe>{};
+      for (final glow in ['gold', 'rose', 'bleu', 'gold']) {
+        vibes = VibeLogic.applyRow(vibes, {
+          'user_id': 'u1',
+          'emoji': '🤫',
+          'note': 'bon bagay',
+          'glow': glow,
+          'expires_at': now.add(const Duration(hours: 24)).toIso8601String(),
+          'updated_at': now.toIso8601String(),
+        }, now);
+        expect(vibes['u1']!.glow, glow);
+      }
+    });
+
+    test('apre 24h vibe la ekspire epi prune retire l A/B', () {
+      final start = DateTime(2027, 1, 1, 12);
+      final vibe = UserVibe(
+        userId: 'u1',
+        emoji: '🤫',
+        note: 'bon bagay',
+        glow: 'rose',
+        expiresAt: VibeLogic.expiresAtFrom(start),
+        updatedAt: start,
+      );
+      expect(vibe.isExpired(start.add(const Duration(hours: 23, minutes: 59))), isFalse);
+      expect(vibe.isExpired(start.add(const Duration(hours: 24))), isTrue);
+      final pruned = VibeLogic.pruneExpired(
+          {'u1': vibe}, start.add(const Duration(hours: 24, seconds: 1)));
+      expect(pruned.containsKey('u1'), isFalse);
+    });
+  });
 }

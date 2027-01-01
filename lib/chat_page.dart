@@ -3237,7 +3237,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         return const SizedBox.shrink();
                       },
                     ),
-                  if (widget.support && !_supportCardDismissed) _supportStartCard(t, p),
+                  // Kat demaraj Support la pou itilizatè a sèlman:
+                  // admin an (Kendy) pa wè l lè l ap gade fil
+                  // Support yon moun, composer a rete nòmal.
+                  if (widget.support && !_supportCardDismissed)
+                    ValueListenableBuilder<Set<String>>(
+                      valueListenable:
+                          AdminService.instance.adminIdsNotifier,
+                      builder: (context, _, __) =>
+                          AdminService.instance.iAmAdmin
+                              ? const SizedBox.shrink()
+                              : _supportStartCard(t, p),
+                    ),
                   if (!widget.support && convId != null)
                     _gameInviteBanner(convId, t, p),
                   if (convId != null && !widget.support) _liveLocationBanner(convId, t, p),
