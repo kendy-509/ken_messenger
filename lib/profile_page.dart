@@ -2,6 +2,9 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'chat_page.dart';
 
 import 'admin_page.dart';
 import 'app_background.dart';
@@ -460,7 +463,37 @@ class _ProfilePageState extends State<ProfilePage> {
                                     icon: Icons.help_outline_rounded,
                                     label: t('helpCenter'),
                                     onTap: () =>
-                                        _push(context, HelpPage(dark: dark)),
+                                        _push(context, HelpPage(dark: dark, onContact: () => _openSupportChat(context))),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.bug_report_outlined,
+                                    label: kenTr4(
+                                        'Envoyer un commentaire',
+                                        'Voye yon kòmantè',
+                                        'Send feedback',
+                                        'Enviar un comentario'),
+                                    onTap: () => _openSupportChat(context),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.shield_outlined,
+                                    label: kenTr4(
+                                        'Politique de confidentialité',
+                                        'Politik konfidansyalite',
+                                        'Privacy policy',
+                                        'Política de privacidad'),
+                                    onTap: () => _openPrivacySite(context),
+                                  ),
+                                  _Row(
+                                    dark: dark,
+                                    icon: Icons.description_outlined,
+                                    label: kenTr4(
+                                        'Conditions de service',
+                                        'Kondisyon sèvis',
+                                        'Terms of service',
+                                        'Condiciones de servicio'),
+                                    onTap: () => _openTermsSite(context),
                                   ),
                                   _Row(
                                     dark: dark,
@@ -515,6 +548,74 @@ class _ProfilePageState extends State<ProfilePage> {
 
   void _push(BuildContext context, Widget page) {
     safePush(context, MaterialPageRoute<void>(builder: (_) => page));
+  }
+
+  /// Politique de confidentialité: chan klikab ki louvri sit la
+  /// dirèkteman (menm jan WhatsApp), pa chan mò.
+  Future<void> _openPrivacySite(BuildContext context) async {
+    final ok = await launchUrl(
+      Uri.parse('https://kendy-509.github.io/ken-messenger/confidentialite/'),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppSettings.instance.t('error'))),
+      );
+    }
+  }
+
+  /// Conditions de service: chan klikab ki louvri sit la
+  /// dirèkteman, menm jan ak Politique la, pa chan mò.
+  Future<void> _openTermsSite(BuildContext context) async {
+    final ok = await launchUrl(
+      Uri.parse('https://kendy-509.github.io/ken-messenger/conditions/'),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppSettings.instance.t('error'))),
+      );
+    }
+  }
+
+  /// Envoyer un commentaire / Signaler: lonje sou diskisyon
+  /// Support ki deja la a (admin lan antre nan panel la).
+  Future<void> _openSupportChat(BuildContext context) async {
+    final dark = widget.dark;
+    await AdminService.instance.loadAdminIds();
+    if (!context.mounted) return;
+    if (AdminService.instance.iAmAdmin) {
+      _push(context, AdminPanelPage(dark: dark));
+      return;
+    }
+    try {
+      final results = await Future.wait<dynamic>([
+        AdminService.instance.adminProfile(),
+        AdminService.instance.supportConversationId(),
+      ]);
+      if (!context.mounted) return;
+      final profile = results[0] as Map<String, dynamic>?;
+      final convId = results[1] as String;
+      if (profile == null) throw StateError('support');
+      _push(
+        context,
+        ChatPage(
+          dark: dark,
+          otherId: profile['id'].toString(),
+          name: (profile['display_name'] ?? '').toString(),
+          phone: (profile['phone'] ?? '').toString(),
+          photoUrl: profile['photo_url']?.toString(),
+          conversationId: convId,
+          support: true,
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppSettings.instance.t('error'))),
+        );
+      }
+    }
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -2324,32 +2425,151 @@ class AboutPage extends StatelessWidget with _SubPageMixin {
   }
 }
 
-/// Sant èd: kat klase an Motion, menm stil ak Konfidansyalite a.
-class HelpPage extends StatelessWidget with _SubPageMixin {
-  const HelpPage({super.key, required this.dark});
+/// Centre d'aide / Pages d'aide: chak fonksyonalite eksplike
+/// klè nan lang app la, kat aksesib, menm stil ak rès Profil la.
+class HelpPage extends StatefulWidget {
+  const HelpPage({super.key, required this.dark, this.onContact});
 
-  @override
   final bool dark;
 
-  static const _icons = [
-    Icons.chat_bubble_rounded,
-    Icons.person_rounded,
-    Icons.language_rounded,
-    Icons.lock_rounded,
-  ];
+  /// Nous contacter: lonje sou Support ki deja la a.
+  final VoidCallback? onContact;
+
+  @override
+  State<HelpPage> createState() => _HelpPageState();
+}
+
+class _HelpPageState extends State<HelpPage> with _SubPageMixin {
+  @override
+  bool get dark => widget.dark;
+
+  String _query = '';
+  int _cat = -1;
+  final Set<int> _open = {};
 
   @override
   Widget build(BuildContext context) {
     final t = AppSettings.instance.t;
-    final blocks = t('helpText')
-        .split('\n\n')
-        .map((b) => b.trim())
-        .where((b) => b.isNotEmpty)
-        .toList();
-    final welcome = blocks.isNotEmpty ? blocks.first : t('helpCenter');
-    final rest = blocks.length > 1 ? blocks.sublist(1) : <String>[];
-    final tips = rest.where((b) => b.startsWith('•')).toList();
-    final contact = rest.where((b) => !b.startsWith('•')).toList();
+    final topics = <(IconData, String, String)>[
+    (Icons.rocket_launch_rounded,
+     kenTr4('Démarrer', 'Kòmanse', 'Getting started', 'Empezar'),
+     kenTr4('Appuyez sur « + Démarrer » en bas pour commencer une discussion, ou touchez un contact sur l\'accueil. Votre compte est lié à votre numéro de téléphone.',
+        'Peze « + Démarrer » anba a pou kòmanse yon diskisyon, oswa touche yon kontak nan akèy la. Kont ou mare ak nimewo telefòn ou.',
+        'Tap “+ Démarrer” at the bottom to start a chat, or tap a contact on Home. Your account is linked to your phone number.',
+        'Toca «+ Démarrer» abajo para iniciar un chat, o toca un contacto en Inicio. Tu cuenta está ligada a tu número de teléfono.')),
+    (Icons.call_rounded,
+     kenTr4('Appels vocaux et vidéo', 'Apèl vokal ak videyo', 'Voice and video calls', 'Llamadas de voz y video'),
+     kenTr4('Dans une discussion, touchez le téléphone pour un appel vocal, la caméra pour la vidéo. Le micro des jeux se coupe tout seul si un vrai appel arrive.',
+        'Nan yon diskisyon, touche telefòn lan pou apèl vokal, kamera a pou videyo. Mikwo jwèt yo koupe pou kont li si yon vrè apèl antre.',
+        'In a chat, tap the phone for a voice call, the camera for video. The games microphone mutes itself if a real call comes in.',
+        'En un chat, toca el teléfono para llamada de voz, la cámara para video. El micrófono de los juegos se silencia si entra una llamada real.')),
+    (Icons.notifications_rounded,
+     kenTr4('Notifications', 'Notifikasyon', 'Notifications', 'Notificaciones'),
+     kenTr4('Les messages et appels vous préviennent même application fermée. Vous pouvez régler les sons et alertes dans Profil > Préférences.',
+        'Mesaj ak apèl yo avèti w menm app fèmen. Ou ka regle son ak alèt yo nan Profil > Preferans.',
+        'Messages and calls alert you even when the app is closed. Adjust sounds and alerts in Profile > Preferences.',
+        'Los mensajes y llamadas te avisan incluso con la app cerrada. Ajusta sonidos y alertas en Perfil > Preferencias.')),
+    (Icons.photo_library_rounded,
+     kenTr4('Photos, vidéos et vocaux', 'Foto, videyo ak vokal', 'Photos, videos and voice notes', 'Fotos, videos y notas de voz'),
+     kenTr4('Envoyez photos, vidéos de 15 secondes et messages vocaux dans une discussion. Sans réseau, ils attendent et partent dès que la connexion revient.',
+        'Voye foto, videyo 15 segond ak mesaj vokal nan yon diskisyon. San net, yo tann epi yo pati kou koneksyon an tounen.',
+        'Send photos, 15-second videos and voice messages in a chat. Offline, they wait and send as soon as the connection returns.',
+        'Envía fotos, videos de 15 segundos y mensajes de voz en un chat. Sin red, esperan y se envían al volver la conexión.')),
+    (Icons.auto_awesome_rounded,
+     kenTr4('Statuts', 'Statut', 'Status', 'Estados'),
+     kenTr4('Publiez une photo ou une vidéo de 14 secondes maximum, visible 24 heures par vos contacts enregistrés. Touchez un statut pour le regarder, il défile tout seul.',
+        'Pibliye yon foto oswa videyo 14 segond maksimòm, kontak anrejistre w yo wè l pandan 24 èdtan. Touche yon statut pou gade l, li defile pou kont li.',
+        'Post a photo or a video of up to 14 seconds, visible for 24 hours to your saved contacts. Tap a status to watch it, it plays through on its own.',
+        'Publica una foto o un video de hasta 14 segundos, visible 24 horas para tus contactos guardados. Toca un estado para verlo, avanza solo.')),
+    (Icons.groups_rounded,
+     kenTr4('Salons', 'Salon', 'Rooms', 'Salas'),
+     kenTr4('Salon vocal : jusqu\'à 10 personnes en direct. Salon texte : jusqu\'à 20 personnes qui écrivent ensemble. Touchez un salon pour entrer.',
+        'Salon vokal: jous 10 moun an dirèk. Salon tèks: jous 20 moun k ap ekri ansanm. Touche yon salon pou antre.',
+        'Voice room: up to 10 people live. Text room: up to 20 people writing together. Tap a room to join.',
+        'Sala de voz: hasta 10 personas en vivo. Sala de texto: hasta 20 personas escribiendo juntas. Toca una sala para entrar.')),
+    (Icons.lock_clock_rounded,
+     kenTr4('Capsule', 'Kapsil', 'Capsule', 'Cápsula'),
+     kenTr4('La capsule garde un message privé qui s\'ouvre plus tard, au moment choisi. Seules les personnes de la discussion peuvent l\'ouvrir.',
+        'Kapsil la sere yon mesaj prive ki louvri pita, nan moman w chwazi a. Sèlman moun diskisyon an ka louvri l.',
+        'A capsule keeps a private message that opens later, at the chosen time. Only the people in the chat can open it.',
+        'La cápsula guarda un mensaje privado que se abre más tarde, en el momento elegido. Solo las personas del chat pueden abrirla.')),
+    (Icons.push_pin_rounded,
+     kenTr4('Pin sur Photo', 'Pin sou Foto', 'Pin on Photo', 'Pin en foto'),
+     kenTr4('Touchez une photo pour poser un pin bleu à l\'endroit exact, avec un petit message. L\'autre personne voit « 📍 Touche pour lire » sur la photo et touche pour lire.',
+        'Touche yon foto pou poze yon pin ble sou kote egzak la, ak yon ti mesaj. Lòt moun lan wè « 📍 Touche pour lire » sou foto a epi l touche pou li.',
+        'Tap a photo to place a blue pin on the exact spot, with a short message. The other person sees the pin badge on the photo and taps to read it.',
+        'Toca una foto para poner un pin azul en el lugar exacto, con un mensaje corto. La otra persona ve el pin en la foto y toca para leerlo.')),
+    (Icons.card_giftcard_rounded,
+     kenTr4('Gratter et Lettre qui Respire', 'Gratter ak Lèt ki Respire', 'Scratch and Breathing Letter', 'Rasca y Carta que Respira'),
+     kenTr4('Gratter pour voir : la personne gratte pour découvrir votre message secret. Lettre qui Respire : une lettre douce qui s\'ouvre lentement. Sans réseau, ils partent dès que la connexion revient.',
+        'Gratter pou wè: moun lan grate pou dekouvri mesaj sekrè w la. Lèt ki Respire: yon lèt dous ki louvri dousman. San net, yo pati kou koneksyon an tounen.',
+        'Scratch to see: the person scratches to reveal your secret message. Breathing Letter: a gentle letter that opens slowly. Offline, they send as soon as the connection returns.',
+        'Rasca para ver: la persona rasca para descubrir tu mensaje secreto. Carta que Respira: una carta suave que se abre despacio. Sin red, se envían al volver la conexión.')),
+    (Icons.sports_esports_rounded,
+     kenTr4('Jeux en discussion', 'Jwèt nan diskisyon', 'Games in chat', 'Juegos en el chat'),
+     kenTr4('Ouvrez le bouton jeux dans une discussion : Tic-Tac-Toe, Ludo, Katapilt Kay, Ken Quiz Duel et plus, en amis ou en couple, avec micro en direct.',
+        'Louvri bouton jwèt la nan yon diskisyon: Tic-Tac-Toe, Ludo, Katapilt Kay, Ken Quiz Duel ak plis, an zanmi oswa an koup, ak mikwo an dirèk.',
+        'Open the games button in a chat: Tic-Tac-Toe, Ludo, Katapilt Kay, Ken Quiz Duel and more, with friends or as a couple, with live microphone.',
+        'Abre el botón de juegos en un chat: Tic-Tac-Toe, Ludo, Katapilt Kay, Ken Quiz Duel y más, con amigos o en pareja, con micrófono en vivo.')),
+    (Icons.delete_sweep_rounded,
+     kenTr4('Effacer toute la discussion', 'Efase tout diskisyon an', 'Clear whole chat', 'Borrar todo el chat'),
+     kenTr4('Elle efface la discussion pour vous seulement, tout de suite. L\'autre personne garde la sienne, et les anciens messages ne reviennent jamais, même après un nouveau message.',
+        'Li efase diskisyon an pou ou sèlman, touswit. Lòt moun lan kenbe pa l la, epi ansyen mesaj yo pa janm reparèt, menm apre yon nouvo mesaj.',
+        'It clears the chat for you only, instantly. The other person keeps theirs, and old messages never come back, even after a new message.',
+        'Borra el chat solo para ti, al instante. La otra persona conserva el suyo, y los mensajes antiguos nunca vuelven, ni tras un mensaje nuevo.')),
+    (Icons.storage_rounded,
+     kenTr4('Espace et données (cache)', 'Espas ak done (kach)', 'Storage and data (cache)', 'Espacio y datos (caché)'),
+     kenTr4('Profil > Espace et données montre la copie locale des médias. « Tout effacer » libère l\'espace, vos photos de profil et fonds d\'écran restent, les médias se re-téléchargent quand vous les regardez.',
+        'Profil > Espas ak done montre kopi lokal medya yo. « Tout effacer » libere espas la, foto profil ak fon ekran w yo rete, medya yo re-telechaje lè w gade yo.',
+        'Profile > Storage and data shows the local copy of media. Clear all frees space, your profile photos and wallpapers stay, media re-download when you view them.',
+        'Perfil > Espacio y datos muestra la copia local de los medios. Borrar todo libera espacio, tus fotos de perfil y fondos quedan, los medios se vuelven a descargar al verlos.')),
+    (Icons.pin_rounded,
+     kenTr4('Code PIN et sécurité', 'Kòd PIN ak sekirite', 'PIN code and security', 'Código PIN y seguridad'),
+     kenTr4('Profil > Mot de passe et sécurité : code PIN à 6 chiffres, une seule session à la fois, verrouillage des discussions sensibles. Ne partagez jamais votre mot de passe ni votre PIN.',
+        'Profil > Modpas ak sekirite: kòd PIN 6 chif, yon sèl sesyon alafwa, verouyaj diskisyon sansib yo. Pa janm pataje modpas ni PIN ou.',
+        'Profile > Password and security: 6-digit PIN, one session at a time, lock for sensitive chats. Never share your password or PIN.',
+        'Perfil > Contraseña y seguridad: PIN de 6 dígitos, una sola sesión a la vez, bloqueo de chats sensibles. Nunca compartas tu contraseña ni tu PIN.')),
+    (Icons.flare_rounded,
+     kenTr4('Aura et Mood Glow', 'Aura ak Mood Glow', 'Aura and Mood Glow', 'Aura y Mood Glow'),
+     kenTr4('Profil > Gérer le profil > Aura : choisissez la couleur de l\'anneau autour de votre photo, visible en discussion, statut et profil. Mood Glow montre votre humeur en douceur.',
+        'Profil > Jere profil > Aura: chwazi koulè bag la otou foto w la, vizib nan diskisyon, statut ak profil. Mood Glow montre imè w an dousè.',
+        'Profile > Manage profile > Aura: pick the ring colour around your photo, visible in chat, status and profile. Mood Glow shows your mood gently.',
+        'Perfil > Gestionar perfil > Aura: elige el color del anillo alrededor de tu foto, visible en chat, estado y perfil. Mood Glow muestra tu ánimo con suavidad.')),
+    (Icons.mic_rounded,
+     kenTr4('Intro vocale et photos', 'Intro vokal ak foto', 'Voice intro and photos', 'Intro de voz y fotos'),
+     kenTr4('Enregistrez une intro vocale de 5 secondes et jusqu\'à 3 photos de profil. Sur l\'accueil, toucher votre photo fait défiler les photos (1/2, 1/3) et la pilule Intro joue votre voix.',
+        'Anrejistre yon intro vokal 5 segond ak jous 3 foto profil. Nan akèy la, touche foto w la fè foto yo defile (1/2, 1/3) epi pil Intro a jwe vwa w la.',
+        'Record a 5-second voice intro and up to 3 profile photos. On Home, tapping your photo slides the photos (1/2, 1/3) and the Intro pill plays your voice.',
+        'Graba una intro de voz de 5 segundos y hasta 3 fotos de perfil. En Inicio, tocar tu foto desliza las fotos (1/2, 1/3) y la píldora Intro reproduce tu voz.')),
+    (Icons.flag_rounded,
+     kenTr4('Signaler et bloquer', 'Siyale ak bloke', 'Report and block', 'Reportar y bloquear'),
+     kenTr4('Dans une discussion, signalez un message ou bloquez une personne en un toucher. L\'administrateur traite les signalements sans lire vos discussions privées.',
+        'Nan yon diskisyon, siyale yon mesaj oswa bloke yon moun ak yon touche. Administratè a trete siyalman yo san li diskisyon prive w yo.',
+        'In a chat, report a message or block a person in one tap. The administrator handles reports without reading your private chats.',
+        'En un chat, reporta un mensaje o bloquea a una persona con un toque. El administrador trata los reportes sin leer tus chats privados.')),
+    ];
+    // Kategori katalog la + atik popilè yo (endèks sijè yo).
+    final cats = [
+      kenTr4('Démarrer', 'Kòmanse', 'Getting started', 'Empezar'),
+      kenTr4('Discussions', 'Diskisyon', 'Chats', 'Chats'),
+      kenTr4('Appels', 'Apèl', 'Calls', 'Llamadas'),
+      kenTr4('Statuts & Moments', 'Statut & Moments', 'Status & Moments',
+          'Estados y Moments'),
+      kenTr4('Jeux', 'Jwèt', 'Games', 'Juegos'),
+      kenTr4('Sécurité & compte', 'Sekirite & kont', 'Security & account',
+          'Seguridad y cuenta'),
+    ];
+    const topicCat = [0, 2, 1, 1, 3, 1, 3, 3, 3, 4, 1, 5, 5, 3, 0, 5];
+    const popular = [0, 10, 7, 12];
+    final q = _query.trim().toLowerCase();
+    final shown = [
+      for (var i = 0; i < topics.length; i++)
+        if ((_cat < 0 || topicCat[i] == _cat) &&
+            (q.isEmpty ||
+                topics[i].$2.toLowerCase().contains(q) ||
+                topics[i].$3.toLowerCase().contains(q)))
+          i
+    ];
     return scaffold(
       context,
       t('helpCenter'),
@@ -2358,56 +2578,173 @@ class HelpPage extends StatelessWidget with _SubPageMixin {
         children: [
           rise(
             0,
-            gradientHeader(Icons.help_center_rounded, t('helpCenter'), welcome),
-          ),
-          const SizedBox(height: 14),
-          for (var i = 0; i < tips.length; i++) ...[
-            rise(
-              i + 1,
-              _helpCard(
-                _icons[i < _icons.length ? i : _icons.length - 1],
-                tips[i].substring(1).trim(),
+            gradientHeader(
+              Icons.help_center_rounded,
+              t('helpCenter'),
+              kenTr4(
+                'Comment pouvons-nous vous aider ? Consulter les pages d\'aide',
+                'Kijan nou ka ede w ? Gade paj èd yo',
+                'How can we help you? Browse the help pages',
+                '¿Cómo podemos ayudarte? Consulta las páginas de ayuda',
               ),
             ),
+          ),
+          const SizedBox(height: 14),
+          // Rechèch èd la: filtre sijè yo touswit.
+          TextField(
+            onChanged: (v) => setState(() => _query = v),
+            decoration: InputDecoration(
+              hintText: kenTr4('Rechercher dans l\'aide…',
+                  'Chèche nan èd la…', 'Search help…', 'Buscar en la ayuda…'),
+              prefixIcon: const Icon(Icons.search_rounded),
+              filled: true,
+              fillColor: field,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(999),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            kenTr4('Articles populaires', 'Atik popilè', 'Popular articles',
+                'Artículos populares'),
+            style: TextStyle(
+                fontSize: 16, fontWeight: FontWeight.w800, color: fg),
+          ),
+          const SizedBox(height: 10),
+          for (final i in popular)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(topics[i].$1, color: const Color(0xFF2F7CF6)),
+              title: Text(topics[i].$2,
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700, color: fg)),
+              trailing: Icon(Icons.arrow_forward_rounded, color: sub, size: 18),
+              onTap: () => setState(() {
+                _cat = -1;
+                _query = '';
+                _open.add(i);
+              }),
+            ),
+          const SizedBox(height: 10),
+          Text(
+            kenTr4("Sujets d'aide", 'Sijè èd', 'Help topics',
+                'Temas de ayuda'),
+            style: TextStyle(
+                fontSize: 16, fontWeight: FontWeight.w800, color: fg),
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              ChoiceChip(
+                label: Text(kenTr4('Tout', 'Tout', 'All', 'Todo')),
+                selected: _cat < 0,
+                onSelected: (_) => setState(() => _cat = -1),
+              ),
+              for (var c = 0; c < cats.length; c++) ...[
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(cats[c]),
+                  selected: _cat == c,
+                  onSelected: (_) => setState(() => _cat = c),
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(height: 14),
+          if (shown.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                kenTr4('Aucun sujet trouvé. Essayez un autre mot.',
+                    'Okenn sijè pa jwenn. Eseye yon lòt mo.',
+                    'No topic found. Try another word.',
+                    'Ningún tema encontrado. Prueba otra palabra.'),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: sub, fontSize: 15),
+              ),
+            ),
+          for (final i in shown) ...[
+            _topicCard(i, topics[i].$1, topics[i].$2, topics[i].$3),
             const SizedBox(height: 12),
           ],
-          for (var i = 0; i < contact.length; i++)
-            rise(
-              tips.length + i + 1,
-              _helpCard(Icons.support_agent_rounded, contact[i]),
+          const SizedBox(height: 6),
+          // Nous contacter = Support ki deja la a.
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: widget.onContact,
+              icon: const Icon(Icons.support_agent_rounded),
+              label: Text(kenTr4('Nous contacter', 'Kontakte nou',
+                  'Contact us', 'Contáctanos')),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+              ),
             ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _helpCard(IconData icon, String text) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
+  Widget _topicCard(int index, IconData icon, String title, String body) {
+    final open = _open.contains(index);
+    return Semantics(
+      button: true,
+      label: '$title. $body',
+      child: Material(
         color: field,
         borderRadius: BorderRadius.circular(22),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: const Color(0xFF2F7CF6).withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: () => setState(
+              () => open ? _open.remove(index) : _open.add(index)),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2F7CF6).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon, color: const Color(0xFF2F7CF6), size: 24),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: fg)),
+                      if (open) ...[
+                        const SizedBox(height: 4),
+                        Text(body,
+                            style: TextStyle(
+                                fontSize: 14.5, height: 1.5, color: fg)),
+                      ],
+                    ],
+                  ),
+                ),
+                Icon(
+                    open
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: sub),
+              ],
             ),
-            child: Icon(icon, color: const Color(0xFF2F7CF6), size: 24),
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(fontSize: 15, height: 1.55, color: fg),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

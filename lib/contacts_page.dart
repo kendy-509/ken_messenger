@@ -3331,6 +3331,10 @@ class _KenHomePhotoViewState extends State<KenHomePhotoView> {
   @override
   Widget build(BuildContext context) {
     final urls = widget.urls;
+    // Pil Intro a byen chita pi wo toujou: anwo ba navigasyon
+    // telefòn lan (SafeArea anba) ak gwo espas pwòp, pa janm
+    // koupe sou kwen ekran an, san deranje foto a.
+    final bottomInset = MediaQuery.paddingOf(context).bottom + 72;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -3366,10 +3370,10 @@ class _KenHomePhotoViewState extends State<KenHomePhotoView> {
             ),
           ),
         if (widget.introPreview)
-          const Positioned(
+          Positioned(
             left: 16,
-            bottom: 28,
-            child: Material(
+            bottom: bottomInset,
+            child: const Material(
               color: Color(0xFF2E1065),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.all(Radius.circular(999)),
@@ -3392,7 +3396,7 @@ class _KenHomePhotoViewState extends State<KenHomePhotoView> {
             widget.introUserId!.isNotEmpty)
           Positioned(
             left: 16,
-            bottom: 28,
+            bottom: bottomInset,
             child: IntroPill(userId: widget.introUserId!),
           ),
       ],
