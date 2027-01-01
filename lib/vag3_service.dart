@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'r2_media_service.dart';
+import 'shared_stream.dart';
 
 /// Vag 3 (1.0.9+12) — #16 Mwen Rive Byen, #5 Kof Chat Sekre,
 /// #3 Mini Odyo Intro. San #12 (Kendy retire l).
@@ -137,17 +138,41 @@ class SafeCheckinService {
   String? _gpsCheckinId;
   DateTime _lastGpsSent = DateTime.fromMillisecondsSinceEpoch(0);
 
+  // SocketJoin safe_checkins: yon sèl join pa diskisyon, menm
+  // objè stream lan chak demann (rebuild banyè a, tick 20s la
+  // ladan l, pa re-join). Teardown retire kle a nan cache la.
+  final Map<String, Stream<List<SafeCheckin>>> _watchByConv = {};
+
   Stream<List<SafeCheckin>> watchConversation(String conversationId) {
-    return _client
-        .from('safe_checkins')
-        .stream(primaryKey: ['id'])
-        .eq('conversation_id', conversationId)
-        .order('created_at', ascending: false)
-        .map((rows) => rows
-            .map(SafeCheckin.fromRow)
-            .whereType<SafeCheckin>()
-            .where((c) => c.isActive)
-            .toList());
+    final cached = _watchByConv[conversationId];
+    if (cached != null) return cached;
+    late Stream<List<SafeCheckin>> stream;
+    final shared = SharedStream<List<SafeCheckin>>(
+      () {
+        try {
+          return _client
+              .from('safe_checkins')
+              .stream(primaryKey: ['id'])
+              .eq('conversation_id', conversationId)
+              .order('created_at', ascending: false)
+              .map((rows) => rows
+                  .map(SafeCheckin.fromRow)
+                  .whereType<SafeCheckin>()
+                  .where((c) => c.isActive)
+                  .toList());
+        } catch (_) {
+          return Stream<List<SafeCheckin>>.value(const []);
+        }
+      },
+      onTeardown: () {
+        if (identical(_watchByConv[conversationId], stream)) {
+          _watchByConv.remove(conversationId);
+        }
+      },
+    );
+    stream = shared.stream;
+    _watchByConv[conversationId] = stream;
+    return stream;
   }
 
   /// Verifye GPS + pèmisyon SAN mande yo (pou eksplikasyon an

@@ -686,6 +686,15 @@ class SalonService {
     } catch (_) {}
   }
 
+  /// Lis salon tèks nan kach offline la (null si pa gen kach
+  /// pou kont sa a): paj la montre l TOUSWIT, san spinner,
+  /// pandan rezo a rafrechi an background (cache-first).
+  Future<List<Salon>?> cachedSalons() async {
+    final uid = myId;
+    if (uid == null) return null;
+    return _cachedSalonList(uid);
+  }
+
   Future<List<Salon>?> _cachedSalonList(String uid) async {
     try {
       final data = await OfflineCache.instance.load(uid);

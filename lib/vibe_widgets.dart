@@ -32,6 +32,104 @@ const Color _surfaceDark = Color(0xFF1C1C20);
 const Color _sheetDark = Color(0xFF0B0B0D);
 const Color _danger = Color(0xFFE5484D);
 
+/// Koulè Mood Glow yo (id sèvè a: or | rose | bleu).
+const Map<String, Color> _glowColors = {
+  'or': Color(0xFFF5B841),
+  'rose': Color(0xFFF472B6),
+  'bleu': Color(0xFF60A5FA),
+};
+
+/// Koulè glow yon vibe, null si pa gen glow aktif.
+Color? vibeGlowColor(String? glow) => _glowColors[glow];
+
+/// Etikèt Mood Glow yo nan lang aktif la (fr/ht/en/es).
+/// Kle yo pa nan app_settings: yo rete isit la, menm jan ak
+/// rès tèks fèy la ki swiv AppSettings.language.
+String _glowText(String key) {
+  const strings = <String, Map<String, String>>{
+    'fr': {
+      'explain':
+          'Un halo coloré autour de ton avatar et de ta bulle pendant 24 h.',
+      'none': 'Aucun',
+      'or': 'Or',
+      'rose': 'Rose',
+      'bleu': 'Bleu',
+      'preview': 'Aperçu',
+    },
+    'ht': {
+      'explain':
+          'Yon halo koulè toutotou avatar ou ak bil ou pandan 24 èdtan.',
+      'none': 'San',
+      'or': 'Lò',
+      'rose': 'Woz',
+      'bleu': 'Ble',
+      'preview': 'Apèsi',
+    },
+    'en': {
+      'explain': 'A colored halo around your avatar and bubble for 24 hours.',
+      'none': 'None',
+      'or': 'Gold',
+      'rose': 'Pink',
+      'bleu': 'Blue',
+      'preview': 'Preview',
+    },
+    'es': {
+      'explain':
+          'Un halo de color alrededor de tu avatar y tu burbuja durante 24 horas.',
+      'none': 'Ninguno',
+      'or': 'Dorado',
+      'rose': 'Rosa',
+      'bleu': 'Azul',
+      'preview': 'Vista previa',
+    },
+  };
+  final lang = AppSettings.instance.language.value;
+  return strings[lang]?[key] ?? strings['fr']![key] ?? key;
+}
+
+/// Halo Mood Glow toutotou yon avatar: lonbraj koulè sèlman,
+/// san chanje gwosè/layout avatar a. Pa gen glow (oswa vibe
+/// ekspire) = child la jan l ye a, anyen anplis.
+class VibeGlowRing extends StatelessWidget {
+  const VibeGlowRing({super.key, required this.userId, required this.child});
+
+  final String userId;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (userId.isEmpty) return child;
+    return ValueListenableBuilder<Map<String, UserVibe>>(
+      valueListenable: VibeService.instance.vibesNotifier,
+      builder: (context, vibes, _) {
+        final vibe = vibes[userId];
+        final color = (vibe == null || vibe.isExpired())
+            ? null
+            : vibeGlowColor(vibe.glow);
+        if (color == null) return child;
+        return Container(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: 0.75),
+                blurRadius: 18,
+                spreadRadius: 2,
+              ),
+              BoxShadow(
+                color: color.withValues(alpha: 0.45),
+                blurRadius: 34,
+                spreadRadius: 6,
+              ),
+            ],
+          ),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
 /// Tèks tan ki rete a: « Encore 5 h » / « Encore 42 min » /
 /// « Ce vibe a expiré » (tradwi, kle vibeRemaining*).
 String formatVibeRemaining(UserVibe vibe, [DateTime? now]) {
@@ -89,6 +187,7 @@ class VibeBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     if (vibe.isExpired()) return const SizedBox.shrink();
     final words = vibe.firstWords;
+    final glow = vibeGlowColor(vibe.glow);
     final pill = _themed((dark) {
       final fg = dark ? Colors.white : _fgLight;
       return Container(
@@ -97,12 +196,21 @@ class VibeBubble extends StatelessWidget {
         decoration: BoxDecoration(
           color: dark ? _surfaceDark : Colors.white,
           borderRadius: BorderRadius.circular(999),
+          // Mood Glow aktif: bòdi + halo koulè toutotou bil la.
           border: Border.all(
-            color: dark
-                ? Colors.white.withValues(alpha: 0.14)
-                : Colors.black.withValues(alpha: 0.08),
+            color: glow?.withValues(alpha: 0.9) ??
+                (dark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.08)),
+            width: glow == null ? 1 : 1.6,
           ),
           boxShadow: [
+            if (glow != null)
+              BoxShadow(
+                color: glow.withValues(alpha: 0.7),
+                blurRadius: 16,
+                spreadRadius: 1,
+              ),
             BoxShadow(
               color: Colors.black.withValues(alpha: dark ? 0.45 : 0.14),
               blurRadius: 8,
@@ -148,7 +256,7 @@ class VibeBubble extends StatelessWidget {
         ),
       ),
       child: KeyedSubtree(
-        key: ValueKey<String>('${vibe.emoji}|${vibe.note}'),
+        key: ValueKey<String>('${vibe.emoji}|${vibe.note}|${vibe.glow}'),
         child: pill,
       ),
     );
@@ -261,10 +369,17 @@ class _VibeSheetState extends State<_VibeSheet> {
         : VibeLogic.emojis.first;
     _noteController = TextEditingController(text: mine?.note ?? '');
     _glow = mine?.glow;
+    // Preview live la swiv nòt la pandan w ap ekri.
+    _noteController.addListener(_onNoteChanged);
+  }
+
+  void _onNoteChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _noteController.removeListener(_onNoteChanged);
     _noteController.dispose();
     super.dispose();
   }
@@ -327,7 +442,8 @@ class _VibeSheetState extends State<_VibeSheet> {
         ),
         child: SafeArea(
           top: false,
-          child: Column(
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -365,6 +481,7 @@ class _VibeSheetState extends State<_VibeSheet> {
                       emoji: emoji,
                       selected: emoji == _emoji,
                       dark: dark,
+                      enabled: !_busy,
                       onTap: _busy
                           ? null
                           : () {
@@ -375,23 +492,135 @@ class _VibeSheetState extends State<_VibeSheet> {
                 ],
               ),
               const SizedBox(height: 18),
-              Text('✨ Mood Glow', style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 14)),
-              const SizedBox(height: 10),
-              Row(children: [
-                for (final (id, label, color) in const [('or','Or',Color(0xFFF5B841)),('rose','Rose',Color(0xFFF472B6)),('bleu','Bleu',Color(0xFF60A5FA))])
-                  Padding(padding: const EdgeInsets.only(right: 14),
-                    child: GestureDetector(
-                      onTap: _busy ? null : () { HapticFeedback.lightImpact(); setState(() => _glow = _glow == id ? null : id); },
-                      child: Column(children: [
-                        Container(width: 44, height: 44,
-                          decoration: BoxDecoration(shape: BoxShape.circle, color: color,
-                            border: Border.all(color: _glow == id ? fg : Colors.transparent, width: 3),
-                            boxShadow: [BoxShadow(color: color.withValues(alpha: .55), blurRadius: 14, spreadRadius: 2)]),
-                          child: _glow == id ? const Icon(Icons.check, color: Colors.white) : null),
-                        const SizedBox(height: 5),
-                        Text(label, style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                      ]))),
-              ]),
+              Text(
+                '✨ Mood Glow',
+                style: TextStyle(
+                  color: fg,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 3),
+              // 1 liy eksplikasyon nan lang aktif la.
+              Text(
+                _glowText('explain'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: sub, fontSize: 12.5, height: 1.3),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  // Chip dezaktive a: retire glow la klèman
+                  // (tape koulè chwazi a ankò mache tou).
+                  _GlowChip(
+                    label: _glowText('none'),
+                    color: null,
+                    selected: _glow == null,
+                    dark: dark,
+                    fg: fg,
+                    onTap: _busy
+                        ? null
+                        : () {
+                            HapticFeedback.lightImpact();
+                            setState(() => _glow = null);
+                          },
+                  ),
+                  for (final entry in _glowColors.entries)
+                    _GlowChip(
+                      label: _glowText(entry.key),
+                      color: entry.value,
+                      selected: _glow == entry.key,
+                      dark: dark,
+                      fg: fg,
+                      onTap: _busy
+                          ? null
+                          : () {
+                              HapticFeedback.lightImpact();
+                              setState(() => _glow =
+                                  _glow == entry.key ? null : entry.key);
+                            },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              // Preview live: avatar + bil jan kontak yo ap
+              // wè yo, ak emoji/nòt/glow chwazi yo, anvan
+              // Publier. Li mete ajou pandan w ap chwazi/ekri.
+              Container(
+                key: const ValueKey<String>('vibe-glow-preview'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: dark ? _surfaceDark : const Color(0xFFF2F2F5),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      _glowText('preview'),
+                      style: TextStyle(
+                        color: sub,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.topCenter,
+                      children: [
+                        Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _blue.withValues(alpha: dark ? 0.3 : 0.16),
+                            border: Border.all(
+                              color: vibeGlowColor(_glow) ??
+                                  (dark
+                                      ? Colors.white.withValues(alpha: 0.14)
+                                      : Colors.black
+                                          .withValues(alpha: 0.08)),
+                              width: _glow == null ? 1 : 2.2,
+                            ),
+                            boxShadow: [
+                              if (vibeGlowColor(_glow) != null)
+                                BoxShadow(
+                                  color: vibeGlowColor(_glow)!
+                                      .withValues(alpha: 0.75),
+                                  blurRadius: 18,
+                                  spreadRadius: 2,
+                                ),
+                            ],
+                          ),
+                          child: Icon(
+                            Icons.person_rounded,
+                            size: 30,
+                            color: fg.withValues(alpha: 0.75),
+                          ),
+                        ),
+                        Positioned(
+                          top: -12,
+                          child: VibeBubble(
+                            vibe: UserVibe(
+                              userId: 'preview',
+                              emoji: _emoji,
+                              note: _noteController.text,
+                              expiresAt: DateTime.now()
+                                  .add(const Duration(hours: 24)),
+                              updatedAt: DateTime.now(),
+                              glow: _glow,
+                            ),
+                            maxWidth: 150,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 14),
+                  ],
+                ),
+              ),
               const SizedBox(height: 18),
               TextField(
                 controller: _noteController,
@@ -470,6 +699,7 @@ class _VibeSheetState extends State<_VibeSheet> {
                 ),
               ],
             ],
+            ),
           ),
         ),
       );
@@ -483,6 +713,7 @@ class _EmojiChip extends StatelessWidget {
     required this.selected,
     required this.dark,
     required this.onTap,
+    this.enabled = true,
   });
 
   final String emoji;
@@ -490,12 +721,19 @@ class _EmojiChip extends StatelessWidget {
   final bool dark;
   final VoidCallback? onTap;
 
+  /// Dezaktive (piblikasyon an kou): chip la pal vizibleman,
+  /// pa sèlman san klik.
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: AnimatedContainer(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 200),
+        opacity: enabled ? 1 : 0.4,
+        child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         width: 52,
@@ -516,6 +754,142 @@ class _EmojiChip extends StatelessWidget {
           curve: Curves.easeOutCubic,
           scale: selected ? 1.18 : 1,
           child: KenEmoji3D(emoji, size: 30),
+        ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Yon chip Mood Glow: sèk koulè (oswa « San/Aucun »), bag
+/// seleksyon vizib + koche nan ti badj kontras lè l chwazi,
+/// pal lè l dezaktive (piblikasyon an kou).
+class _GlowChip extends StatelessWidget {
+  const _GlowChip({
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.dark,
+    required this.fg,
+    required this.onTap,
+  });
+
+  final String label;
+
+  /// Null = chip dezaktive a (pa gen glow).
+  final Color? color;
+  final bool selected;
+  final bool dark;
+  final Color fg;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        enabled: enabled,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 200),
+            opacity: enabled ? 1 : 0.4,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Bag seleksyon an: sèk deyò a parèt sèlman
+                    // lè chip la chwazi, koulè fg kontras la.
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: selected ? fg : Colors.transparent,
+                          width: 2.6,
+                        ),
+                      ),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: color ??
+                              (dark
+                                  ? _surfaceDark
+                                  : const Color(0xFFF2F2F5)),
+                          border: color == null
+                              ? Border.all(
+                                  color: fg.withValues(alpha: 0.35),
+                                  width: 1.4,
+                                )
+                              : null,
+                          boxShadow: [
+                            if (color != null)
+                              BoxShadow(
+                                color: color!.withValues(
+                                    alpha: selected ? 0.75 : 0.45),
+                                blurRadius: selected ? 18 : 12,
+                                spreadRadius: selected ? 2 : 1,
+                              ),
+                          ],
+                        ),
+                        child: color == null
+                            ? Icon(
+                                Icons.block_rounded,
+                                size: 20,
+                                color: fg.withValues(alpha: 0.6),
+                              )
+                            : null,
+                      ),
+                    ),
+                    // Koche a nan ti badj fg a: vizib sou nenpòt
+                    // koulè, menm lò/woz klè yo.
+                    if (selected)
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            color: fg,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: dark ? _sheetDark : Colors.white,
+                              width: 2,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.check_rounded,
+                            size: 12,
+                            color: dark ? _fgLight : Colors.white,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -597,6 +971,30 @@ class _VibeCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: _blue.withValues(alpha: dark ? 0.24 : 0.12),
+                    // Mood Glow aktif: bag + halo koulè
+                    // toutotou sèk kat la.
+                    border: vibeGlowColor(vibe.glow) == null
+                        ? null
+                        : Border.all(
+                            color: vibeGlowColor(vibe.glow)!,
+                            width: 2.6,
+                          ),
+                    boxShadow: [
+                      if (vibeGlowColor(vibe.glow) != null) ...[
+                        BoxShadow(
+                          color: vibeGlowColor(vibe.glow)!
+                              .withValues(alpha: 0.75),
+                          blurRadius: 26,
+                          spreadRadius: 3,
+                        ),
+                        BoxShadow(
+                          color: vibeGlowColor(vibe.glow)!
+                              .withValues(alpha: 0.4),
+                          blurRadius: 48,
+                          spreadRadius: 8,
+                        ),
+                      ],
+                    ],
                   ),
                   child: KenEmoji3D(vibe.emoji, size: 54),
                 ),

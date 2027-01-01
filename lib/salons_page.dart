@@ -274,13 +274,18 @@ class _SalonTextListState extends State<_SalonTextList> {
   List<Salon> _salons = const [];
   bool _loading = true;
   String? _error;
+
+  /// True depi yon kach (oswa yon repons sèvè) deja montre:
+  /// yon echèk rezo apre sa pa ranplase lis la ak yon erè.
+  bool _hasCache = false;
+  bool _networkLoaded = false;
   RealtimeChannel? _channel;
   Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    unawaited(_loadCacheFirst());
     _channel = SalonService.instance.watchMySalons(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 400), _load);
@@ -296,20 +301,44 @@ class _SalonTextListState extends State<_SalonTextList> {
 
   Future<void> reload() => _load();
 
+  /// Cache-first: si kach la egziste, lis la parèt touswit
+  /// san spinner; rezo a rafrechi an background epi li
+  /// ranplase l lè l rive. San kach, spinner a rete jan l te
+  /// ye a jous premye repons lan.
+  Future<void> _loadCacheFirst() async {
+    final cached = await SalonService.instance.cachedSalons();
+    if (!mounted) return;
+    if (cached != null && !_networkLoaded) {
+      setState(() {
+        _salons = cached;
+        _loading = false;
+        _error = null;
+        _hasCache = true;
+      });
+    }
+    await _load();
+  }
+
   Future<void> _load() async {
     try {
       final salons = await SalonService.instance.mySalons();
       if (!mounted) return;
+      _networkLoaded = true;
       setState(() {
         _salons = salons;
         _loading = false;
         _error = null;
+        _hasCache = true;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = salonT('salonTextLoadFailed');
+        // Lis kach la rete afiche offline: erè a sèlman si
+        // nou pa janm gen anyen pou montre.
+        if (!_hasCache && _salons.isEmpty) {
+          _error = salonT('salonTextLoadFailed');
+        }
       });
     }
   }

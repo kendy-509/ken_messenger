@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_service.dart';
 import 'auth_service.dart';
+import 'cached_image.dart';
 import 'chat_service.dart';
 import 'config.dart';
 import 'contact_display.dart';
@@ -382,6 +383,9 @@ class StatusService {
   Timer? _persistDebounce;
   bool _persistedLoaded = false;
   final Set<String> _likeInFlight = {};
+  // URL foto statut deja warm (prefetch) pou kont sa a: yon
+  // menm foto pa re-telechaje chak emisyon stream lan.
+  final Set<String> _warmedPhotoUrls = {};
   final Map<String, ({String statusId, String messageId})> _replyAttempts = {};
 
   /// Piblikasyon statut an background, vizib sou sèk pa moun lan.
@@ -399,6 +403,7 @@ class StatusService {
     _cachedProfilesById = const {};
     _replyAttempts.clear();
     _likeInFlight.clear();
+    _warmedPhotoUrls.clear();
     _pendingLoaded = false;
     if (pendingNotifier.value.any((j) => j.ownerId != uid)) {
       pendingNotifier.value = [
@@ -425,6 +430,28 @@ class StatusService {
     _ensureCacheOwner(uid);
     await _loadPersisted(uid);
     await _loadPending(uid);
+  }
+
+  /// Prefetch foto statut yo kou yo rive (sèvè oswa kach
+  /// pèsistan): foto a antre nan kach disk la an background,
+  /// konsa viewer a louvri l enstantane epi li rete disponib
+  /// offline. Limit rezonab: 24 foto pi resan yo pa vag, epi
+  /// chak URL warm yon sèl fwa pa kont (set la). Videyo/vokal
+  /// yo PA prefetch isit la: yo telechaje lè yo gade yo
+  /// (OfflineMediaCache, nan viewer a).
+  static const int _warmPhotoLimit = 24;
+
+  void _warmStatusPhotos(List<StatusItem> items) {
+    var warmed = 0;
+    for (final item in items) {
+      if (warmed >= _warmPhotoLimit) break;
+      if (item.kind != 'photo' || item.isExpired) continue;
+      final url = item.mediaUrl;
+      if (url == null || url.isEmpty) continue;
+      if (!_warmedPhotoUrls.add(url)) continue;
+      CachedImageCache.warm(url);
+      warmed++;
+    }
   }
 
   /// Resinkronize statut yo (rekoneksyon / retou devan app la).
@@ -467,6 +494,7 @@ class StatusService {
           for (final r in items)
             if (r is Map) StatusItem.fromRow(Map<String, dynamic>.from(r)),
         ].where((i) => !i.isExpired).toList();
+        _warmStatusPhotos(_cachedItems!);
       }
       final profiles = data['status_profiles'];
       if (profiles is Map && _cachedProfilesById.isEmpty) {
@@ -615,6 +643,7 @@ class StatusService {
         if (currentIds.length != nextIds.length ||
             !currentIds.containsAll(nextIds)) {
           _cachedItems = next;
+          _warmStatusPhotos(next);
           _persistSoon();
           unawaited(refreshProfiles());
           emitCurrent();
@@ -686,6 +715,7 @@ class StatusService {
                     .map(StatusItem.fromRow)
                     .where((i) => !i.isExpired)
                     .toList();
+                _warmStatusPhotos(_cachedItems!);
                 _persistSoon();
                 unawaited(refreshProfiles());
                 emitCurrent();

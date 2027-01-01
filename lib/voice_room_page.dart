@@ -93,6 +93,11 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
   List<VoiceRoomSummary> _rooms = const [];
   bool _loading = true;
   String? _error;
+
+  /// True depi yon kach (oswa yon repons sèvè) deja montre:
+  /// yon echèk rezo apre sa pa ranplase lis la ak yon erè.
+  bool _hasCache = false;
+  bool _networkLoaded = false;
   RealtimeChannel? _channel;
   Timer? _debounce;
   Timer? _presenceTick;
@@ -100,7 +105,7 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
   @override
   void initState() {
     super.initState();
-    _load();
+    unawaited(_loadCacheFirst());
     _channel = VoiceRoomService.instance.watchRooms(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 400), _load);
@@ -120,14 +125,36 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
 
   Future<void> reload() => _load();
 
+  /// Cache-first: si kach la egziste, lis la parèt touswit
+  /// san spinner; rezo a rafrechi an background epi li
+  /// ranplase l lè l rive. San kach, spinner a rete jan l te
+  /// ye a jous premye repons lan.
+  Future<void> _loadCacheFirst() async {
+    final cached = await VoiceRoomService.instance.cachedRooms();
+    if (!mounted) return;
+    if (cached != null && !_networkLoaded) {
+      setState(() {
+        _rooms = cached;
+        _loading = false;
+        _error = null;
+        _hasCache = true;
+      });
+      SalonService.instance.vocalActive.value =
+          cached.any((r) => r.activeCount >= 1);
+    }
+    await _load();
+  }
+
   Future<void> _load() async {
     try {
       final rooms = await VoiceRoomService.instance.myRooms();
       if (!mounted) return;
+      _networkLoaded = true;
       setState(() {
         _rooms = rooms;
         _loading = false;
         _error = null;
+        _hasCache = true;
       });
       SalonService.instance.vocalActive.value =
           rooms.any((r) => r.activeCount >= 1);
@@ -135,7 +162,11 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = salonT('salonVocalLoadFailed');
+        // Lis kach la rete afiche offline: erè a sèlman si
+        // nou pa janm gen anyen pou montre.
+        if (!_hasCache && _rooms.isEmpty) {
+          _error = salonT('salonVocalLoadFailed');
+        }
       });
     }
   }
@@ -146,7 +177,9 @@ class VoiceRoomsListState extends State<VoiceRoomsList> {
       return const Center(
           child: CircularProgressIndicator(color: KenDesign.accent));
     }
-    if (_error != null) return _empty(_error!, retry: true);
+    if (_error != null && _rooms.isEmpty) {
+      return _empty(_error!, retry: true);
+    }
     if (_rooms.isEmpty) return _empty(salonT('salonVocalEmpty'));
     return RefreshIndicator(
       onRefresh: _load,

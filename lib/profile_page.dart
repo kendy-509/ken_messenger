@@ -133,6 +133,15 @@ class _ProfilePageState extends State<ProfilePage> {
                                         photoUrl: photo,
                                   profile: profile,
                                   userId: profile?['id']?.toString(),
+                                  extraBelowName:
+                                      profile?['id']?.toString() != null &&
+                                              profile!['id']
+                                                  .toString()
+                                                  .isNotEmpty
+                                          ? IntroPill(
+                                              userId:
+                                                  profile['id'].toString())
+                                          : null,
                                   headerActions: Row(
                                     mainAxisSize: MainAxisSize.min,
                                                   children: [
@@ -725,8 +734,8 @@ class _ManageProfilePageState extends State<ManageProfilePage>
     }
   }
 
-  Widget _editLabel(String text) => Padding(
-        padding: const EdgeInsets.only(top: 24, bottom: 10),
+  Widget _editLabel(String text, {double top = 24}) => Padding(
+        padding: EdgeInsets.only(top: top, bottom: 10),
         child: Text(
           text,
           style: TextStyle(
@@ -766,8 +775,19 @@ class _ManageProfilePageState extends State<ManageProfilePage>
           context,
           t('manageProfile'),
           ListView(
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 40),
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 40),
               children: [
+                _SectionTitle(
+                    kenTr4('Identité', 'Idantite', 'Identity', 'Identidad'),
+                    fg),
+                _Group(
+                  dark: dark,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                 Center(
                   child: Stack(
                     children: [
@@ -807,7 +827,20 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, color: sub),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: 4),
+                Text(
+                  kenTr4(
+                      'Photo 1 · Avatar principal',
+                      'Foto 1 · Avatar prensipal',
+                      'Photo 1 · Main avatar',
+                      'Foto 1 · Avatar principal'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: sub),
+                ),
+                const SizedBox(height: 24),
                 TextField(
                   controller: _name,
                   style: TextStyle(color: fg, fontSize: 17),
@@ -826,10 +859,30 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 minLines: 2,
                 maxLines: 3,
                 maxLength: 160,
-                style: TextStyle(color: fg, fontSize: 16),
+                style: TextStyle(
+                    color: fg,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    height: 1.35),
                 decoration: decoration(kenTr4('Dis quelque chose de toi…', 'Di yon bagay sou ou…', 'Say something about yourself…', 'Di algo sobre ti…')),
               ),
-              _editLabel('✨ ${kenTr4('Anneau Aura', 'Bag Aura', 'Aura Ring', 'Anillo Aura')}'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                _SectionTitle(
+                    kenTr4('Apparence', 'Aparans', 'Appearance', 'Apariencia'),
+                    fg),
+                _Group(
+                  dark: dark,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+              _editLabel('✨ ${kenTr4('Anneau Aura', 'Bag Aura', 'Aura Ring', 'Anillo Aura')}', top: 0),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -969,7 +1022,22 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                     ),
                 ],
               ),
-              _editLabel('🎂 ${kenTr4('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños')}'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                _SectionTitle(
+                    '🎂 ${kenTr4('Anniversaire', 'Anivèsè', 'Birthday', 'Cumpleaños')}',
+                    fg),
+                _Group(
+                  dark: dark,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
               Row(
                 children: [
                   Expanded(
@@ -1037,11 +1105,58 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                 kenTr4('Jour et mois seulement, sans année.', 'Jou ak mwa sèlman, san ane.', 'Day and month only, no year.', 'Solo día y mes, sin año.'),
                 style: TextStyle(fontSize: 13.5, color: sub),
               ),
-              const SizedBox(height: 26),
-                blackButton(
-                  t('save'),
-                  _loading ? null : _saveName,
-                  loading: _loading,
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 26),
+                // Enregistrer primary elegan: degrade aksan,
+                // menm lojik save la (_saveName), zewo chanjman.
+                Opacity(
+                  opacity: _loading ? 0.65 : 1,
+                  child: Container(
+                    height: 54,
+                    decoration: BoxDecoration(
+                      gradient: KenDesign.accentGradient,
+                      borderRadius: BorderRadius.circular(27),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF8B7CF0)
+                              .withValues(alpha: dark ? 0.35 : 0.30),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(27),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: _loading ? null : _saveName,
+                        child: Center(
+                          child: _loading
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.4,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Text(
+                                  t('save'),
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),

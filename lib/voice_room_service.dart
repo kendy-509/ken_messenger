@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_service.dart';
 import 'ken_log.dart';
+import 'offline_cache.dart';
 
 /// Vag 4 — #14 Salon Vwa (LiveKit, odyo sèlman).
 ///
@@ -47,6 +48,14 @@ class VoiceRoom {
   final String status; // active | ended
   final DateTime createdAt;
   bool get isActive => status == 'active';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'created_by': createdBy,
+        'status': status,
+        'created_at': createdAt.toUtc().toIso8601String(),
+      };
 
   static VoiceRoom? fromRow(Map<String, dynamic> r) {
     final id = '${r['id'] ?? ''}';
@@ -96,6 +105,32 @@ class VoiceRoomMember {
   /// nimewo a (pa janm non piblik la).
   String get label => AuthService.instance
       .resolveCachedDisplayName(phone: phone, profileId: userId);
+
+  Map<String, dynamic> toJson() => {
+        'user_id': userId,
+        'role': role,
+        'display_name': displayName,
+        'phone': phone,
+        'photo_url': photoUrl,
+        'left_at': leftAt?.toUtc().toIso8601String(),
+        'last_seen_at': lastSeenAt?.toUtc().toIso8601String(),
+        'joined_at': joinedAt?.toUtc().toIso8601String(),
+      };
+
+  static VoiceRoomMember? fromJson(Map<String, dynamic> r) {
+    final userId = '${r['user_id'] ?? ''}';
+    if (userId.isEmpty) return null;
+    return VoiceRoomMember(
+      userId: userId,
+      role: '${r['role'] ?? 'member'}',
+      displayName: '${r['display_name'] ?? ''}',
+      phone: '${r['phone'] ?? ''}',
+      photoUrl: r['photo_url']?.toString(),
+      leftAt: DateTime.tryParse('${r['left_at'] ?? ''}')?.toLocal(),
+      lastSeenAt: DateTime.tryParse('${r['last_seen_at'] ?? ''}')?.toLocal(),
+      joinedAt: DateTime.tryParse('${r['joined_at'] ?? ''}')?.toLocal(),
+    );
+  }
 }
 
 class VoiceRoomSummary {
@@ -106,6 +141,30 @@ class VoiceRoomSummary {
   /// Konbyen moun aktif anndan kounya a (heartbeat < 45 s).
   int get activeCount => VoiceRoomLogic.activeCount(members);
   int get memberCount => members.length;
+
+  Map<String, dynamic> toJson() => {
+        'room': room.toJson(),
+        'members': [for (final m in members) m.toJson()],
+      };
+
+  static VoiceRoomSummary? fromJson(Map<String, dynamic> r) {
+    final rawRoom = r['room'];
+    if (rawRoom is! Map) return null;
+    final room = VoiceRoom.fromRow(Map<String, dynamic>.from(rawRoom));
+    if (room == null) return null;
+    final rawMembers = r['members'];
+    return VoiceRoomSummary(
+      room: room,
+      members: [
+        if (rawMembers is List)
+          for (final m in rawMembers)
+            if (m is Map &&
+                VoiceRoomMember.fromJson(Map<String, dynamic>.from(m)) !=
+                    null)
+              VoiceRoomMember.fromJson(Map<String, dynamic>.from(m))!,
+      ],
+    );
+  }
 }
 
 /// Eta sesyon LiveKit salon an (paj la koute l).
@@ -308,8 +367,63 @@ class VoiceRoomService {
   }
 
   /// Salon aktif kote mwen manm, ak manm yo + pwofil yo.
+  /// Chak repons sèvè sove nan kach offline la (kle
+  /// voice_rooms, mare ak kont lan); offline, dènye lis la
+  /// retounen olye yon erè. Prezans kach la pa bay fantòm:
+  /// heartbeat la ekspire apre 45 s pou kont li.
   Future<List<VoiceRoomSummary>> myRooms() async {
     final uid = _requireMe();
+    try {
+      final rooms = await _myRoomsFromServer(uid);
+      unawaited(_cacheRooms(uid, rooms));
+      return rooms;
+    } catch (_) {
+      final cached = await _cachedRooms(uid);
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
+  /// Lis salon vokal nan kach offline la (null si pa gen kach
+  /// pou kont sa a): paj la montre l TOUSWIT, san spinner,
+  /// pandan rezo a rafrechi an background (cache-first).
+  Future<List<VoiceRoomSummary>?> cachedRooms() async {
+    String? uid;
+    try {
+      uid = myId;
+    } catch (_) {
+      return null;
+    }
+    if (uid == null) return null;
+    return _cachedRooms(uid);
+  }
+
+  Future<void> _cacheRooms(String uid, List<VoiceRoomSummary> rooms) async {
+    try {
+      await OfflineCache.instance.saveMerged(uid, {
+        'voice_rooms': [for (final r in rooms) r.toJson()],
+      });
+    } catch (_) {}
+  }
+
+  Future<List<VoiceRoomSummary>?> _cachedRooms(String uid) async {
+    try {
+      final data = await OfflineCache.instance.load(uid);
+      final raw = data?['voice_rooms'];
+      if (raw is! List) return null;
+      return [
+        for (final r in raw)
+          if (r is Map &&
+              VoiceRoomSummary.fromJson(Map<String, dynamic>.from(r)) !=
+                  null)
+            VoiceRoomSummary.fromJson(Map<String, dynamic>.from(r))!,
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<VoiceRoomSummary>> _myRoomsFromServer(String uid) async {
     final mine = await _client
         .from('voice_room_members')
         .select('room_id')

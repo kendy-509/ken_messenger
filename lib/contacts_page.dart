@@ -26,6 +26,7 @@ import 'contact_display.dart';
 import 'country_picker.dart';
 import 'ken_features.dart';
 import 'nav.dart';
+import 'offline_cache.dart';
 import 'phone_contacts_service.dart';
 import 'qr_profile_page.dart';
 import 'ui_polish.dart';
@@ -2337,7 +2338,8 @@ class _NewContactPageState extends State<NewContactPage> {
 /// chanje RLS. Pwofil A a pase pa `select()` nan myProfileStream.
 const kenContactProfileColumns =
     'id, display_name, phone, photo_url, bio, aura_id, '
-    'triptych_urls, birthday_day, birthday_month, privacy_hide_online';
+    'triptych_urls, birthday_day, birthday_month, privacy_hide_online, '
+    'intro_audio_url, intro_audio_duration_ms';
 
 /// Jou ki rete anvan anivèsè a (0 = jodi a), san ane. 29 fevriye
 /// tonbe 28 fevriye ane ki pa bisektil. Null si dat la envalid.
@@ -2508,7 +2510,7 @@ class KenIdentityCard extends StatelessWidget {
             Align(alignment: Alignment.centerRight, child: headerActions),
           // Avatar WON 110px: PageView anndan sèk la si 2-3 foto,
           // sinon avatar nòmal la; bag Aura 2.8px ki respire.
-          if (triptych.length >= 2)
+          if (triptych.isNotEmpty)
             KenRoundPhotoCarousel(
                 urls: triptych, dark: dark, name: name, auraColors: auraColors)
           else
@@ -2568,7 +2570,11 @@ class KenIdentityCard extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 15, height: 1.35, color: p.fg),
+              style: TextStyle(
+                  fontSize: 15,
+                  height: 1.35,
+                  fontWeight: FontWeight.w500,
+                  color: p.fg),
             ),
           ],
           if (meta.isNotEmpty || soon) ...[
@@ -2602,42 +2608,53 @@ class KenIdentityCard extends StatelessWidget {
                           color: p.fg),
                     ),
                   ),
-                // Rekonpans prestige 5/5 badj (lokal, san nouvo tab).
-                if (userId != null && userId!.isNotEmpty)
-                  StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: KenFeatures.instance.badgesStream(userId!),
-                    builder: (context, snap) {
-                      final owned = (snap.data ?? const [])
-                          .map((r) => r['badge_id'].toString())
-                          .toSet();
-                      const all = {
-                        'premier_moment', 'lettre', 'promesse_tenue',
-                        'streak_7', 'moment_or'
-                      };
-                      if (!owned.containsAll(all)) {
-                        return const SizedBox.shrink();
-                      }
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [
-                            Color(0xFFF5B841),
-                            Color(0xFFF59E0B)
-                          ]),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Text('⭐ 5/5',
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white)),
-                      );
-                    },
-                  ),
               ],
             ),
           ],
+          // Rekonpans prestige 5/5 badj (lokal, san nouvo tab):
+          // parèt menm san meta/anivèsè, klikab -> fèy Badges la.
+          if (userId != null && userId!.isNotEmpty)
+            StreamBuilder<List<Map<String, dynamic>>>(
+              stream: KenFeatures.instance.badgesStream(userId!),
+              builder: (context, snap) {
+                final owned = (snap.data ?? const [])
+                    .map((r) => r['badge_id'].toString())
+                    .toSet();
+                const all = {
+                  'premier_moment', 'lettre', 'promesse_tenue',
+                  'streak_7', 'moment_or'
+                };
+                if (!owned.containsAll(all)) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: GestureDetector(
+                    onTap: () => showKenBadgesSheet(
+                      context,
+                      dark: dark,
+                      profile: {...?profile, 'id': userId},
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(colors: [
+                          Color(0xFFF5B841),
+                          Color(0xFFF59E0B)
+                        ]),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text('⭐ 5/5',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white)),
+                    ),
+                  ),
+                );
+              },
+            ),
           if (extraBelowName != null) extraBelowName!,
           if (subtitle != null && subtitle!.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -2731,10 +2748,89 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
     _loadProfile();
   }
 
+  /// Warm foto + triptych yon pwofil B an permanent: offline,
+  /// kat la parèt ak foto li yo, san re-telechaje.
+  void _warmContactProfile(Map<String, dynamic> row) {
+    final photo = row['photo_url']?.toString();
+    if (photo != null && photo.isNotEmpty) {
+      CachedImageCache.warm(photo, permanent: true);
+    }
+    final triptych = row['triptych_urls'];
+    if (triptych is List) {
+      for (final url in triptych) {
+        final u = url?.toString();
+        if (u != null && u.isNotEmpty) {
+          CachedImageCache.warm(u, permanent: true);
+        }
+      }
+    }
+  }
+
+  String? get _cacheOwnerId {
+    try {
+      return AuthService.instance.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sove ranje pwofil B a nan kach offline la, kle
+  /// `contact_profiles` = {id: ranje}, san efase lòt yo
+  /// (maks 200, pi ansyen yo soti an premye).
+  Future<void> _persistContactProfile(Map<String, dynamic> row) async {
+    final owner = _cacheOwnerId;
+    final rowId = row['id']?.toString();
+    if (owner == null || rowId == null || rowId.isEmpty) return;
+    try {
+      final data = await OfflineCache.instance.load(owner);
+      final existing = data?['contact_profiles'];
+      final profiles = <String, dynamic>{
+        if (existing is Map)
+          for (final e in existing.entries) e.key.toString(): e.value,
+      };
+      profiles.remove(rowId);
+      profiles[rowId] = row;
+      while (profiles.length > 200) {
+        profiles.remove(profiles.keys.first);
+      }
+      await OfflineCache.instance
+          .saveMerged(owner, {'contact_profiles': profiles});
+    } catch (_) {}
+  }
+
   Future<void> _loadProfile() async {
     final id = calleeId;
     final byPhone = (id == null || id.isEmpty) && phone.trim().isNotEmpty;
     if ((id == null || id.isEmpty) && !byPhone) return;
+    // Kach offline an premye: kat B a parèt touswit ak dènye
+    // done konnen yo (bio/aura/triptych/anivèsè/intro), menm
+    // san rezo. Sèvè a ranplase l apre, san flash.
+    final owner = _cacheOwnerId;
+    if (owner != null) {
+      try {
+        final data = await OfflineCache.instance.load(owner);
+        final profiles = data?['contact_profiles'];
+        Map<String, dynamic>? cached;
+        if (profiles is Map) {
+          final direct = byPhone ? null : profiles[id];
+          if (direct is Map) {
+            cached = Map<String, dynamic>.from(direct);
+          } else if (byPhone) {
+            for (final value in profiles.values) {
+              if (value is Map &&
+                  value['phone']?.toString().trim() == phone.trim()) {
+                cached = Map<String, dynamic>.from(value);
+                break;
+              }
+            }
+          }
+        }
+        if (cached != null && mounted && _fetched == null) {
+          _warmContactProfile(cached);
+          setState(() => _fetched = cached);
+        }
+      } catch (_) {}
+    }
     // Si kolòn nouvo yo poko sou sèvè a (SQL poko kouri), nou
     // re-eseye san yo olye nou montre yon erè: kat la rete ak
     // non/foto/nimewo, bio/aura/anivèsè parèt lè SQL la kouri.
@@ -2751,11 +2847,23 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
             .limit(1)
             .timeout(const Duration(seconds: 15));
         if (rows.isEmpty) return;
+        // Fòm fallback la (kolòn manke) pa efase bio/aura
+        // kach la te konnen yo; fòm konplè a ranplase tout.
+        final row = <String, dynamic>{
+          ...?_fetched,
+          ...Map<String, dynamic>.from(rows.first),
+        };
+        // Sèvè a se verite a: li ranplase kach la, li sove
+        // ranje a pou offline, epi foto/triptych yo warm
+        // an permanent.
+        _warmContactProfile(row);
+        unawaited(_persistContactProfile(row));
         if (!mounted) return;
-        setState(() => _fetched = Map<String, dynamic>.from(rows.first));
+        setState(() => _fetched = row);
         return;
       } catch (_) {
         // Kolòn manke oswa rezo tonbe: eseye fòm ki pi senp la.
+        // Offline nèt: kach la rete parèt, okenn erè.
       }
     }
   }

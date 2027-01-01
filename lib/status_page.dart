@@ -20,6 +20,7 @@ import 'camera_capture.dart';
 import 'gallery_save_service.dart';
 import 'contacts_page.dart';
 import 'nav.dart';
+import 'offline_media_cache.dart';
 import 'status_service.dart';
 import 'r2_media_service.dart';
 import 'chat_page.dart';
@@ -483,7 +484,9 @@ class _OwnCircleState extends State<_OwnCircle> {
                       child: Stack(
                         alignment: Alignment.center,
                         children: [
-                          Container(
+                          VibeGlowRing(
+                            userId: StatusService.instance.myId ?? '',
+                            child: Container(
                             padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
@@ -509,6 +512,7 @@ class _OwnCircleState extends State<_OwnCircle> {
                               name: name,
                               radius: 29,
                               photoUrl: profile?['photo_url'] as String?,
+                            ),
                             ),
                           ),
                           if (publishing)
@@ -613,7 +617,9 @@ class _StatusCircle extends StatelessWidget {
             clipBehavior: Clip.none,
             alignment: Alignment.topCenter,
             children: [
-              Container(
+              VibeGlowRing(
+                userId: ownerId,
+                child: Container(
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -625,6 +631,7 @@ class _StatusCircle extends StatelessWidget {
                   ),
                 ),
                 child: PersonAvatar(name: name, radius: 29, photoUrl: photoUrl),
+                ),
               ),
               Positioned(
                 top: -10,
@@ -2670,6 +2677,20 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
   VideoPlayerController? _video;
   VideoPlayerController? _nextVideo;
   String? _nextVideoItemId;
+
+  /// URL rezoud videyo prechaje a (null si l soti nan kach
+  /// disk la): lè yo gade l vre, nou telechaje l nan
+  /// OfflineMediaCache apati URL sa a.
+  String? _nextVideoUrl;
+
+  /// Id statut videyo/vokal ki pa nan kach epi ki pa ka chaje
+  /// (offline): mesaj « Hors ligne » + Réessayer parèt, epi
+  /// timer a kontinye olye l bloke sou yon spinner.
+  String? _offlineMediaItemId;
+
+  /// Telechajman kach an kou (kle status-<id>): evite 2
+  /// telechajman menm fichye a an menm tan (menm .tmp a).
+  final Set<String> _mediaDownloadsInFlight = {};
   AudioPlayer? _audio;
   final _reply = TextEditingController();
   final _replyFocus = FocusNode();
@@ -2788,8 +2809,63 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     }
   }
 
+  /// Kle kach offline medya statut la: kategori video/voice,
+  /// kle status-<id> (mare ak kont lan nan OfflineMediaCache).
+  String _statusMediaKey(StatusItem item) => 'status-${item.id}';
+
+  String _statusMediaExtension(StatusItem item) {
+    final fallback = item.kind == 'voice' ? 'm4a' : 'mp4';
+    final url = item.mediaUrl ?? '';
+    final path = url.split('?').first;
+    final dot = path.lastIndexOf('.');
+    if (dot < 0 || dot == path.length - 1) return fallback;
+    final ext = path.substring(dot + 1).toLowerCase();
+    return RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : fallback;
+  }
+
+  /// Fichye kach la si statut la deja telechaje: viewer a li l
+  /// AN PREMYE, san okenn resolve/rezo (offline vre).
+  Future<File?> _cachedStatusMedia(StatusItem item) {
+    final uid = StatusService.instance.myId ?? '';
+    if (uid.isEmpty) return Future<File?>.value(null);
+    return OfflineMediaCache.instance.cachedFile(
+      uid,
+      item.kind,
+      _statusMediaKey(item),
+      extension: _statusMediaExtension(item),
+    );
+  }
+
+  /// Gade online = telechaje nan kach la an background pou
+  /// re-gade offline. Yon sèl telechajman pa statut alafwa.
+  void _downloadStatusMedia(StatusItem item, String resolvedUrl) {
+    final uid = StatusService.instance.myId ?? '';
+    if (uid.isEmpty || resolvedUrl.isEmpty) return;
+    final key = _statusMediaKey(item);
+    if (!_mediaDownloadsInFlight.add(key)) return;
+    unawaited(
+      OfflineMediaCache.instance
+          .download(uid, item.kind, key, resolvedUrl,
+              extension: _statusMediaExtension(item))
+          .whenComplete(() => _mediaDownloadsInFlight.remove(key)),
+    );
+  }
+
+  void _markOfflineMedia(StatusItem item, int itemSeq) {
+    if (!mounted || itemSeq != _itemSeq) return;
+    setState(() => _offlineMediaItemId = item.id);
+  }
+
+  /// Bouton Réessayer mesaj offline la: rekòmanse menm statut
+  /// la (kach an premye, sinon resolve ankò).
+  void _retryCurrentMedia() {
+    _progress.value = 0;
+    unawaited(_startItem());
+  }
+
   /// Prechaje pwochen statut la pandan aktyèl la ap jwe: foto a
-  /// nan kach disk la, videyo a prepare an poz. Pa gen ekran
+  /// nan kach disk la, videyo a prepare an poz (apati kach
+  /// disk la si l deja la, san resolve). Pa gen ekran
   /// nwa/vid lè yo pase nan pwochen an.
   void _preloadNext() {
     StatusItem? next;
@@ -2810,14 +2886,25 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       _nextVideo?.dispose();
       _nextVideoItemId = item.id;
       _nextVideo = null;
+      _nextVideoUrl = null;
       unawaited(() async {
         try {
-          final resolved = await R2MediaService.instance.resolve(item.mediaUrl);
-          if (!mounted || _nextVideoItemId != item.id || resolved == null) {
-            return;
+          // Kach an premye: san resolve, san rezo.
+          final cached = await _cachedStatusMedia(item);
+          if (!mounted || _nextVideoItemId != item.id) return;
+          VideoPlayerController controller;
+          if (cached != null) {
+            controller = VideoPlayerController.file(cached);
+          } else {
+            final resolved =
+                await R2MediaService.instance.resolve(item.mediaUrl);
+            if (!mounted || _nextVideoItemId != item.id || resolved == null) {
+              return;
+            }
+            _nextVideoUrl = resolved;
+            controller =
+                VideoPlayerController.networkUrl(Uri.parse(resolved));
           }
-          final controller =
-              VideoPlayerController.networkUrl(Uri.parse(resolved));
           _nextVideo = controller;
           await controller.initialize();
           await controller.seekTo(Duration(milliseconds: item.mediaStartMs));
@@ -2839,6 +2926,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     if (!mounted || itemSeq != _itemSeq) return;
 
     _progress.value = 0;
+    _offlineMediaItemId = null;
     _paused = false;
     _zoomed = false;
     _zoomController.value = Matrix4.identity();
@@ -2888,31 +2976,70 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
     _preloadNext();
     if (item.kind == 'video' && item.mediaUrl != null) {
       final prepared = _nextVideoItemId == item.id ? _nextVideo : null;
+      final preparedUrl = _nextVideoItemId == item.id ? _nextVideoUrl : null;
       if (prepared != null) {
         _nextVideo = null;
         _nextVideoItemId = null;
+        _nextVideoUrl = null;
       }
       VideoPlayerController? controller = prepared;
-      if (controller == null) {
-        final resolved = await R2MediaService.instance.resolve(item.mediaUrl);
-        if (!mounted || itemSeq != _itemSeq || resolved == null) return;
-        controller = VideoPlayerController.networkUrl(Uri.parse(resolved));
+      if (controller != null) {
+        // Yo gade l vre kounya: si l te prepare apati rezo a,
+        // telechaje l nan kach la pou offline.
+        if (preparedUrl != null) _downloadStatusMedia(item, preparedUrl);
+      } else {
+        // Kach an premye, san resolve: offline li jwe dirèk.
+        final cached = await _cachedStatusMedia(item);
+        if (!mounted || itemSeq != _itemSeq) return;
+        if (cached != null) {
+          controller = VideoPlayerController.file(cached);
+        } else {
+          final resolved =
+              await R2MediaService.instance.resolve(item.mediaUrl);
+          if (!mounted || itemSeq != _itemSeq) return;
+          if (resolved == null) {
+            // Pa kache + offline: mesaj pwòp + Réessayer, epi
+            // nou kontinye jous timer a (li pa bloke).
+            _offlineMediaItemId = item.id;
+            if (mounted) setState(() {});
+          } else {
+            _downloadStatusMedia(item, resolved);
+            controller =
+                VideoPlayerController.networkUrl(Uri.parse(resolved));
+          }
+        }
       }
       _video = controller;
       // Chajman an fèt an background: ekran an montre poster a
       // (premye imaj la depi l pare) ak yon ti endikatè diskrè,
       // pa janm ekran nwa ak gwo sèk. Lè siyal la monte, videyo
       // a li san pwoblèm (re-esè otomatik si chajman an echwe).
-      unawaited(_initVideo(controller, item, itemSeq));
+      if (controller != null) {
+        unawaited(_initVideo(controller, item, itemSeq));
+      }
     } else if (item.kind == 'voice' && item.mediaUrl != null) {
       final audio = AudioPlayer();
       _audio = audio;
       try {
-        final resolved = await R2MediaService.instance.resolve(item.mediaUrl);
-        if (resolved != null && mounted && itemSeq == _itemSeq) {
-          await audio.play(UrlSource(resolved));
+        // Kach an premye, san resolve: offline li jwe dirèk.
+        final cached = await _cachedStatusMedia(item);
+        if (cached != null) {
+          if (mounted && itemSeq == _itemSeq) {
+            await audio.play(DeviceFileSource(cached.path));
+          }
+        } else {
+          final resolved =
+              await R2MediaService.instance.resolve(item.mediaUrl);
+          if (resolved != null && mounted && itemSeq == _itemSeq) {
+            _downloadStatusMedia(item, resolved);
+            await audio.play(UrlSource(resolved));
+          } else if (mounted && itemSeq == _itemSeq) {
+            _markOfflineMedia(item, itemSeq);
+          }
         }
-      } catch (_) {}
+      } catch (_) {
+        _markOfflineMedia(item, itemSeq);
+      }
       if (!mounted || itemSeq != _itemSeq) {
         await audio.dispose();
         return;
@@ -2929,6 +3056,15 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       }
       final video = _video;
       if (item.kind == 'video') {
+        if (_offlineMediaItemId == item.id) {
+          // Pa kache + offline: mesaj la parèt ak Réessayer,
+          // men timer a kontinye nòmalman (li pa bloke sou
+          // spinner a): statut la pase apre dire li si moun
+          // lan pa peze Réessayer anvan.
+          _progress.value += 50 / totalMs;
+          if (_progress.value >= 1) _next(auto: true);
+          return;
+        }
         // Pandan videyo a ap chaje, ba pwogrè a tann li: statut
         // la pa pase anvan moun lan wè l.
         if (video == null || !video.value.isInitialized) return;
@@ -2971,12 +3107,22 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
       if (!_paused) await controller.play();
     } catch (_) {
       if (!mounted || itemSeq != _itemSeq || _video != controller) return;
-      if (attempt >= 4) return;
+      if (attempt >= 4) {
+        // Tout re-esè yo echwe: mesaj offline + Réessayer,
+        // timer a debloke olye l tann pou tout tan.
+        _markOfflineMedia(item, itemSeq);
+        return;
+      }
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!mounted || itemSeq != _itemSeq || _video != controller) return;
       final resolved = await R2MediaService.instance
           .resolve(item.mediaUrl, forceRefresh: true);
-      if (!mounted || itemSeq != _itemSeq || resolved == null) return;
+      if (!mounted || itemSeq != _itemSeq) return;
+      if (resolved == null) {
+        _markOfflineMedia(item, itemSeq);
+        return;
+      }
+      _downloadStatusMedia(item, resolved);
       final fresh = VideoPlayerController.networkUrl(Uri.parse(resolved));
       _video = fresh;
       controller.removeListener(onChanged);
@@ -3546,7 +3692,7 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
               ),
             // Ti endikatè diskrè sou videyo a pandan chajman an,
             // pa gwo sèk nan mitan ekran nwa a.
-            if (buffering)
+            if (buffering && _offlineMediaItemId != item.id)
               Positioned(
                 right: 16,
                 bottom: 72,
@@ -3777,6 +3923,71 @@ class _StatusViewerPageState extends State<StatusViewerPage> {
                           },
                   ),
                 ),
+                // Pa kache + offline (videyo/vokal): mesaj pwòp
+                // + Réessayer, anlè zòn tape yo pou bouton an
+                // resevwa klik la vre. Timer a kontinye anba.
+                if (_offlineMediaItemId == item.id &&
+                    (item.kind == 'video' || item.kind == 'voice'))
+                  Center(
+                    child: Container(
+                      key: const ValueKey('status-offline-media'),
+                      margin: const EdgeInsets.symmetric(horizontal: 36),
+                      padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.22),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.wifi_off_rounded,
+                            size: 38,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            t('offlineEmptyTitle'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            key: const ValueKey('status-offline-retry'),
+                            onPressed: _retryCurrentMedia,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _blue,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(
+                              t('retry'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 SafeArea(
                   child: Column(
                     children: [

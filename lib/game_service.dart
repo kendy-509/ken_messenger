@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_settings.dart';
 import 'push_service.dart';
+import 'shared_stream.dart';
 
 /// Jwèt Ken Messenger: tout sou sèvè a an tan reyèl, zewo demo,
 /// zewo local, zewo advèsè simule. Tou yo valide sou sèvè a (RPC),
@@ -197,6 +198,7 @@ class GameService {
       feed.dispose();
     }
     _feeds.clear();
+    instance._invitesShared?.reset();
   }
 
   static void _releaseFeed(String conversationId, _SessionFeed feed) {
@@ -236,17 +238,56 @@ class GameService {
     return session;
   }
 
+  // SocketJoin game-invites-home: yon sèl kanal + yon sèl objè
+  // stream, cache pa uid. Rebuild akèy la resevwa menm objè a:
+  // StreamBuilder pa anile/re-abòne, pa re-join, pa re-SELECT.
+  // Dènye moun ki koute a pati -> teardown retire cache la.
+  SharedStream<List<GameSession>>? _invitesShared;
+  Stream<List<GameSession>>? _invitesStream;
+  String? _invitesUid;
+
   /// Envitasyon jwèt k ap tann mwen (ak revanj yo mande m):
   /// yo parèt nan akèy/Discussions la tankou mesaj, menm si
   /// moun nan pa sou kontak mwen (Kendy 2026-12-26). Realtime
   /// sou game_sessions (RLS patisipan sèlman) + SELECT inisyal.
   Stream<List<GameSession>> pendingInvitesStream() {
+    String? me;
+    try {
+      me = myId;
+    } catch (_) {
+      me = null;
+    }
+    if (me == null || me.isEmpty) {
+      return Stream<List<GameSession>>.value(const []);
+    }
+    final cached = _invitesStream;
+    if (cached != null && _invitesUid == me) return cached;
+    // Chanjman kont: ansyen join lan fèmen anvan nouvo a.
+    _invitesShared?.reset();
+    late Stream<List<GameSession>> stream;
+    final shared = SharedStream<List<GameSession>>(
+      () => _pendingInvitesSource(me!),
+      onTeardown: () {
+        if (identical(_invitesStream, stream)) {
+          _invitesStream = null;
+          _invitesShared = null;
+          _invitesUid = null;
+        }
+      },
+    );
+    stream = shared.stream;
+    _invitesShared = shared;
+    _invitesStream = stream;
+    _invitesUid = me;
+    return stream;
+  }
+
+  Stream<List<GameSession>> _pendingInvitesSource(String me) {
     return Stream.multi((multi) {
       var closed = false;
       Timer? debounce;
       Future<void> fetch() async {
-        final me = myId;
-        if (me == null || closed) return;
+        if (closed) return;
         try {
           final invited = await _client
               .from('game_sessions')
@@ -302,7 +343,7 @@ class GameService {
       multi.onCancel = () {
         closed = true;
         debounce?.cancel();
-        _client.removeChannel(channel);
+        unawaited(_client.removeChannel(channel));
       };
     });
   }

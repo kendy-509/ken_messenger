@@ -613,6 +613,17 @@ class AuthService {
     if (photo != null && photo.isNotEmpty) {
       CachedImageCache.warm(photo, permanent: true);
     }
+    // Foto triptych yo permanent tou: carousel pwòp pwofil la
+    // parèt offline, san re-telechaje.
+    final triptych = profile['triptych_urls'];
+    if (triptych is List) {
+      for (final url in triptych) {
+        final u = url?.toString();
+        if (u != null && u.isNotEmpty) {
+          CachedImageCache.warm(u, permanent: true);
+        }
+      }
+    }
   }
 
   Stream<Map<String, dynamic>?> myProfileStream() {

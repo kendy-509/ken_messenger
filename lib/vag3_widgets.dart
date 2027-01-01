@@ -378,12 +378,27 @@ class SafeCheckinBanner extends StatefulWidget {
 
 class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
   Timer? _tick;
+  // Stream lan kreye yon sèl fwa (pa nan build): tick 20s la
+  // rebuild banyè a san re-join safe_checkins.
+  late Stream<List<SafeCheckin>> _stream;
+
   @override
   void initState() {
     super.initState();
+    _stream =
+        SafeCheckinService.instance.watchConversation(widget.conversationId);
     _tick = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  @override
+  void didUpdateWidget(SafeCheckinBanner old) {
+    super.didUpdateWidget(old);
+    if (old.conversationId != widget.conversationId) {
+      _stream =
+          SafeCheckinService.instance.watchConversation(widget.conversationId);
+    }
   }
 
   @override
@@ -399,8 +414,7 @@ class _SafeCheckinBannerState extends State<SafeCheckinBanner> {
     // sou vèt klè, blan gra sou vèt fonse — lizib toude bò.
     final fg = dark ? Colors.white : const Color(0xFF052E16);
     return StreamBuilder<List<SafeCheckin>>(
-      stream:
-          SafeCheckinService.instance.watchConversation(widget.conversationId),
+      stream: _stream,
       builder: (context, snap) {
         final list = snap.data ?? const <SafeCheckin>[];
         if (list.isEmpty) return const SizedBox.shrink();

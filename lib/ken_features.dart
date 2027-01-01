@@ -14,6 +14,97 @@ import 'r2_media_service.dart';
 import 'chat_service.dart';
 import 'ken_motion.dart';
 import 'nav.dart';
+import 'offline_cache.dart';
+import 'shared_stream.dart';
+
+/// Cache [SharedStream] pa kle (SocketJoin): menm kle a bay
+/// EGZAKTEMAN menm objè stream lan, kidonk yon rebuild
+/// StreamBuilder pa anile/re-abòne (pa re-join realtime),
+/// epi plizyè ekran sou menm kle a (banyè + overlay + fèy
+/// anbyans, chat + fèy Moments Or...) pataje YON sèl join.
+/// Dènye moun ki koute a pati -> teardown retire kle a nan
+/// cache la; pwochen demann lan kreye yon nouvo join pwòp.
+class KenSharedStreamCache {
+  final Map<String, Object> _byKey = {};
+
+  bool contains(String key) => _byKey.containsKey(key);
+  int get length => _byKey.length;
+
+  Stream<T> stream<T>(String key, Stream<T> Function() create) {
+    final existing = _byKey[key];
+    if (existing is Stream<T>) return existing;
+    late Stream<T> outer;
+    final shared = SharedStream<T>(create, onTeardown: () {
+      // Teardown retire kle a, sèlman si se toujou antre sa a
+      // (yon nouvo antre menm kle a pa janm efase pa ansyen an).
+      if (identical(_byKey[key], outer)) _byKey.remove(key);
+    });
+    final inner = shared.stream;
+    outer = Stream<T>.multi((multi) {
+      // Yon ansyen objè stream yo re-koute apre teardown la
+      // re-anrejistre kle a anvan join lan, pou yon lòt demann
+      // menm kle a pataje l olye l kreye yon dezyèm join.
+      _byKey.putIfAbsent(key, () => outer);
+      final sub = inner.listen(
+        (value) {
+          if (!multi.isClosed) multi.add(value);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!multi.isClosed) multi.addError(error, stack);
+        },
+      );
+      multi.onCancel = () => sub.cancel();
+    }, isBroadcast: true);
+    _byKey[key] = outer;
+    return outer;
+  }
+}
+
+/// Liy badj apati kach offline la: fòm `badges` la se
+/// `{userId: [badgeId, ...]}` anba owner = uid konekte a.
+/// Retounen menm fòm ak liy sèvè yo (`badge_id`/`user_id`).
+List<Map<String, dynamic>> kenBadgesRowsFromCache(
+    Object? rawBadges, String userId) {
+  if (rawBadges is! Map) return const [];
+  final raw = rawBadges[userId];
+  if (raw is! List) return const [];
+  final seen = <String>{};
+  return [
+    for (final e in raw)
+      if (e != null && e.toString().isNotEmpty && seen.add(e.toString()))
+        {'user_id': userId, 'badge_id': e.toString()},
+  ];
+}
+
+/// Fizyone yon emisyon sèvè badj nan kach la san efase badj
+/// lòt itilizatè yo ki te deja nan kach la.
+Map<String, List<String>> kenBadgesCacheMerged(
+  Object? rawBadges,
+  String userId,
+  List<Map<String, dynamic>> rows,
+) {
+  final out = <String, List<String>>{};
+  if (rawBadges is Map) {
+    for (final entry in rawBadges.entries) {
+      final value = entry.value;
+      if (value is List) {
+        out[entry.key.toString()] = [
+          for (final e in value)
+            if (e != null && e.toString().isNotEmpty) e.toString(),
+        ];
+      }
+    }
+  }
+  final seen = <String>{};
+  out[userId] = [
+    for (final row in rows)
+      if (row['badge_id'] != null &&
+          row['badge_id'].toString().isNotEmpty &&
+          seen.add(row['badge_id'].toString()))
+        row['badge_id'].toString(),
+  ];
+  return out;
+}
 
 /// Fonksyon « Moments » Ken Messenger (gwo travay 2026-12-31):
 /// Gratter pou wè, Lèt ki Respire, Kat Pwomès, Lis a Koche Live,
@@ -34,6 +125,12 @@ class KenFeatures {
 
   /// Id itilizatè konekte a (pou deside bouton A/B yo).
   String? get currentUserId => _uid;
+
+  /// Tout stream KenFeatures yo pase la: yon sèl join pa kle.
+  final KenSharedStreamCache _shared = KenSharedStreamCache();
+
+  /// Ekriti kach badj yo youn apre lòt (fizyone san kous).
+  Future<void> _badgesSaveChain = Future<void>.value();
 
   /// Menm lojik ak tout mesaj yo: file pending ChatService la.
   /// Bul la parèt touswit, si siyal la ale li rete ak ti revèy
@@ -98,11 +195,18 @@ class KenFeatures {
     });
   }
 
-  Stream<Map<String, dynamic>?> promiseStream(String id) => _c
-      .from('promise_cards')
-      .stream(primaryKey: ['id'])
-      .eq('id', id)
-      .map((r) => r.isEmpty ? null : r.first);
+  Stream<Map<String, dynamic>?> promiseStream(String id) =>
+      _shared.stream('promise:$id', () {
+        try {
+          return _c
+              .from('promise_cards')
+              .stream(primaryKey: ['id'])
+              .eq('id', id)
+              .map((r) => r.isEmpty ? null : r.first);
+        } catch (_) {
+          return Stream<Map<String, dynamic>?>.value(null);
+        }
+      });
 
   Future<void> setPromiseStatus(String id, String status) async {
     await _c.from('promise_cards').update({
@@ -117,11 +221,18 @@ class KenFeatures {
     }).eq('id', id);
   }
 
-  Stream<List<Map<String, dynamic>>> checklistItemsStream(String id) => _c
-      .from('checklist_items')
-      .stream(primaryKey: ['id'])
-      .eq('checklist_id', id)
-      .order('position');
+  Stream<List<Map<String, dynamic>>> checklistItemsStream(String id) =>
+      _shared.stream('checklist:$id', () {
+        try {
+          return _c
+              .from('checklist_items')
+              .stream(primaryKey: ['id'])
+              .eq('checklist_id', id)
+              .order('position');
+        } catch (_) {
+          return Stream<List<Map<String, dynamic>>>.value(const []);
+        }
+      });
 
   Future<void> toggleChecklistItem(String itemId, bool done) async {
     await _c.from('checklist_items').update({
@@ -138,9 +249,16 @@ class KenFeatures {
         'position': pos
       });
 
-  Stream<List<Map<String, dynamic>>> pinsStream(String messageId) => _c
-      .from('photo_pins')
-      .stream(primaryKey: ['id']).eq('message_id', messageId);
+  Stream<List<Map<String, dynamic>>> pinsStream(String messageId) =>
+      _shared.stream('pins:$messageId', () {
+        try {
+          return _c
+              .from('photo_pins')
+              .stream(primaryKey: ['id']).eq('message_id', messageId);
+        } catch (_) {
+          return Stream<List<Map<String, dynamic>>>.value(const []);
+        }
+      });
 
   Future<void> addPin(
           String conv, String messageId, double x, double y, String note) =>
@@ -155,18 +273,11 @@ class KenFeatures {
   Future<void> deletePin(String id) =>
       _c.from('photo_pins').delete().eq('id', id);
 
-  Stream<Set<String>> goldenStream(String conv) {
-    try {
-      return _c
-          .from('golden_moments')
-          .stream(primaryKey: ['message_id'])
-          .eq('conversation_id', conv)
-          .map((rows) => rows.map((r) => r['message_id'].toString()).toSet());
-    } catch (_) {
-      // Supabase poko inisyalize (tès): eta vid, pa krash.
-      return Stream.value(<String>{});
-    }
-  }
+  /// Derive apati [goldenRowsStream]: chat la (id yo) ak fèy
+  /// Moments Or la (liy yo) pataje YON sèl join golden_moments.
+  Stream<Set<String>> goldenStream(String conv) =>
+      _shared.stream('golden:$conv', () => goldenRowsStream(conv).map(
+          (rows) => rows.map((r) => r['message_id'].toString()).toSet()));
 
   Future<void> toggleGolden(String conv, String messageId, bool on) async {
     if (on) {
@@ -179,17 +290,32 @@ class KenFeatures {
   }
 
   /// Liy Moments Or yo nèt (pou fèy lis la: dat + ki moun).
-  Stream<List<Map<String, dynamic>>> goldenRowsStream(String conv) => _c
-      .from('golden_moments')
-      .stream(primaryKey: ['message_id'])
-      .eq('conversation_id', conv)
-      .order('marked_at', ascending: false);
+  Stream<List<Map<String, dynamic>>> goldenRowsStream(String conv) =>
+      _shared.stream('goldenRows:$conv', () {
+        try {
+          return _c
+              .from('golden_moments')
+              .stream(primaryKey: ['message_id'])
+              .eq('conversation_id', conv)
+              .order('marked_at', ascending: false);
+        } catch (_) {
+          // Supabase poko inisyalize (tès): eta vid, pa krash.
+          return Stream<List<Map<String, dynamic>>>.value(const []);
+        }
+      });
 
-  Stream<List<Map<String, dynamic>>> timelineStream(String conv) => _c
-      .from('timeline_events')
-      .stream(primaryKey: ['id'])
-      .eq('conversation_id', conv)
-      .order('event_at', ascending: false);
+  Stream<List<Map<String, dynamic>>> timelineStream(String conv) =>
+      _shared.stream('timeline:$conv', () {
+        try {
+          return _c
+              .from('timeline_events')
+              .stream(primaryKey: ['id'])
+              .eq('conversation_id', conv)
+              .order('event_at', ascending: false);
+        } catch (_) {
+          return Stream<List<Map<String, dynamic>>>.value(const []);
+        }
+      });
 
   Future<void> addTimelineEvent(String conv, String title, String note,
           {DateTime? at}) =>
@@ -200,15 +326,26 @@ class KenFeatures {
         'event_at': (at ?? DateTime.now()).toUtc().toIso8601String(),
       });
 
-  Stream<Map<String, dynamic>?> ambianceStream(String conv) => _c
-      .from('conversation_ambiance')
-      .stream(primaryKey: ['conversation_id'])
-      .eq('conversation_id', conv)
-      .map((r) {
-        if (r.isEmpty) return null;
-        final exp = DateTime.tryParse(r.first['expires_at']?.toString() ?? '');
-        if (exp != null && exp.isBefore(DateTime.now().toUtc())) return null;
-        return r.first;
+  /// Banyè + overlay + fèy anbyans: menm kle a, YON sèl join.
+  Stream<Map<String, dynamic>?> ambianceStream(String conv) =>
+      _shared.stream('ambiance:$conv', () {
+        try {
+          return _c
+              .from('conversation_ambiance')
+              .stream(primaryKey: ['conversation_id'])
+              .eq('conversation_id', conv)
+              .map((r) {
+            if (r.isEmpty) return null;
+            final exp =
+                DateTime.tryParse(r.first['expires_at']?.toString() ?? '');
+            if (exp != null && exp.isBefore(DateTime.now().toUtc())) {
+              return null;
+            }
+            return r.first;
+          });
+        } catch (_) {
+          return Stream<Map<String, dynamic>?>.value(null);
+        }
       });
 
   Future<void> setAmbiance(String conv, String? ambianceId) async {
@@ -230,17 +367,18 @@ class KenFeatures {
     });
   }
 
-  Stream<Map<String, dynamic>?> anniversaryStream(String conv) {
-    try {
-      return _c
-          .from('conversation_anniversaries')
-          .stream(primaryKey: ['conversation_id'])
-          .eq('conversation_id', conv)
-          .map((r) => r.isEmpty ? null : r.first);
-    } catch (_) {
-      return Stream.value(null);
-    }
-  }
+  Stream<Map<String, dynamic>?> anniversaryStream(String conv) =>
+      _shared.stream('anniversary:$conv', () {
+        try {
+          return _c
+              .from('conversation_anniversaries')
+              .stream(primaryKey: ['conversation_id'])
+              .eq('conversation_id', conv)
+              .map((r) => r.isEmpty ? null : r.first);
+        } catch (_) {
+          return Stream<Map<String, dynamic>?>.value(null);
+        }
+      });
 
   Future<void> setAnniversary(String conv, DateTime date) =>
       _c.from('conversation_anniversaries').upsert({
@@ -266,14 +404,91 @@ class KenFeatures {
     await _c.from('profiles').update(values).eq('id', uid);
   }
 
-  Stream<List<Map<String, dynamic>>> badgesStream(String userId) {
-    try {
-      return _c
-          .from('user_badges')
-          .stream(primaryKey: ['user_id', 'badge_id']).eq('user_id', userId);
-    } catch (_) {
-      return Stream.value(const []);
-    }
+  /// Badj yo, kach anvan sèvè: offline, dènye badj sèvè a te
+  /// voye yo parèt apati [OfflineCache] (kle `badges`,
+  /// `{userId: [ids]}`, owner = uid konekte a) olye 0/5.
+  /// Chak emisyon sèvè sove nan kach la.
+  Stream<List<Map<String, dynamic>>> badgesStream(String userId) =>
+      // Kle a gen owner a ladan l: chanjman kont pa janm sèvi
+      // ak kach/join ansyen kont lan.
+      _shared.stream(
+          'badges:${_uid ?? ''}:$userId', () => _badgesSource(userId));
+
+  Stream<List<Map<String, dynamic>>> _badgesSource(String userId) {
+    return Stream<List<Map<String, dynamic>>>.multi((multi) {
+      var closed = false;
+      var emitted = false;
+      void emit(List<Map<String, dynamic>> rows) {
+        if (closed || multi.isClosed) return;
+        emitted = true;
+        multi.add(rows);
+      }
+
+      final owner = _uid;
+      if (owner != null && owner.isNotEmpty) {
+        // Kach la an premye si sèvè a poko reponn (offline:
+        // sèvè a pa janm emèt, kach la rete afiche).
+        OfflineCache.instance.load(owner).then((data) {
+          if (closed || emitted) return;
+          final cached = kenBadgesRowsFromCache(data?['badges'], userId);
+          if (cached.isNotEmpty) emit(cached);
+        }).catchError((_) {});
+      }
+      StreamSubscription<List<Map<String, dynamic>>>? sub;
+      try {
+        sub = _c
+            .from('user_badges')
+            .stream(primaryKey: ['user_id', 'badge_id'])
+            .eq('user_id', userId)
+            .listen(
+              (rows) {
+                emit(rows);
+                if (owner != null && owner.isNotEmpty) {
+                  _saveBadges(owner, userId, rows);
+                }
+              },
+              onError: (Object error, StackTrace stack) {
+                // Kach la deja afiche: erè rezo a pa efase l
+                // (offline pa janm retounen 0/5).
+                if (!closed && !emitted && !multi.isClosed) {
+                  multi.addError(error, stack);
+                }
+              },
+            );
+      } catch (_) {
+        // Supabase poko inisyalize (tès): kach la si l genyen,
+        // sinon eta vid, pa krash.
+        if (owner == null || owner.isEmpty) {
+          scheduleMicrotask(() => emit(const []));
+        } else {
+          OfflineCache.instance.load(owner).then((data) {
+            if (!emitted) {
+              emit(kenBadgesRowsFromCache(data?['badges'], userId));
+            }
+          }).catchError((_) => emit(const []));
+        }
+      }
+      multi.onCancel = () async {
+        closed = true;
+        await sub?.cancel();
+      };
+    });
+  }
+
+  void _saveBadges(
+      String owner, String userId, List<Map<String, dynamic>> rows) {
+    // Chèn nan: fizyone-lekti-ekriti yo youn apre lòt, yon
+    // emisyon pou yon itilizatè pa efase badj yon lòt nan kach la.
+    _badgesSaveChain = _badgesSaveChain.then((_) async {
+      try {
+        final data = await OfflineCache.instance.load(owner);
+        await OfflineCache.instance.saveMerged(owner, {
+          'badges': kenBadgesCacheMerged(data?['badges'], userId, rows),
+        });
+      } catch (_) {
+        // Kach la pa janm bloke badj yo.
+      }
+    });
   }
 }
 
@@ -3228,8 +3443,85 @@ class _KenAuraRingState extends State<KenAuraRing>
   }
 }
 
-/// Carousel foto 1-3 ANNDAN sèk won an (110px): slide, pwen fen
-/// 5px (aktif 14px pill koulè Aura), tape = plen ekran Hero + 1/3.
+/// Ti pil kontè foto a (1/3, 2/3...): sou kat la ak plen ekran.
+Widget _kenPhotoCounter(int page, int total) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: .55),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text('${page + 1}/$total',
+          style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800)),
+    );
+
+/// Plen ekran foto yo: PageView slide (pa yon sèl foto fiks),
+/// kontè a swiv paj aktif la, Hero apati kat la.
+class _KenPhotoFullScreen extends StatefulWidget {
+  const _KenPhotoFullScreen(
+      {required this.urls, required this.initial, required this.name});
+  final List<String> urls;
+  final int initial;
+  final String name;
+  @override
+  State<_KenPhotoFullScreen> createState() => _KenPhotoFullScreenState();
+}
+
+class _KenPhotoFullScreenState extends State<_KenPhotoFullScreen> {
+  late final PageController _ctrl =
+      PageController(initialPage: widget.initial);
+  late int _page = widget.initial;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = widget.urls;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(widget.name),
+        actions: [
+          if (urls.length > 1)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: _kenPhotoCounter(_page, urls.length),
+              ),
+            ),
+        ],
+      ),
+      body: PageView.builder(
+        controller: _ctrl,
+        itemCount: urls.length,
+        onPageChanged: (i) => setState(() => _page = i),
+        itemBuilder: (context, i) => Center(
+          child: Hero(
+            tag: 'ken-photo-${urls[i]}',
+            child: CachedNetImage(
+              url: urls[i],
+              fit: BoxFit.contain,
+              permanent: true,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Carousel foto 1-3 ANNDAN sèk won an (110px): slide, kontè
+/// 1/3 sou kat la + pwen fen 5px (aktif 14px pill koulè Aura),
+/// tape = plen ekran PageView slide, kontè a swiv. Yon sèl
+/// foto triptych = avatar won senp (pa PageView, pa kontè).
 /// Placeholder opak: pa janm bwat koulè vid pandan chajman/echèk.
 class KenRoundPhotoCarousel extends StatefulWidget {
   const KenRoundPhotoCarousel(
@@ -3269,62 +3561,60 @@ class _KenRoundPhotoCarouselState extends State<KenRoundPhotoCarousel> {
                 : const Color(0xFF8A9BA5)),
       );
 
+  void _openFullScreen(List<String> urls, int initial) {
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => _KenPhotoFullScreen(
+            urls: urls, initial: initial, name: widget.name)));
+  }
+
+  Widget _photo(List<String> urls, int i) => GestureDetector(
+        onTap: () => _openFullScreen(urls, i),
+        child: Hero(
+            tag: 'ken-photo-${urls[i]}',
+            child: CachedNetImage(
+                url: urls[i],
+                fit: BoxFit.cover,
+                width: widget.size,
+                height: widget.size,
+                permanent: true,
+                placeholder: _placeholder(),
+                errorWidget: _placeholder())),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final urls = widget.urls.where((u) => u.isNotEmpty).take(3).toList();
+    final urls =
+        widget.urls.where((u) => u.isNotEmpty).toSet().take(3).toList();
     if (urls.isEmpty) return _placeholder();
     final dot = widget.auraColors?.first ?? _blue;
+    final page = _page.clamp(0, urls.length - 1);
     return Column(mainAxisSize: MainAxisSize.min, children: [
       KenAuraRing(
         colors: widget.auraColors,
         child: SizedBox(
           width: widget.size,
           height: widget.size,
-          child: ClipOval(
-            child: PageView.builder(
-              controller: _ctrl,
-              itemCount: urls.length,
-              onPageChanged: (i) => setState(() => _page = i),
-              itemBuilder: (context, i) => GestureDetector(
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                        backgroundColor: Colors.black,
-                        appBar: AppBar(
-                            backgroundColor: Colors.black,
-                            foregroundColor: Colors.white,
-                            title: Text(widget.name),
-                            actions: [
-                              if (urls.length > 1)
-                                Center(
-                                    child: Padding(
-                                        padding:
-                                            const EdgeInsets.only(right: 18),
-                                        child: Text('${i + 1}/${urls.length}',
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.w700))))
-                            ]),
-                        body: Center(
-                            child: Hero(
-                                tag: 'ken-photo-${urls[i]}',
-                                child: CachedNetImage(
-                                    url: urls[i],
-                                    fit: BoxFit.contain,
-                                    permanent: true,
-                                    placeholder: _placeholder(),
-                                    errorWidget: _placeholder())))))),
-                child: Hero(
-                    tag: 'ken-photo-${urls[i]}',
-                    child: CachedNetImage(
-                        url: urls[i],
-                        fit: BoxFit.cover,
-                        width: widget.size,
-                        height: widget.size,
-                        permanent: true,
-                        placeholder: _placeholder(),
-                        errorWidget: _placeholder())),
-              ),
+          child: Stack(children: [
+            ClipOval(
+              // 1 foto triptych sèvi kòm avatar: imaj won senp,
+              // tape louvri plen ekran, okenn slide/kontè/pwen.
+              child: urls.length == 1
+                  ? _photo(urls, 0)
+                  : PageView.builder(
+                      controller: _ctrl,
+                      itemCount: urls.length,
+                      onPageChanged: (i) => setState(() => _page = i),
+                      itemBuilder: (context, i) => _photo(urls, i),
+                    ),
             ),
-          ),
+            if (urls.length > 1)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 7,
+                child: Center(child: _kenPhotoCounter(page, urls.length)),
+              ),
+          ]),
         ),
       ),
       if (urls.length > 1)
@@ -3336,11 +3626,11 @@ class _KenRoundPhotoCarouselState extends State<KenRoundPhotoCarousel> {
                     duration: const Duration(milliseconds: 250),
                     curve: Curves.easeOutCubic,
                     margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                    width: i == _page ? 14 : 5,
+                    width: i == page ? 14 : 5,
                     height: 5,
                     decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(99),
-                        color: i == _page
+                        color: i == page
                             ? dot
                             : _sub(widget.dark).withValues(alpha: .4))),
             ])),
@@ -3363,9 +3653,11 @@ class KenBioText extends StatelessWidget {
 }
 
 class KenPhotoCarousel extends StatefulWidget {
-  const KenPhotoCarousel({super.key, required this.urls, required this.dark});
+  const KenPhotoCarousel(
+      {super.key, required this.urls, required this.dark, this.name = ''});
   final List<String> urls;
   final bool dark;
+  final String name;
   @override
   State<KenPhotoCarousel> createState() => _KenPhotoCarouselState();
 }
@@ -3381,35 +3673,44 @@ class _KenPhotoCarouselState extends State<KenPhotoCarousel> {
 
   @override
   Widget build(BuildContext context) {
-    final urls = widget.urls.where((u) => u.isNotEmpty).take(3).toList();
+    final urls =
+        widget.urls.where((u) => u.isNotEmpty).toSet().take(3).toList();
     if (urls.isEmpty) return const SizedBox.shrink();
+    final page = _page.clamp(0, urls.length - 1);
     return Column(children: [
       SizedBox(
           height: 210,
-          child: PageView.builder(
-            controller: _ctrl,
-            itemCount: urls.length,
-            onPageChanged: (i) => setState(() => _page = i),
-            itemBuilder: (context, i) => Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: GestureDetector(
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => Scaffold(
-                            backgroundColor: Colors.black,
-                            appBar: AppBar(
-                                backgroundColor: Colors.black,
-                                foregroundColor: Colors.white),
-                            body: Center(
-                                child: Hero(
-                                    tag: 'ken-photo-${urls[i]}',
-                                    child: CachedNetImage(
-                                        url: urls[i], fit: BoxFit.contain)))))),
-                    child: Hero(
-                        tag: 'ken-photo-${urls[i]}',
-                        child: ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: CachedNetImage(url: urls[i], fit: BoxFit.cover, width: double.infinity, height: 210))))),
-          )),
+          child: Stack(children: [
+            PageView.builder(
+              controller: _ctrl,
+              itemCount: urls.length,
+              onPageChanged: (i) => setState(() => _page = i),
+              itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: GestureDetector(
+                      onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => _KenPhotoFullScreen(
+                                  urls: urls,
+                                  initial: i,
+                                  name: widget.name))),
+                      child: Hero(
+                          tag: 'ken-photo-${urls[i]}',
+                          child: ClipRRect(
+                              borderRadius: BorderRadius.circular(20),
+                              child: CachedNetImage(
+                                  url: urls[i],
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                  height: 210))))),
+            ),
+            if (urls.length > 1)
+              Positioned(
+                right: 12,
+                bottom: 10,
+                child: _kenPhotoCounter(page, urls.length),
+              ),
+          ])),
       if (urls.length > 1)
         Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -3419,11 +3720,11 @@ class _KenPhotoCarouselState extends State<KenPhotoCarousel> {
                     duration: const Duration(milliseconds: 250),
                     curve: Curves.easeOutCubic,
                     margin: const EdgeInsets.symmetric(horizontal: 3),
-                    width: i == _page ? 18 : 7,
+                    width: i == page ? 18 : 7,
                     height: 7,
                     decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(99),
-                        color: i == _page
+                        color: i == page
                             ? _blue
                             : _sub(widget.dark).withValues(alpha: .4))),
             ])),
@@ -3849,25 +4150,54 @@ class KenUniverseSection extends StatelessWidget {
                                 Container(
                                   width: double.infinity,
                                   margin: const EdgeInsets.only(bottom: 8),
-                                  padding: const EdgeInsets.all(12),
+                                  padding: const EdgeInsets.all(14),
                                   decoration: BoxDecoration(
                                     gradient: const LinearGradient(colors: [
                                       Color(0xFFF5B841),
                                       Color(0xFFF59E0B)
                                     ]),
                                     borderRadius: BorderRadius.circular(16),
+                                    // Ekla dò Légende Ken an: limyè
+                                    // dò toutotou bannèt la.
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFFF59E0B)
+                                            .withValues(alpha: .55),
+                                        blurRadius: 22,
+                                        spreadRadius: 2,
+                                      ),
+                                    ],
                                   ),
-                                  child: Text(
-                                    _tr(
-                                        '⭐ 5/5 — Aura Prestige débloquée sur ta carte !',
-                                        '⭐ 5/5 — Aura Prestige debloke sou kat ou a !',
-                                        '⭐ 5/5 — Prestige Aura unlocked on your card!',
-                                        '⭐ 5/5 — ¡Aura Prestige desbloqueada en tu tarjeta!'),
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w800),
-                                  ),
+                                  child: Column(children: [
+                                    Text(
+                                      _tr(
+                                          '⭐ Légende Ken — 5/5',
+                                          '⭐ Lejand Ken — 5/5',
+                                          '⭐ Ken Legend — 5/5',
+                                          '⭐ Leyenda Ken — 5/5'),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w900),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      // Tèks onèt: sa ki aplike
+                                      // vre a se pil ⭐ 5/5 la sou
+                                      // kat pwofil la, pa yon Aura
+                                      // Prestige apa.
+                                      _tr(
+                                          'Collection complète ! Ton badge ⭐ 5/5 brille sur ta carte.',
+                                          'Koleksyon konplè ! Badj ⭐ 5/5 ou a klere sou kat ou a.',
+                                          'Complete collection! Your ⭐ 5/5 badge shines on your card.',
+                                          '¡Colección completa! Tu insignia ⭐ 5/5 brilla en tu tarjeta.'),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                  ]),
                                 ),
                               for (final e in catalog.entries)
                                 ListTile(

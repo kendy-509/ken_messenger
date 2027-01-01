@@ -4339,35 +4339,73 @@ class _ScreenshotPill extends StatelessWidget {
     final label = mine
         ? t('screenshotMine')
         : t('screenshotOther').replaceAll('{name}', otherName);
+    // Pil avètisman an dwe diferan nèt de chip dat la (gri
+    // kalm): fon amber cho, bòdi + lonbraj, ikon nan sèk plen,
+    // tèks kontras fò. Lojik kaptire a pa touche.
+    final accent = dark ? const Color(0xFFF5B841) : const Color(0xFFB45309);
+    final fg = dark ? const Color(0xFFFFE3B3) : const Color(0xFF7C3A06);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Center(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.86,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
-            color: dark ? const Color(0xFF232329) : const Color(0xFFE9E9EE),
-            borderRadius: BorderRadius.circular(16),
+            color: dark ? const Color(0xFF3A2A12) : const Color(0xFFFFF1D6),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: accent.withValues(alpha: dark ? 0.65 : 0.55),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: dark ? 0.28 : 0.22),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.screenshot_rounded,
-                size: 15,
-                color: dark ? const Color(0xFF9A9AA2) : const Color(0xFF6E6E76),
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.screenshot_rounded,
+                  size: 13,
+                  color: dark ? const Color(0xFF2A1D05) : Colors.white,
+                ),
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  '$label · ${formatChatTime(createdAt)}',
-                  textAlign: TextAlign.center,
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: dark
-                        ? const Color(0xFF9A9AA2)
-                        : const Color(0xFF6E6E76),
+                    fontWeight: FontWeight.w700,
+                    color: fg,
                   ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              // Lè a apa, toujou vizib: se non an ki koupe
+              // ak « … » si pil la twò long, pa lè a.
+              Text(
+                '· ${formatChatTime(createdAt)}',
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: fg.withValues(alpha: 0.75),
                 ),
               ),
             ],
