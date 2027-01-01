@@ -252,6 +252,10 @@ class KenFeatures {
         'set_by': _uid,
       });
 
+  /// Efase anivèsè diskisyon an (RLS delete patisipan nan SQL v2).
+  Future<void> deleteAnniversary(String conv) =>
+      _c.from('conversation_anniversaries').delete().eq('conversation_id', conv);
+
   Future<void> setGlow(String glow) async {
     final uid = _uid;
     if (uid == null) return;
@@ -264,9 +268,15 @@ class KenFeatures {
     await _c.from('profiles').update(values).eq('id', uid);
   }
 
-  Stream<List<Map<String, dynamic>>> badgesStream(String userId) => _c
-      .from('user_badges')
-      .stream(primaryKey: ['user_id', 'badge_id']).eq('user_id', userId);
+  Stream<List<Map<String, dynamic>>> badgesStream(String userId) {
+    try {
+      return _c
+          .from('user_badges')
+          .stream(primaryKey: ['user_id', 'badge_id']).eq('user_id', userId);
+    } catch (_) {
+      return Stream.value(const []);
+    }
+  }
 }
 
 Map<String, dynamic> kenDecodeBody(String body) {
@@ -282,9 +292,9 @@ String? kenKindPreview(String kind, String body) {
   final m = kenDecodeBody(body);
   switch (kind) {
     case 'scratch':
-      return '✨ Gratter pou wè';
+      return '✨ ${kenScratchName()}';
     case 'letter':
-      return '💌 Lèt ki Respire';
+      return '💌 ${kenLetterName()}';
     case 'promise':
       return '🤝 ${_tr('Promesse', 'Pwomès', 'Promise', 'Promesa')} : ${m['title'] ?? ''}';
     case 'checklist':
@@ -387,7 +397,7 @@ class KenScratchCard extends StatelessWidget {
       width: _cardW,
       child: KenScratchHaptics(
           child: ScratchReveal(
-        hint: 'Gratter pou wè ✨',
+        hint: '${kenScratchName()} ✨',
         // Revele a 55% grate (lòd Kendy), pa 70% defò a.
         threshold: 0.55,
         child: Container(
@@ -577,7 +587,7 @@ class KenPromiseCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('🤝 Kat Pwomès',
+                  Text('🤝 ${kenPromiseName()}',
                       style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -609,6 +619,14 @@ class KenPromiseCard extends StatelessWidget {
                               color: expired ? const Color(0xFFF59E0B) : fg,
                               fontSize: 13,
                               fontWeight: FontWeight.w700)),
+                      if (status == 'accepted' && due != null && !expired)
+                        Text(
+                            '⏳ ${_tr('reste', 'rete', 'left', 'quedan')} '
+                            '${kenAmbianceRemaining(due, DateTime.now())}',
+                            style: TextStyle(
+                                color: fg,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700)),
                       if (due != null)
                         Text('📅 ${kenFormatDue(due)}',
                             style: TextStyle(
@@ -643,6 +661,13 @@ class KenPromiseCard extends StatelessWidget {
                                   'Waiting for the other person…',
                                   'Esperando a la otra persona…'),
                               style: TextStyle(color: sub, fontSize: 12.5)),
+                        if (status == 'pending' && !isCreator)
+                          TextButton(
+                              onPressed: () => act('cancelled'),
+                              style: TextButton.styleFrom(
+                                  foregroundColor: sub),
+                              child: Text(_tr('Décliner', 'Refize', 'Decline',
+                                  'Rechazar'))),
                         if (status == 'accepted')
                           FilledButton(
                               onPressed: () => act('kept'),
@@ -651,10 +676,12 @@ class KenPromiseCard extends StatelessWidget {
                                   foregroundColor: Colors.white),
                               child: Text(_tr('Tenue ✅', 'Kenbe ✅', 'Kept ✅',
                                   'Cumplida ✅'))),
-                        TextButton(
-                            onPressed: () => act('cancelled'),
-                            style: TextButton.styleFrom(foregroundColor: sub),
-                            child: Text(_tr('Annuler', 'Anile', 'Cancel', 'Cancelar'))),
+                        if (!(status == 'pending' && !isCreator))
+                          TextButton(
+                              onPressed: () => act('cancelled'),
+                              style: TextButton.styleFrom(foregroundColor: sub),
+                              child: Text(
+                                  _tr('Annuler', 'Anile', 'Cancel', 'Cancelar'))),
                       ]),
                     ),
                 ],
@@ -1283,7 +1310,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 0,
                 Icons.auto_awesome,
                 const Color(0xFFDB2777),
-                'Gratter pou wè',
+                kenScratchName(),
                 _tr('Texte ou photo secrète à gratter',
                     'Tèks oswa foto sekrè pou grate',
                     'Secret text or photo to scratch',
@@ -1306,7 +1333,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 1,
                 Icons.mail_rounded,
                 const Color(0xFF2563EB),
-                'Lèt ki Respire',
+                kenLetterName(),
                 _tr('Lettre dans une enveloppe animée',
                     'Lèt nan anvlòp anime',
                     'Letter in an animated envelope',
@@ -1326,7 +1353,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 2,
                 Icons.handshake_rounded,
                 const Color(0xFF22C55E),
-                'Kat Pwomès',
+                kenPromiseName(),
                 _tr('Promesse partagée à tenir', 'Pwomès pataje pou kenbe',
                     'Shared promise to keep', 'Promesa compartida que cumplir'),
                 () async {
@@ -1344,7 +1371,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 3,
                 Icons.checklist_rounded,
                 const Color(0xFF0EA5E9),
-                'Lis a Koche Live',
+                kenChecklistName(),
                 _tr('Liste partagée en temps réel', 'Lis pataje an tan reyèl',
                     'Shared list in real time',
                     'Lista compartida en tiempo real'),
@@ -1362,7 +1389,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 4,
                 Icons.timeline_rounded,
                 const Color(0xFFF59E0B),
-                'Chronologie',
+                kenTimelineName(),
                 _tr('Vos souvenirs, événement par événement',
                     'Souvenir nou yo', 'Your memories, event by event',
                     'Vuestros recuerdos, evento a evento'),
@@ -1386,7 +1413,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 5,
                 Icons.cloud_rounded,
                 const Color(0xFF8B7CF0),
-                'Anbyans 24h',
+                kenAmbianceName(),
                 _tr('Pluie, étoiles ou confettis pendant 24h',
                     'Lapli, zetwal oswa konfeti 24h',
                     'Rain, stars or confetti for 24h',
@@ -1412,10 +1439,70 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                         : '🎂 ${kenAnniversaryLabel(date.day, date.month)} • '
                             '${_tr('Modifier', 'Modifye', 'Edit', 'Editar')}',
                     () async {
-                  final r = await _pickDayMonth(sheetCtx, dark,
-                      day: date?.day, month: date?.month);
-                  if (r == null || !sheetCtx.mounted) return;
+                  // Dat la deja la: Modifier oswa Supprimer (RLS
+                  // delete patisipan konfime nan SQL v2, pa nouvo SQL).
+                  var action = 'edit';
+                  if (date != null) {
+                    final picked = await _sheet<String>(
+                        sheetCtx,
+                        dark,
+                        (ctx) => SafeArea(
+                            top: false,
+                            child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                                child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      _handle(dark),
+                                      _sheetTitle(
+                                          '🎂 ${kenAnniversaryLabel(date.day, date.month)}',
+                                          dark),
+                                      _primary(
+                                          _tr('Modifier', 'Modifye', 'Edit',
+                                              'Editar'),
+                                          () => Navigator.pop(ctx, 'edit')),
+                                      const SizedBox(height: 10),
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                            foregroundColor:
+                                                const Color(0xFFEF4444),
+                                            side: const BorderSide(
+                                                color: Color(0xFFEF4444)),
+                                            shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(16)),
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 14)),
+                                        icon: const Icon(
+                                            Icons.delete_outline_rounded),
+                                        label: Text(_tr('Supprimer', 'Efase',
+                                            'Delete', 'Eliminar')),
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, 'delete'),
+                                      ),
+                                    ]))));
+                    if (picked == null || !sheetCtx.mounted) return;
+                    action = picked;
+                  }
                   try {
+                    if (action == 'delete') {
+                      await KenFeatures.instance
+                          .deleteAnniversary(conversationId);
+                      if (sheetCtx.mounted) {
+                        _snack(
+                            sheetCtx,
+                            _tr('🎂 Anniversaire supprimé',
+                                '🎂 Anivèsè efase', '🎂 Anniversary deleted',
+                                '🎂 Aniversario eliminado'));
+                      }
+                      return;
+                    }
+                    final r = await _pickDayMonth(sheetCtx, dark,
+                        day: date?.day, month: date?.month);
+                    if (r == null || !sheetCtx.mounted) return;
                     await KenFeatures.instance.setAnniversary(
                         conversationId, DateTime(2000, r.month, r.day));
                     if (sheetCtx.mounted) {
@@ -1440,7 +1527,7 @@ Future<bool> showKenFeaturesSheet(BuildContext context,
                 7,
                 Icons.star_rounded,
                 const Color(0xFFF5B841),
-                'Moments Or',
+                kenGoldenName(),
                 _tr('Tes messages en or, appui long pour marquer',
                     'Mesaj lò w yo, peze lontan pou make',
                     'Your golden messages, long-press to mark one',
@@ -1577,7 +1664,7 @@ Future<({String text, List<int>? bytes, String ext})?> _scratchForm(
                         // Aperçu A
                         KenScratchHaptics(
                             child: ScratchReveal(
-                                hint: 'Gratter pou wè ✨',
+                                hint: '${kenScratchName()} ✨',
                                 // Revele a 55% grate (lòd Kendy), pa 70% defò a.
                                 threshold: 0.55,
                                 child: Container(
@@ -1644,7 +1731,7 @@ Future<({String title, String text, String template})?> _letterForm(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                         _handle(dark),
-                        _sheetTitle('💌 Lèt ki Respire', dark),
+                        _sheetTitle('💌 ${kenLetterName()}', dark),
                         Wrap(spacing: 8, runSpacing: 8, children: [
                           for (final (id, label) in models)
                             ChoiceChip(
@@ -1705,7 +1792,7 @@ Future<({String title, String detail, DateTime? deadline})?> _promiseForm(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _handle(dark),
-                        _sheetTitle('🤝 Kat Pwomès', dark),
+                        _sheetTitle('🤝 ${kenPromiseName()}', dark),
                         _field(
                             title,
                             _tr('Titre / Promesse', 'Tit / Pwomès',
@@ -1767,7 +1854,7 @@ Future<({String title, List<String> items})?> _checklistForm(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                         _handle(dark),
-                        _sheetTitle('✅ Lis a Koche Live', dark),
+                        _sheetTitle('✅ ${kenChecklistName()}', dark),
                         _field(
                             title, _tr('Titre', 'Tit', 'Title', 'Título'), dark,
                             autofocus: true),
@@ -1888,6 +1975,8 @@ class KenAnniversaryBanner extends StatelessWidget {
         if (date == null) return const SizedBox.shrink();
         final days =
             kenDaysUntilAnniversary(date.day, date.month, DateTime.now());
+        // Pa bannèt pèmanan: selebrasyon sèlman jou a / ≤3 jou anvan.
+        if (days > 3) return const SizedBox.shrink();
         final when = days == 0
             ? _tr('Aujourd’hui 🎉', 'Jodi a 🎉', 'Today 🎉', 'Hoy 🎉')
             : _tr('dans $days jour${days > 1 ? 's' : ''}', 'nan $days jou',
@@ -1955,7 +2044,7 @@ Future<void> showKenGoldenSheet(BuildContext context,
                   children: [
                     _handle(dark),
                     _sheetTitle(
-                        '⭐ Moments Or',
+                        '⭐ ${kenGoldenName()}',
                         dark,
                         _tr('Appui long sur un message pour le marquer en or',
                             'Peze lontan sou yon mesaj pou make l an lò',
@@ -2073,10 +2162,14 @@ Future<void> showKenTimelineSheet(BuildContext context,
                   children: [
                     _handle(dark),
                     Row(children: [
-                      Expanded(child: _sheetTitle('🕰️ Chronologie', dark)),
-                      IconButton(
+                      Expanded(child: _sheetTitle('🕰️ ${kenTimelineName()}', dark)),
+                      TextButton.icon(
                           icon: const Icon(Icons.add_circle,
-                              size: 30, color: _blue),
+                              size: 24, color: _blue),
+                          label: Text(
+                              _tr('Ajouter', 'Ajoute', 'Add', 'Añadir'),
+                              style: const TextStyle(
+                                  color: _blue, fontWeight: FontWeight.w800)),
                           onPressed: () async {
                             final title = TextEditingController(),
                                 note = TextEditingController();
@@ -2393,7 +2486,7 @@ class _KenAmbianceSheetBodyState extends State<_KenAmbianceSheetBody> {
                   child: Align(
                       alignment: Alignment.centerLeft,
                       child: _sheetTitle(
-                          '🌦️ Anbyans 24h',
+                          '🌦️ ${kenAmbianceName()}',
                           dark,
                           activeId == null || expires == null
                               ? _tr('Partagée avec l’autre pendant 24h',
@@ -2465,6 +2558,32 @@ class _KenAmbianceSheetBodyState extends State<_KenAmbianceSheetBody> {
                         }
                       },
                     )),
+              if (activeId != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFEF4444),
+                        side: const BorderSide(color: Color(0xFFEF4444)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                        padding: const EdgeInsets.symmetric(vertical: 14)),
+                    icon: const Icon(Icons.power_settings_new_rounded),
+                    label: Text(_tr(
+                        'Désactiver', 'Dezaktive', 'Disable', 'Desactivar')),
+                    onPressed: () async {
+                      try {
+                        await KenFeatures.instance
+                            .setAmbiance(widget.conversationId, null);
+                        if (mounted) setState(() {});
+                      } catch (e) {
+                        if (context.mounted) {
+                          _snack(context, kenFeatureError(e));
+                        }
+                      }
+                    },
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
                 child: _primary(_tr('Fermer', 'Fèmen', 'Close', 'Cerrar'),
@@ -2474,6 +2593,74 @@ class _KenAmbianceSheetBodyState extends State<_KenAmbianceSheetBody> {
           );
         },
       ),
+    );
+  }
+}
+
+/// Ti bannèt diskrè anlè chat la lè anbyans aktif (A+B):
+/// 🌧️ Pluie · 23h40 + × pou koupe l.
+class KenAmbianceBanner extends StatelessWidget {
+  const KenAmbianceBanner(
+      {super.key, required this.conversationId, required this.dark});
+  final String conversationId;
+  final bool dark;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Map<String, dynamic>?>(
+      stream: KenFeatures.instance.ambianceStream(conversationId),
+      builder: (context, snap) {
+        final id = snap.data?['ambiance_id']?.toString();
+        final exp =
+            DateTime.tryParse(snap.data?['expires_at']?.toString() ?? '');
+        if (id == null || exp == null) return const SizedBox.shrink();
+        final label = switch (id) {
+          'pluie' => _tr('🌧️ Pluie', '🌧️ Lapli', '🌧️ Rain', '🌧️ Lluvia'),
+          'nuit_etoilee' =>
+            _tr('✨ Étoiles', '✨ Zetwal', '✨ Stars', '✨ Estrellas'),
+          'fete' =>
+            _tr('🎉 Confettis', '🎉 Konfeti', '🎉 Confetti', '🎉 Confeti'),
+          'golden_hour' => _tr('🌅 Heure dorée', '🌅 Lè lò',
+              '🌅 Golden Hour', '🌅 Hora dorada'),
+          'rose' => _tr('🌸 Rose', '🌸 Woz', '🌸 Pink', '🌸 Rosa'),
+          'neige' => _tr('❄️ Neige', '❄️ Nèj', '❄️ Snow', '❄️ Nieve'),
+          'ocean' => _tr('🌊 Océan', '🌊 Oseyan', '🌊 Ocean', '🌊 Océano'),
+          'foret' => _tr('🌿 Forêt', '🌿 Forè', '🌿 Forest', '🌿 Bosque'),
+          _ => kenAmbianceName(),
+        };
+        return Container(
+          margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+          padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFF3B82F6).withValues(alpha: dark ? .18 : .12),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+                color: const Color(0xFF3B82F6).withValues(alpha: .4)),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                '$label · ${kenAmbianceRemaining(exp, DateTime.now())}',
+                style: TextStyle(
+                    color: _fg(dark),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close_rounded, size: 19),
+              color: _fg(dark),
+              tooltip: _tr('Désactiver', 'Dezaktive', 'Disable', 'Desactivar'),
+              onPressed: () async {
+                try {
+                  await KenFeatures.instance.setAmbiance(conversationId, null);
+                } catch (e) {
+                  if (context.mounted) _snack(context, kenFeatureError(e));
+                }
+              },
+            ),
+          ]),
+        );
+      },
     );
   }
 }
@@ -2619,7 +2806,7 @@ class _KenAmbiancePainter extends CustomPainter {
   static final _seeds = () {
     final r = math.Random(509);
     return [
-      for (var i = 0; i < 26; i++)
+      for (var i = 0; i < 28; i++)
         (r.nextDouble(), r.nextDouble(), 0.5 + r.nextDouble())
     ];
   }();
@@ -2646,8 +2833,8 @@ class _KenAmbiancePainter extends CustomPainter {
               Offset(x, y),
               Offset(x - 3, y + 14),
               Paint()
-                ..color = const Color(0xFF60A5FA).withValues(alpha: .55)
-                ..strokeWidth = 1.6
+                ..color = const Color(0xFF3B82F6).withValues(alpha: .8)
+                ..strokeWidth = 2.0
                 ..strokeCap = StrokeCap.round);
         case 'neige':
           canvas.drawCircle(Offset(sx * size.width + sway, fall * size.height),
@@ -2667,7 +2854,7 @@ class _KenAmbiancePainter extends CustomPainter {
           canvas.rotate(math.sin((t + sx) * math.pi * 2) * .8);
           canvas.drawOval(
               Rect.fromCenter(center: Offset.zero, width: 10, height: 6),
-              Paint()..color = const Color(0xFFF472B6).withValues(alpha: .7));
+              Paint()..color = const Color(0xFFEC4899).withValues(alpha: .85));
           canvas.restore();
         case 'foret':
           canvas.save();
@@ -2683,7 +2870,7 @@ class _KenAmbiancePainter extends CustomPainter {
               Offset(sx * size.width + sway * .5, rise * size.height),
               2.6 * sp,
               Paint()
-                ..color = const Color(0xFF22D3EE).withValues(alpha: .5)
+                ..color = const Color(0xFF06B6D4).withValues(alpha: .75)
                 ..style = PaintingStyle.stroke
                 ..strokeWidth = 1.2);
         case 'golden_hour':
@@ -2693,7 +2880,7 @@ class _KenAmbiancePainter extends CustomPainter {
               Offset(sx * size.width + sway * .4, fall * size.height),
               3 * sp,
               Paint()
-                ..color = const Color(0xFFF5B841).withValues(alpha: .55 * tw));
+                ..color = const Color(0xFFF5B841).withValues(alpha: .85 * tw));
         default: // nuit_etoilee
           final tw =
               .3 + .7 * (0.5 + 0.5 * math.sin((t * 2 + sx * 9) * math.pi * 2));
@@ -2944,6 +3131,209 @@ String kenAuraLabel(String? id) => switch (id) {
       _ => _tr('Choisir ton aura', 'Chwazi aura w', 'Choose your aura',
           'Elige tu aura'),
     };
+
+/// Non fonksyon Travay C yo nan lang aktif la (zero melanj):
+/// fransè = 100% fransè, kreyòl = 100% kreyòl.
+String kenScratchName() => _tr('Gratter pour voir', 'Gratter pou wè',
+    'Scratch to reveal', 'Raspa para ver');
+String kenLetterName() => _tr('Lettre qui Respire', 'Lèt ki Respire',
+    'Breathing Letter', 'Carta que Respira');
+String kenPromiseName() => _tr('Carte Promesse', 'Kat Pwomès',
+    'Promise Card', 'Tarjeta Promesa');
+String kenChecklistName() => _tr('Liste à Cocher Live', 'Lis a Koche Live',
+    'Live Checklist', 'Lista en Vivo');
+String kenAmbianceName() =>
+    _tr('Ambiance 24h', 'Anbyans 24h', '24h Ambiance', 'Ambiente 24h');
+String kenTimelineName() => _tr('Chronologie', 'Kwonoloji', 'Timeline',
+    'Cronología');
+String kenGoldenName() =>
+    _tr('Moments Or', 'Moman Lò', 'Golden Moments', 'Momentos de Oro');
+
+/// Badj fèmen klikab: mennen itilizatè a sou Akèy/Discussions.
+final kenGoHomeNotifier = ValueNotifier<int>(0);
+
+/// Bag Aura lumineux 2.5-3px ki respire dousman toutotou yon sèk.
+class KenAuraRing extends StatefulWidget {
+  const KenAuraRing(
+      {super.key, required this.colors, required this.child, this.width = 2.8});
+  final List<Color>? colors;
+  final Widget child;
+  final double width;
+  @override
+  State<KenAuraRing> createState() => _KenAuraRingState();
+}
+
+class _KenAuraRingState extends State<KenAuraRing>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 2800));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.colors == null || kenAnimationsDisabled(context)) {
+      _c.stop();
+      _c.value = .5;
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = widget.colors;
+    if (colors == null) return widget.child;
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, child) {
+        final v = Curves.easeInOut.transform(_c.value);
+        return Container(
+          padding: EdgeInsets.all(widget.width),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+                colors: colors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight),
+            boxShadow: [
+              BoxShadow(
+                  color: colors.first.withValues(alpha: .28 + .30 * v),
+                  blurRadius: 10 + 8 * v,
+                  spreadRadius: .5),
+            ],
+          ),
+          child: child,
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Carousel foto 1-3 ANNDAN sèk won an (110px): slide, pwen fen
+/// 5px (aktif 14px pill koulè Aura), tape = plen ekran Hero + 1/3.
+/// Placeholder opak: pa janm bwat koulè vid pandan chajman/echèk.
+class KenRoundPhotoCarousel extends StatefulWidget {
+  const KenRoundPhotoCarousel(
+      {super.key,
+      required this.urls,
+      required this.dark,
+      required this.name,
+      this.auraColors,
+      this.size = 110});
+  final List<String> urls;
+  final bool dark;
+  final String name;
+  final List<Color>? auraColors;
+  final double size;
+  @override
+  State<KenRoundPhotoCarousel> createState() => _KenRoundPhotoCarouselState();
+}
+
+class _KenRoundPhotoCarouselState extends State<KenRoundPhotoCarousel> {
+  final _ctrl = PageController();
+  int _page = 0;
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Widget _placeholder() => Container(
+        width: widget.size,
+        height: widget.size,
+        color: widget.dark ? const Color(0xFF2A343E) : const Color(0xFFDFE5E9),
+        alignment: Alignment.center,
+        child: Icon(Icons.person_rounded,
+            size: widget.size * .48,
+            color: widget.dark
+                ? const Color(0xFF9AA8B5)
+                : const Color(0xFF8A9BA5)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final urls = widget.urls.where((u) => u.isNotEmpty).take(3).toList();
+    if (urls.isEmpty) return _placeholder();
+    final dot = widget.auraColors?.first ?? _blue;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      KenAuraRing(
+        colors: widget.auraColors,
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: ClipOval(
+            child: PageView.builder(
+              controller: _ctrl,
+              itemCount: urls.length,
+              onPageChanged: (i) => setState(() => _page = i),
+              itemBuilder: (context, i) => GestureDetector(
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                        backgroundColor: Colors.black,
+                        appBar: AppBar(
+                            backgroundColor: Colors.black,
+                            foregroundColor: Colors.white,
+                            title: Text(widget.name),
+                            actions: [
+                              if (urls.length > 1)
+                                Center(
+                                    child: Padding(
+                                        padding:
+                                            const EdgeInsets.only(right: 18),
+                                        child: Text('${i + 1}/${urls.length}',
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.w700))))
+                            ]),
+                        body: Center(
+                            child: Hero(
+                                tag: 'ken-photo-${urls[i]}',
+                                child: CachedNetImage(
+                                    url: urls[i],
+                                    fit: BoxFit.contain,
+                                    permanent: true,
+                                    placeholder: _placeholder(),
+                                    errorWidget: _placeholder())))))),
+                child: Hero(
+                    tag: 'ken-photo-${urls[i]}',
+                    child: CachedNetImage(
+                        url: urls[i],
+                        fit: BoxFit.cover,
+                        width: widget.size,
+                        height: widget.size,
+                        permanent: true,
+                        placeholder: _placeholder(),
+                        errorWidget: _placeholder())),
+              ),
+            ),
+          ),
+        ),
+      ),
+      if (urls.length > 1)
+        Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var i = 0; i < urls.length; i++)
+                AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                    width: i == _page ? 14 : 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(99),
+                        color: i == _page
+                            ? dot
+                            : _sub(widget.dark).withValues(alpha: .4))),
+            ])),
+    ]);
+  }
+}
 
 class KenBioText extends StatelessWidget {
   const KenBioText({super.key, required this.bio, required this.dark});
@@ -3347,14 +3737,14 @@ class KenUniverseSection extends StatelessWidget {
       ),
       'lettre': (
         _tr('💌 Lettre', '💌 Lèt', '💌 Letter', '💌 Carta'),
-        _tr('Envoyer une Lèt ki Respire', 'Voye yon Lèt ki Respire',
-            'Send a Lèt ki Respire', 'Enviar una Lèt ki Respire')
+        _tr('Envoyer une ${kenLetterName()}', 'Voye yon ${kenLetterName()}',
+            'Send a ${kenLetterName()}', 'Enviar una ${kenLetterName()}')
       ),
       'promesse_tenue': (
         _tr('🤝 Promesse tenue', '🤝 Pwomès kenbe', '🤝 Promise kept',
             '🤝 Promesa cumplida'),
-        _tr('Tenir une Kat Pwomès', 'Kenbe yon Kat Pwomès',
-            'Keep a Kat Pwomès', 'Cumplir una Kat Pwomès')
+        _tr('Tenir une ${kenPromiseName()}', 'Kenbe yon ${kenPromiseName()}',
+            'Keep a ${kenPromiseName()}', 'Cumplir una ${kenPromiseName()}')
       ),
       'streak_7': (
         _tr('🔥 7 jours', '🔥 7 jou', '🔥 7 days', '🔥 7 días'),
@@ -3363,9 +3753,9 @@ class KenUniverseSection extends StatelessWidget {
             '7 días seguidos con un amigo')
       ),
       'moment_or': (
-        '⭐ Moment Or',
-        _tr('Marquer un Moment Or', 'Make yon Moment Or', 'Mark a Moment Or',
-            'Marcar un Moment Or')
+        '⭐ ${kenGoldenName()}',
+        _tr('Marquer un ${kenGoldenName()}', 'Make yon ${kenGoldenName()}', 'Mark a ${kenGoldenName()}',
+            'Marcar un ${kenGoldenName()}')
       ),
     };
     await _sheet<void>(
@@ -3392,9 +3782,94 @@ class KenUniverseSection extends StatelessWidget {
                             final owned = (snap.data ?? const [])
                                 .map((r) => r['badge_id'].toString())
                                 .toSet();
+                            final done =
+                                catalog.keys.where(owned.contains).length;
+                            final actions = <String, String>{
+                              'premier_moment': _tr(
+                                  'Choisis une discussion → + → ${kenScratchName()}',
+                                  'Chwazi yon diskisyon → + → ${kenScratchName()}',
+                                  'Pick a chat → + → ${kenScratchName()}',
+                                  'Elige un chat → + → ${kenScratchName()}'),
+                              'lettre': _tr(
+                                  'Choisis une discussion → + → ${kenLetterName()}',
+                                  'Chwazi yon diskisyon → + → ${kenLetterName()}',
+                                  'Pick a chat → + → ${kenLetterName()}',
+                                  'Elige un chat → + → ${kenLetterName()}'),
+                              'promesse_tenue': _tr(
+                                  'Choisis une discussion → + → ${kenPromiseName()}',
+                                  'Chwazi yon diskisyon → + → ${kenPromiseName()}',
+                                  'Pick a chat → + → ${kenPromiseName()}',
+                                  'Elige un chat → + → ${kenPromiseName()}'),
+                              'streak_7': _tr(
+                                  'Écris à un ami 7 jours de suite',
+                                  'Ekri yon zanmi 7 jou youn apre lòt',
+                                  'Message a friend 7 days in a row',
+                                  'Escribe a un amigo 7 días seguidos'),
+                              'moment_or': _tr(
+                                  'Appui long sur un message → ${kenGoldenName()}',
+                                  'Peze lontan sou yon mesaj → ${kenGoldenName()}',
+                                  'Long-press a message → ${kenGoldenName()}',
+                                  'Mantén pulsado un mensaje → ${kenGoldenName()}'),
+                            };
                             return Column(children: [
+                              Row(children: [
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(99),
+                                    child: LinearProgressIndicator(
+                                      value: done / catalog.length,
+                                      minHeight: 8,
+                                      backgroundColor:
+                                          _sub(dark).withValues(alpha: .25),
+                                      color: const Color(0xFFF59E0B),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text('$done / ${catalog.length}',
+                                    style: TextStyle(
+                                        color: _fg(dark),
+                                        fontWeight: FontWeight.w800)),
+                              ]),
+                              const SizedBox(height: 8),
+                              if (done == catalog.length)
+                                Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(colors: [
+                                      Color(0xFFF5B841),
+                                      Color(0xFFF59E0B)
+                                    ]),
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Text(
+                                    _tr(
+                                        '⭐ 5/5 — Aura Prestige débloquée sur ta carte !',
+                                        '⭐ 5/5 — Aura Prestige debloke sou kat ou a !',
+                                        '⭐ 5/5 — Prestige Aura unlocked on your card!',
+                                        '⭐ 5/5 — ¡Aura Prestige desbloqueada en tu tarjeta!'),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800),
+                                  ),
+                                ),
                               for (final e in catalog.entries)
                                 ListTile(
+                                    onTap: owned.contains(e.key)
+                                        ? null
+                                        : () {
+                                            // Aksyon dirèk: Akèy/Discussions
+                                            // + endis klè pou fè badj la.
+                                            Navigator.pop(ctx);
+                                            kenGoHomeNotifier.value++;
+                                            _snack(
+                                                context,
+                                                actions[e.key] ??
+                                                    e.value.$2);
+                                          },
                                     leading: CircleAvatar(
                                         backgroundColor: (owned.contains(e.key)
                                                 ? const Color(0xFFF59E0B)

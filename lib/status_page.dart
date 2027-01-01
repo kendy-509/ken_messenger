@@ -25,6 +25,7 @@ import 'r2_media_service.dart';
 import 'chat_page.dart';
 import 'emoji_3d.dart';
 import 'chat_service.dart';
+import 'ken_features.dart';
 import 'vibe_widgets.dart';
 
 /// Pati STATUT la: sèk yo anlè Akèy la, kreyasyon (tèks ak 6 background,
@@ -490,9 +491,14 @@ class _OwnCircleState extends State<_OwnCircle> {
                                 color: failed.isNotEmpty && !publishing
                                     ? const Color(0xFFE5484D)
                                     : group == null && !publishing
-                                        ? (dark
-                                            ? const Color(0xFF3A3A42)
-                                            : const Color(0xFFD8D8DE))
+                                        // Pa gen statut: bag Aura pa w la;
+                                        // statut aktif = priyorite lò/ble.
+                                        ? (kenAuraColors[profile?['aura_id']
+                                                    ?.toString()]
+                                                ?.first ??
+                                            (dark
+                                                ? const Color(0xFF3A3A42)
+                                                : const Color(0xFFD8D8DE)))
                                         : (AdminService.instance.iAmAdmin
                                             ? adminGold
                                             : _blue),

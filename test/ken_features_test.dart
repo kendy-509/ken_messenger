@@ -24,9 +24,9 @@ void main() {
 
   test('aperçu nouvo kind yo pa janm JSON brit', () {
     expect(kenKindPreview('scratch', '{"v":1,"text":"sekre"}'),
-        '✨ Gratter pou wè');
+        '✨ Gratter pour voir');
     expect(kenKindPreview('letter', '{"v":1,"text":"bonjou"}'),
-        '💌 Lèt ki Respire');
+        '💌 Lettre qui Respire');
     expect(kenKindPreview('promise', '{"v":1,"title":"M ap vini"}'),
         '🤝 Promesse : M ap vini');
     expect(kenKindPreview('checklist', '{"v":1,"title":"Mache"}'),

@@ -445,6 +445,7 @@ class ConversationSummary {
     this.pinned = false,
     this.deleted = false,
     this.otherIsAdmin = false,
+    this.otherAuraId,
   });
 
   final String conversationId;
@@ -465,6 +466,9 @@ class ConversationSummary {
   /// Lòt moun lan se admin vre sou sèvè a (badj + tit Admin).
   final bool otherIsAdmin;
 
+  /// Aura kontak la (bag 2px Discussions), si l chwazi youn.
+  final String? otherAuraId;
+
   ConversationSummary withLastMessage(ChatMessage message) {
     return ConversationSummary(
       conversationId: conversationId,
@@ -479,6 +483,7 @@ class ConversationSummary {
       pinned: pinned,
       deleted: false,
       otherIsAdmin: otherIsAdmin,
+      otherAuraId: otherAuraId,
     );
   }
 
@@ -496,6 +501,7 @@ class ConversationSummary {
       pinned: pinned,
       deleted: deleted,
       otherIsAdmin: otherIsAdmin,
+      otherAuraId: otherAuraId,
     );
   }
 
@@ -505,6 +511,7 @@ class ConversationSummary {
         'other_name': otherName,
         'other_phone': otherPhone,
         'other_photo_url': otherPhotoUrl,
+        'other_aura_id': otherAuraId,
         'last_message': lastMessage?.toRow(),
         'unread_count': unreadCount,
         'last_message_at': lastMessageAt.toUtc().toIso8601String(),
@@ -522,6 +529,7 @@ class ConversationSummary {
       otherName: json['other_name']?.toString() ?? '',
       otherPhone: json['other_phone']?.toString() ?? '',
       otherPhotoUrl: json['other_photo_url']?.toString(),
+      otherAuraId: json['other_aura_id']?.toString(),
       lastMessage: last is Map
           ? ChatMessage.fromRow(Map<String, dynamic>.from(last))
           : null,
@@ -545,6 +553,8 @@ extension ConversationSummaryCopy on ConversationSummary {
     bool? deleted,
     String? otherName,
     String? otherPhotoUrl,
+    String? otherAuraId,
+    bool clearOtherAuraId = false,
     bool? otherIsAdmin,
   }) {
     return ConversationSummary(
@@ -553,6 +563,7 @@ extension ConversationSummaryCopy on ConversationSummary {
       otherName: otherName ?? this.otherName,
       otherPhone: otherPhone,
       otherPhotoUrl: otherPhotoUrl ?? this.otherPhotoUrl,
+      otherAuraId: clearOtherAuraId ? null : (otherAuraId ?? this.otherAuraId),
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,
       lastMessageAt: lastMessage?.createdAt ?? lastMessageAt,
@@ -595,6 +606,7 @@ bool summariesVisiblyEqual(
         x.otherName != y.otherName ||
         x.otherPhone != y.otherPhone ||
         x.otherPhotoUrl != y.otherPhotoUrl ||
+        x.otherAuraId != y.otherAuraId ||
         x.unreadCount != y.unreadCount ||
         x.archived != y.archived ||
         x.pinned != y.pinned ||
@@ -756,6 +768,7 @@ List<ConversationSummary> buildSummaries({
         otherName: resolvedOtherName,
         otherPhone: otherPhone,
         otherPhotoUrl: profile?['photo_url']?.toString(),
+        otherAuraId: profile?['aura_id']?.toString(),
         lastMessage: messages.isEmpty ? null : messages.last,
         unreadCount: unread,
         lastMessageAt: lastAt,
@@ -1906,11 +1919,15 @@ class ChatService {
           () {
             final photo = row['photo_url']?.toString();
             final name = row['display_name']?.toString();
+            final aura = row['aura_id']?.toString();
             if ((photo != null && photo != s.otherPhotoUrl) ||
+                aura != s.otherAuraId ||
                 (name != null && name.isNotEmpty && name != s.otherName)) {
               changed = true;
               return s.copyWith(
                 otherPhotoUrl: photo ?? s.otherPhotoUrl,
+                otherAuraId: aura,
+                clearOtherAuraId: aura == null,
                 otherName:
                     (name != null && name.isNotEmpty) ? name : s.otherName,
               );
@@ -2179,6 +2196,26 @@ class ChatService {
               .select('id, phone, photo_url')
               .inFilter('id', otherIds),
         ]).timeout(const Duration(seconds: 15));
+        if (closed) return;
+        // Aura kontak yo (bag Discussions): rekèt apa pwoteje, si
+        // kolòn nan poko la lis la kontinye nòmalman san bag.
+        try {
+          final auraRows = await _client
+              .from('profiles')
+              .select('id, aura_id')
+              .inFilter('id', otherIds)
+              .timeout(const Duration(seconds: 8));
+          final byId = <String, Map<String, dynamic>>{
+            for (final p in details[1]
+                .map((e) => Map<String, dynamic>.from(e as Map)))
+              p['id'].toString(): p,
+          };
+          for (final r in auraRows) {
+            final row = Map<String, dynamic>.from(r as Map);
+            byId[row['id'].toString()]?['aura_id'] = row['aura_id'];
+          }
+          details[1] = byId.values.toList();
+        } catch (_) {}
         if (closed) return;
         unawaited(AdminService.instance.loadAdminIds());
         final summaries = buildSummaries(

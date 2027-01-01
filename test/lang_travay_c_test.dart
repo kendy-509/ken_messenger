@@ -48,9 +48,9 @@ void main() {
       AppSettings.instance.language.value = lang;
       expect(kenKindPreview('promise', '{"title":"M ap vini"}'), promise[lang]);
       expect(kenKindPreview('checklist', '{"title":"Mache"}'), checklist[lang]);
-      // Non mak yo rete menm jan tout lang.
-      expect(kenKindPreview('scratch', '{}'), '✨ Gratter pou wè');
-      expect(kenKindPreview('letter', '{}'), '💌 Lèt ki Respire');
+      // Non fonksyon yo swiv lang la (zero melanj).
+      expect(kenKindPreview('scratch', '{}'), '✨ ${kenScratchName()}');
+      expect(kenKindPreview('letter', '{}'), '💌 ${kenLetterName()}');
       expect(kenAuraLabel('rose'), rose[lang]);
       expect(kenAuraLabel('violet'), isNot('violet'));
       expect(kenAnniversaryLabel(24, 12), label[lang]);
@@ -92,12 +92,12 @@ void main() {
       expect(find.text(pending), findsOneWidget, reason: lang);
       expect(find.text(empty), findsOneWidget, reason: lang);
       expect(find.text(add), findsOneWidget, reason: lang);
-      // Non mak la rete.
-      expect(find.text('🤝 Kat Pwomès'), findsOneWidget, reason: lang);
+      expect(find.text('🤝 ${kenPromiseName()}'), findsOneWidget,
+          reason: lang);
     }
   });
 
-  testWidgets('fèy Moments: tit + deskripsyon tradui, non mak rete',
+  testWidgets('fèy Moments: tit + deskripsyon tradui, zero melanj',
       (tester) async {
     const expected = {
       'ht': ('✨ Moman & plis', 'Moman pou viv a de', 'Pin sou Foto'),
@@ -125,15 +125,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(e.value.$1), findsOneWidget, reason: e.key);
       expect(find.text(e.value.$2), findsOneWidget, reason: e.key);
-      expect(find.text('Gratter pou wè'), findsOneWidget, reason: e.key);
-      expect(find.text('Lèt ki Respire'), findsOneWidget, reason: e.key);
-      expect(find.text('Kat Pwomès'), findsOneWidget, reason: e.key);
-      expect(find.text('Lis a Koche Live'), findsOneWidget, reason: e.key);
+      expect(find.text(kenScratchName()), findsOneWidget, reason: e.key);
+      expect(find.text(kenLetterName()), findsOneWidget, reason: e.key);
+      expect(find.text(kenPromiseName()), findsOneWidget, reason: e.key);
+      expect(find.text(kenChecklistName()), findsOneWidget, reason: e.key);
       await tester.scrollUntilVisible(find.text(e.value.$3), 120,
           scrollable: find.byType(Scrollable).first);
       expect(find.text(e.value.$3), findsOneWidget, reason: e.key);
-      expect(find.text('Moments Or'), findsOneWidget, reason: e.key);
-      expect(find.text('Anbyans 24h'), findsOneWidget, reason: e.key);
+      expect(find.text(kenGoldenName()), findsOneWidget, reason: e.key);
+      expect(find.text(kenAmbianceName()), findsOneWidget, reason: e.key);
       // Fèmen fèy la anvan pwochen lang la.
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();

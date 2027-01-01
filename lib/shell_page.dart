@@ -72,6 +72,7 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     SalonService.instance.startGlobal();
     VibeService.instance.start();
     _checkBanned();
+    kenGoHomeNotifier.addListener(_goHome);
     PushService.instance.init(
       onOpenChat: (data) async {
         if (!mounted) return;
@@ -165,8 +166,13 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     }
   }
 
+  void _goHome() {
+    if (mounted && _tab != 0) setState(() => _tab = 0);
+  }
+
   @override
   void dispose() {
+    kenGoHomeNotifier.removeListener(_goHome);
     WidgetsBinding.instance.removeObserver(this);
     CallService.instance.stopListening();
     ChatService.instance.stopGlobal();
@@ -1574,6 +1580,7 @@ class _HomeTabState extends State<_HomeTab> {
           ? tickState(summary.lastMessage!)
           : null,
       pinned: summary.pinned,
+      auraId: summary.otherAuraId,
       isAdmin: summary.otherIsAdmin,
       onTileTap: selecting
           ? () => _toggleSelected(summary.conversationId)

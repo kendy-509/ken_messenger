@@ -837,6 +837,19 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                   ChoiceChip(
                     label: Text(kenTr4('Aucune', 'Okenn', 'None', 'Ninguno')),
                     selected: _auraId == null,
+                    backgroundColor:
+                        dark ? const Color(0xFF232329) : Colors.white,
+                    selectedColor: const Color(0xFF111114),
+                    side: BorderSide(
+                        color: dark
+                            ? const Color(0xFF3A3A42)
+                            : const Color(0xFFD8D8DE)),
+                    labelStyle: TextStyle(
+                        color: _auraId == null
+                            ? Colors.white
+                            : (dark ? Colors.white : const Color(0xFF111114)),
+                        fontWeight: FontWeight.w700),
+                    showCheckmark: false,
                     onSelected:
                         _loading ? null : (_) => setState(() => _auraId = null),
                   ),
@@ -852,16 +865,38 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                       ),
                       label: Text(kenAuraLabel(e.key)),
                       selected: _auraId == e.key,
+                      // Clair: pil pa chwazi yo klè/outline, pa nwa;
+                      // sèlman chwazi a plen ak koulè Aura a + chèk blan.
+                      backgroundColor:
+                          dark ? const Color(0xFF232329) : Colors.white,
+                      selectedColor: e.value.last,
+                      side: BorderSide(
+                          color: _auraId == e.key
+                              ? e.value.last
+                              : (dark
+                                  ? const Color(0xFF3A3A42)
+                                  : const Color(0xFFD8D8DE))),
+                      labelStyle: TextStyle(
+                          color: _auraId == e.key
+                              ? Colors.white
+                              : (dark
+                                  ? Colors.white
+                                  : const Color(0xFF111114)),
+                          fontWeight: FontWeight.w700),
+                      checkmarkColor: Colors.white,
                       onSelected: _loading
                           ? null
                           : (_) => setState(() => _auraId = e.key),
                     ),
                 ],
               ),
-              _editLabel('Photos de profil (${triptych.length}/3)'),
+              _editLabel('${kenTr4('Photos de profil', 'Foto pwofil', 'Profile photos', 'Fotos de perfil')} (${triptych.length}/3)'),
               Text(
-                '2 ou 3 photos : carrousel sur ta carte. '
-                '1 seule : avatar normal.',
+                kenTr4(
+                    '2 ou 3 photos : carrousel dans ton avatar rond. 1 seule : avatar normal.',
+                    '2 oswa 3 foto: carousel nan avatar won ou a. 1 sèl: avatar nòmal.',
+                    '2 or 3 photos: carousel in your round avatar. 1 only: normal avatar.',
+                    '2 o 3 fotos: carrusel en tu avatar redondo. 1 sola: avatar normal.'),
                 style: TextStyle(fontSize: 13.5, height: 1.35, color: sub),
               ),
               const SizedBox(height: 12),

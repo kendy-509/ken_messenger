@@ -469,6 +469,7 @@ class PersonTile extends StatelessWidget {
     this.discussionRow = false,
     this.heroTag,
     this.tickState,
+    this.auraId,
   });
 
   final bool dark;
@@ -518,6 +519,9 @@ class PersonTile extends StatelessWidget {
   /// ✓✓ gri resevwa, ✓✓ ble li), menm lojik ak chat la.
   /// Null = dènye mesaj la pa pou mwen, pa gen coches.
   final TickState? tickState;
+
+  /// Bag Aura 2px sou avatar Discussions la (si aura chwazi).
+  final String? auraId;
 
   @override
   Widget build(BuildContext context) {
@@ -584,24 +588,28 @@ class PersonTile extends StatelessWidget {
                   ),
                 ),
               ),
-              child: heroTag == null
-                  ? PersonAvatar(
-                      name: cleanName,
-                      radius: 27,
-                      photoUrl: photoUrl,
-                      openOnTap: true,
-                      showPersonIcon: isSameAsPhone,
-                    )
-                  : Hero(
-                      tag: heroTag!,
-                      child: PersonAvatar(
+              child: KenAuraRing(
+                colors: kenAuraColors[auraId],
+                width: 2,
+                child: heroTag == null
+                    ? PersonAvatar(
                         name: cleanName,
                         radius: 27,
                         photoUrl: photoUrl,
                         openOnTap: true,
                         showPersonIcon: isSameAsPhone,
+                      )
+                    : Hero(
+                        tag: heroTag!,
+                        child: PersonAvatar(
+                          name: cleanName,
+                          radius: 27,
+                          photoUrl: photoUrl,
+                          openOnTap: true,
+                          showPersonIcon: isSameAsPhone,
+                        ),
                       ),
-                    ),
+              ),
             ),
             SizedBox(width: discussionRow ? 16 : 14),
             Expanded(
@@ -2465,7 +2473,6 @@ class KenIdentityCard extends StatelessWidget {
     final bio = (profile?['bio']?.toString() ?? '').trim();
     final auraId = profile?['aura_id']?.toString();
     final auraColors = kenAuraColors[auraId];
-    final ring = auraColors ?? const [Color(0xFF2F7CF6), Color(0xFF8B7CF0)];
     final triptych = ((profile?['triptych_urls'] as List?) ?? const [])
         .map((e) => e.toString())
         .where((u) => u.isNotEmpty)
@@ -2475,13 +2482,15 @@ class KenIdentityCard extends StatelessWidget {
     final bMonth = (profile?['birthday_month'] as num?)?.toInt();
     final daysUntil = kenBirthdayDaysUntil(bDay, bMonth);
     final soon = daysUntil != null && daysUntil <= 3;
-    final glow = BoxShadow(
-      color: ring.first.withValues(alpha: auraColors == null ? 0.25 : 0.55),
-      blurRadius: 18,
-      spreadRadius: 1,
-    );
+    final meta = <String>[
+      if (daysUntil != null)
+        AppSettings.instance.language.value == 'en'
+            ? '🎂 ${_kenMonthName(bMonth!)} $bDay'
+            : '🎂 $bDay ${_kenMonthName(bMonth!)}',
+      if (auraColors != null) 'Aura ${kenAuraLabel(auraId)}',
+    ];
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
       decoration: BoxDecoration(
         color: dark ? const Color(0xFF17171B) : Colors.white,
         borderRadius: BorderRadius.circular(28),
@@ -2497,16 +2506,11 @@ class KenIdentityCard extends StatelessWidget {
         children: [
           if (headerActions != null)
             Align(alignment: Alignment.centerRight, child: headerActions),
+          // Avatar WON 110px: PageView anndan sèk la si 2-3 foto,
+          // sinon avatar nòmal la; bag Aura 2.8px ki respire.
           if (triptych.length >= 2)
-            Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(23),
-                gradient: LinearGradient(colors: ring),
-                boxShadow: [glow],
-              ),
-              child: KenPhotoCarousel(urls: triptych, dark: dark),
-            )
+            KenRoundPhotoCarousel(
+                urls: triptych, dark: dark, name: name, auraColors: auraColors)
           else
             GestureDetector(
               onTap: photoUrl == null || photoUrl!.isEmpty
@@ -2521,25 +2525,12 @@ class KenIdentityCard extends StatelessWidget {
                           ),
                         ),
                       ),
-              child: Container(
-                padding: const EdgeInsets.all(3.5),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: ring,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  boxShadow: [glow],
-                ),
-                child: PersonAvatar(
-                  name: name,
-                  radius: 44,
-                  photoUrl: photoUrl,
-                ),
+              child: KenAuraRing(
+                colors: auraColors,
+                child: PersonAvatar(name: name, radius: 55, photoUrl: photoUrl),
               ),
             ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           LiveAdminNameRow(
             userId: userId,
             name: name,
@@ -2548,7 +2539,7 @@ class KenIdentityCard extends StatelessWidget {
             showTitle: false,
             style: TextStyle(
               fontFamily: 'serif',
-              fontSize: 23,
+              fontSize: 22,
               fontWeight: FontWeight.w800,
               color: p.fg,
             ),
@@ -2558,73 +2549,42 @@ class KenIdentityCard extends StatelessWidget {
             builder: (context, adminIds, _) =>
                 userId != null && adminIds.contains(userId)
                     ? Padding(
-                        padding: const EdgeInsets.only(top: 3),
+                        padding: const EdgeInsets.only(top: 2),
                         child: Text(
                           t('founderAdmin'),
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: adminBlue,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: p.sub,
                           ),
                         ),
                       )
                     : const SizedBox.shrink(),
           ),
-          if (auraColors != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    ring.first.withValues(alpha: dark ? 0.30 : 0.16),
-                    ring.last.withValues(alpha: dark ? 0.30 : 0.16),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '✨ Aura ${kenAuraLabel(auraId)}',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: p.fg,
-                ),
-              ),
-            ),
-          ],
           if (bio.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               bio,
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: 'serif',
-                fontStyle: FontStyle.italic,
-                fontSize: 15.5,
-                height: 1.35,
-                color: p.fg,
-              ),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 15, height: 1.35, color: p.fg),
             ),
           ],
-          if (daysUntil != null) ...[
-            const SizedBox(height: 10),
+          if (meta.isNotEmpty || soon) ...[
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 6,
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  AppSettings.instance.language.value == 'en'
-                      ? '🎂 ${_kenMonthName(bMonth!)} $bDay'
-                      : '🎂 $bDay ${_kenMonthName(bMonth!)}',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: p.sub,
-                  ),
-                ),
+                if (meta.isNotEmpty)
+                  Text(meta.join('  •  '),
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.sub)),
                 if (soon)
                   Container(
                     padding:
@@ -2637,11 +2597,43 @@ class KenIdentityCard extends StatelessWidget {
                     child: Text(
                       '🎂 ${_kenTr('Bientôt', 'Byento', 'Soon', 'Pronto')}',
                       style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: p.fg,
-                      ),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg),
                     ),
+                  ),
+                // Rekonpans prestige 5/5 badj (lokal, san nouvo tab).
+                if (userId != null && userId!.isNotEmpty)
+                  StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: KenFeatures.instance.badgesStream(userId!),
+                    builder: (context, snap) {
+                      final owned = (snap.data ?? const [])
+                          .map((r) => r['badge_id'].toString())
+                          .toSet();
+                      const all = {
+                        'premier_moment', 'lettre', 'promesse_tenue',
+                        'streak_7', 'moment_or'
+                      };
+                      if (!owned.containsAll(all)) {
+                        return const SizedBox.shrink();
+                      }
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: [
+                            Color(0xFFF5B841),
+                            Color(0xFFF59E0B)
+                          ]),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text('⭐ 5/5',
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white)),
+                      );
+                    },
                   ),
               ],
             ),
@@ -2649,55 +2641,49 @@ class KenIdentityCard extends StatelessWidget {
           if (extraBelowName != null) extraBelowName!,
           if (subtitle != null && subtitle!.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: dark ? const Color(0xFF0B0B0D) : const Color(0xFFF6F6F8),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.phone_outlined, size: 15, color: p.sub),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      subtitle!,
+            GestureDetector(
+              onTap: () async {
+                await Clipboard.setData(ClipboardData(text: subtitle!));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(_kenTr(
+                          'Copié', 'Kopye', 'Copied', 'Copiado'))));
+                }
+              },
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.phone_outlined, size: 14, color: p.sub),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(subtitle!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: 'Roboto',
-                        color: p.sub,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: 'Roboto',
+                          color: p.sub)),
+                ),
+              ]),
             ),
           ],
           if (soon && onSendLetter != null) ...[
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: onSendLetter,
-                icon: const Icon(Icons.mail_rounded, size: 19),
-                label: Text(
-                  _kenTr('Envoyer une lettre', 'Voye yon lèt', 'Send a letter',
-                      'Enviar una carta'),
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w800),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFDB2777),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: onSendLetter,
+              icon: const Icon(Icons.mail_rounded, size: 18),
+              label: Text(
+                _kenTr('Envoyer une lettre', 'Voye yon lèt', 'Send a letter',
+                    'Enviar una carta'),
+                style:
+                    const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDB2777),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
             ),
           ],
@@ -3083,8 +3069,10 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
                         ),
                       ),
                     ),
+                    // Modifier le nom: kreyon AppBar la sifi (pa doublon);
+                    // ranje a rete sèlman pou anrejistre yon nouvo kontak.
+                    if (!hasSaved) ...[
                     const SizedBox(height: 14),
-                    // Modifye/Anrejistre apa nan pwòp kat li.
                     _Rise(
                       index: 2,
                       child: Container(
@@ -3105,6 +3093,7 @@ class _PersonProfilePageState extends State<PersonProfilePage> {
                         ),
                       ),
                     ),
+                    ],
                     if (hasSaved ||
                         (calleeId != null &&
                             calleeId != AdminService.instance.myId)) ...[

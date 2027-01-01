@@ -1497,10 +1497,20 @@ class _IntroPillState extends State<IntroPill> {
         return Padding(
           padding: const EdgeInsets.only(top: 10),
           child: ActionChip(
+            // Pil teinte dous, pa gwo blòk nwa epè.
+            backgroundColor: const Color(0xFF8B7CF0).withValues(alpha: .16),
+            side: BorderSide(
+                color: const Color(0xFF8B7CF0).withValues(alpha: .45)),
             avatar: Icon(
                 _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 18),
-            label: Text('0:0$secs · ${_t('introShort')}'),
+                size: 18,
+                color: const Color(0xFF7C3AED)),
+            label: Text('0:0$secs · ${_t('introShort')}',
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppSettings.instance.dark.value
+                        ? Colors.white
+                        : const Color(0xFF111114))),
             onPressed: () async {
               if (_playing) {
                 await _player.pause();

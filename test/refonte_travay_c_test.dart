@@ -16,7 +16,7 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
       expect(find.text('✨ Moments & plus'), findsOneWidget);
-      expect(find.text('Gratter pou wè'), findsOneWidget);
+      expect(find.text('Gratter pour voir'), findsOneWidget);
       final title = tester.widget<Text>(find.text('✨ Moments & plus'));
       expect(title.style!.color, dark ? Colors.white : const Color(0xFF111114));
       await tester.scrollUntilVisible(find.text('Pin sur Photo'), 120,

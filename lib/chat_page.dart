@@ -3083,6 +3083,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   if (!widget.support && convId != null)
                     KenAnniversaryBanner(
                         conversationId: convId, dark: widget.dark),
+                  if (!widget.support && convId != null)
+                    KenAmbianceBanner(
+                        conversationId: convId, dark: widget.dark),
                   // Pa gen pill streak pèmanan ankò (espas vètikal
                   // rekipere); sèlman selebrasyon 3 jou a, yon fwa.
                   if (!widget.support && convId != null)

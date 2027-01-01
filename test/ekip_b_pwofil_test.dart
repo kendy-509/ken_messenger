@@ -70,7 +70,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('Mwen renmen mizik ayisyen.'), findsOneWidget);
-    expect(find.text('✨ Aura Or'), findsOneWidget);
+    expect(find.textContaining('Aura Or'), findsOneWidget);
     expect(find.textContaining('gold'), findsNothing);
     expect(find.textContaining('🎂 Bientôt'), findsOneWidget);
     expect(find.text('Envoyer une lettre'), findsOneWidget);
