@@ -820,7 +820,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                   style: TextStyle(color: sub, fontSize: 17),
                   decoration: decoration(t('phone')),
                 ),
-              _editLabel('Bio'),
+              _editLabel(kenTr4('Bio', 'Byo', 'Bio', 'Biografía')),
               TextField(
                 controller: _bio,
                 minLines: 2,
@@ -956,7 +956,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
                                 Icon(Icons.add_photo_alternate_rounded,
                                     color: sub, size: 26),
                                 const SizedBox(height: 6),
-                                Text('Ajouter',
+                                Text(kenTr4('Ajouter', 'Ajoute', 'Add', 'Añadir'),
                                     style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
@@ -1034,7 +1034,7 @@ class _ManageProfilePageState extends State<ManageProfilePage>
               ),
               const SizedBox(height: 8),
               Text(
-                'Jour et mois seulement, sans année.',
+                kenTr4('Jour et mois seulement, sans année.', 'Jou ak mwa sèlman, san ane.', 'Day and month only, no year.', 'Solo día y mes, sin año.'),
                 style: TextStyle(fontSize: 13.5, color: sub),
               ),
               const SizedBox(height: 26),
@@ -1512,14 +1512,14 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.stretch,
                                         children: [
-                                          Text('👁️ Konfò Je',
+                                          Text(kenTr4('👁️ Confort des yeux', '👁️ Konfò Je', '👁️ Eye comfort', '👁️ Confort visual'),
                                               style: TextStyle(
                                                   fontFamily: 'serif',
                                                   fontSize: 20,
                                                   fontWeight: FontWeight.w800,
                                                   color: fg)),
                       const SizedBox(height: 14),
-                                          Text('Aperçu — Ken Messenger',
+                                          Text(kenTr4('Aperçu — Ken Messenger', 'Apèsi — Ken Messenger', 'Preview — Ken Messenger', 'Vista previa — Ken Messenger'),
                                               style: TextStyle(
                                                   color: fg,
                                                   fontSize: size,
@@ -1534,7 +1534,7 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
                                           FilledButton(
                                               onPressed: () =>
                                                   Navigator.pop(ctx, true),
-                                              child: const Text('Enregistrer')),
+                                              child: Text(kenTr4('Enregistrer', 'Anrejistre', 'Save', 'Guardar'))),
                     ])))));
               if (ok != true) return;
                     await AuthService.instance
@@ -1641,9 +1641,9 @@ class _ThemePageState extends State<ThemePage> with _SubPageMixin {
           children: [
             option(t('light'), false, Icons.light_mode_rounded),
             option(t('dark'), true, Icons.dark_mode_rounded),
-            _extraOption(context, '⬛ Vrai Noir OLED', 'oled'),
-            _extraOption(context, '👁️ Konfò Je', 'konfo'),
-            _extraOption(context, '🌅 Orè Otomatik', 'ore'),
+            _extraOption(context, kenTr4('⬛ Vrai Noir OLED', '⬛ Nwa OLED Vre', '⬛ True Black OLED', '⬛ Negro OLED real'), 'oled'),
+            _extraOption(context, kenTr4('👁️ Confort des yeux', '👁️ Konfò Je', '👁️ Eye comfort', '👁️ Confort visual'), 'konfo'),
+            _extraOption(context, kenTr4('🌅 Horaire automatique', '🌅 Orè Otomatik', '🌅 Automatic schedule', '🌅 Horario automático'), 'ore'),
           ],
         ),
       ),

@@ -2093,9 +2093,31 @@ class ChatService {
               .map((e) => Map<String, dynamic>.from(e as Map))
               .toList();
           final names = AuthService.instance.contactNamesNotifier.value;
-          final summaries = [
+          var summaries = [
             for (final row in list) _summaryFromRpcRow(row, names),
           ];
+          // Aura kontak yo: RPC a pa retounen aura_id — yon ti
+          // rekèt apa pwoteje, san li lis la kontinye nòmal.
+          if (isDirect && summaries.any((s) => s.otherAuraId == null)) {
+            try {
+              final auraRows = await _client
+                  .from('profiles')
+                  .select('id, aura_id')
+                  .inFilter('id',
+                      summaries.map((s) => s.otherId).toSet().toList())
+                  .timeout(const Duration(seconds: 6));
+              final auraById = <String, String?>{
+                for (final r in auraRows as List)
+                  (r as Map)['id'].toString(): r['aura_id']?.toString(),
+              };
+              summaries = [
+                for (final s in summaries)
+                  s.copyWith(otherAuraId: auraById[s.otherId]),
+              ];
+            } catch (_) {
+              // Kolòn aura_id poko la / offline: san bag, lis nòmal.
+            }
+          }
           sortSummaries(summaries);
           if (isDirect &&
               !shouldAcceptEmptySummaries(
@@ -2594,6 +2616,7 @@ class ChatService {
       ),
       otherPhone: phone,
       otherPhotoUrl: row['other_photo_url']?.toString(),
+      otherAuraId: row['other_aura_id']?.toString(),
       lastMessage: last,
       unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
       lastMessageAt: lastAt,

@@ -360,8 +360,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!mounted) return;
       if (!_lastMessages.any((m) => m.id == messageId)) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Message introuvable dans l’historique')),
+          SnackBar(
+              content: Text(kenTr4('Message introuvable dans l’historique', 'Mesaj la pa jwenn nan istorik la', 'Message not found in history', 'Mensaje no encontrado en el historial'))),
         );
         return;
       }
@@ -3128,10 +3128,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               alpha: widget.dark ? 0.08 : 0.22,
                             ),
                           ),
-                        if (!widget.support && convId != null)
-                          Positioned.fill(
-                              child:
-                                  KenAmbianceOverlay(conversationId: convId)),
                         StreamBuilder<ChatTheme>(
                           stream: convId == null || widget.support
                               ? null
@@ -3161,6 +3157,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             );
                           },
                         ),
+                        // Patikil anbyans yo ANLÈ fon tèm/wallpaper la
+                        // (sinon fon opak la kouvri yo) — IgnorePointer,
+                        // yo pa bloke ni scroll ni tap.
+                        if (!widget.support && convId != null)
+                          Positioned.fill(
+                              child:
+                                  KenAmbianceOverlay(conversationId: convId)),
                       ],
                     ),
                   ),
