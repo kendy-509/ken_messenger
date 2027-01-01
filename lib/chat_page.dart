@@ -2237,9 +2237,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               contactName: widget.name);
                         },
                       ),
-                    if (_conversationId != null &&
-                        !widget.support &&
-                        AdminService.instance.iAmAdmin)
+                    // Pwen 2 (Kendy 2027-01-01): tout moun ka efase
+                    // diskisyon an pou li SELMAN, enstantaneman;
+                    // lot pati a pa afekte (message_deletions pa user).
+                    if (_conversationId != null && !widget.support)
                       _SheetOption(
                         dark: widget.dark,
                         icon: Icons.delete_sweep_rounded,

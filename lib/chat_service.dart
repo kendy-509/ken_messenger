@@ -368,6 +368,17 @@ bool kenClearChunkVerified(List<String> chunk, Iterable<String> keptIds) {
   return chunk.every(kept.contains);
 }
 
+/// Pwen 2: id mesaj ki te la AVAN moman efasman an selman.
+/// Mesaj ki rive apre cutoff la (nouvo mesaj pandan/apre
+/// efasman an) pa janm efase, yo paret nomal.
+List<String> kenClearIdsBefore(
+        Iterable<({String id, DateTime? createdAt})> rows,
+        DateTime cutoff) =>
+    [
+      for (final r in rows)
+        if (r.createdAt == null || !r.createdAt!.isAfter(cutoff)) r.id,
+    ];
+
 /// Mesaj ki rete vizib apre efasman pou mwen yo (kach, refresh
 /// ki te kòmanse anvan efasman an, aperçu): okenn resirèksyon.
 List<ChatMessage> kenWithoutDeletedForMe(
@@ -4538,6 +4549,18 @@ class ChatService {
     }
     _ensureCacheOwner(uid);
     await _ensurePersistedLoaded(uid);
+    // Pwen 2 enstantane: ekran an vide TOUSWIT pou mwen selman,
+    // anvan pakè sèvè yo. Id kach yo antre nan _deletedForMeIds
+    // (pèsiste nan kach la) kidonk okenn mesaj efase pa reparèt:
+    // ni re-louvri app, ni resync/realtime, ni apati kach la.
+    final cutoff = DateTime.now().toUtc();
+    final cachedNow = _cachedMessagesByConv[conversationId];
+    if (cachedNow != null && cachedNow.isNotEmpty) {
+      _deletedForMeIds.addAll(cachedNow.map((m) => m.id));
+      _applyClearedLocalState(conversationId);
+      persistNow();
+      _notifySummaryWatchers();
+    }
     // Mesaj an atant/pa voye diskisyon an fè pati « toute la
     // discussion » an: si yo rete, flush la voye yo apre
     // efasman an epi yo resisite nan diskisyon vid la.
@@ -4551,13 +4574,19 @@ class ChatService {
     for (var from = 0;; from += pageSize) {
       final rows = await _client
           .from('messages')
-          .select('id')
+          .select('id, created_at')
           .eq('conversation_id', conversationId)
           .order('created_at', ascending: true)
           .order('id', ascending: true)
           .range(from, from + pageSize - 1)
           .timeout(const Duration(seconds: 15));
-      ids.addAll(rows.map((r) => r['id'].toString()));
+      ids.addAll(kenClearIdsBefore(
+        rows.map((r) => (
+              id: r['id'].toString(),
+              createdAt: DateTime.tryParse(r['created_at']?.toString() ?? ''),
+            )),
+        cutoff,
+      ));
       if (rows.length < pageSize) break;
     }
     final uniqueIds = ids.toSet().toList();
@@ -4635,7 +4664,7 @@ class ChatService {
     // (pwopozisyon SQL IA Studio) olye nou di tout bagay echwe.
     try {
       await _setChatFlag(conversationId,
-          {'cleared_at': DateTime.now().toUtc().toIso8601String()});
+          {'cleared_at': cutoff.toIso8601String()});
     } catch (e) {
       logError('clearConversationClearedAt', e);
     }

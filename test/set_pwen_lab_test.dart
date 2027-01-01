@@ -75,4 +75,30 @@ void main() {
         isFalse);
     expect(shouldShowStorageReminder(storageReminderThresholdBytes), isTrue);
   });
+
+  test('7 pwen #2: efasman pa moun, okenn mesaj efase pa reparèt', () {
+    final cutoff = DateTime.utc(2027, 1, 1, 9, 48);
+    // Sèlman mesaj anvan cutoff la efase; nouvo mesaj apre a rete.
+    final ids = kenClearIdsBefore([
+      (id: 'a', createdAt: DateTime.utc(2027, 1, 1, 9, 0)),
+      (id: 'b', createdAt: cutoff),
+      (id: 'nouvo', createdAt: DateTime.utc(2027, 1, 1, 9, 49)),
+    ], cutoff);
+    expect(ids, ['a', 'b']);
+    // Anti-resirèksyon kach/resync: mesaj efase yo filtre, nouvo a rete.
+    final msgs = [
+      _msg(),
+      ChatMessage(
+        id: 'nouvo', conversationId: 'c1', senderId: 'lot', kind: 'text',
+        body: 'Apre', mediaUrl: null, mediaStartMs: 0, durationMs: 0,
+        replyToId: null, deliveredAt: null, readAt: null,
+        createdAt: DateTime(2027, 1, 1, 9, 49),
+      ),
+    ];
+    final visible = kenWithoutDeletedForMe(msgs, {'m1', 'a', 'b'});
+    expect(visible.map((m) => m.id), ['nouvo']);
+    // Pakè verifikasyon: chak id dwe konfime sou sèvè a.
+    expect(kenClearChunkVerified(['a', 'b'], ['b', 'a', 'x']), isTrue);
+    expect(kenClearChunkVerified(['a', 'b'], ['a']), isFalse);
+  });
 }
